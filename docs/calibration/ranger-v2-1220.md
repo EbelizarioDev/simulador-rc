@@ -102,6 +102,7 @@ what makes the "almost vertical climb" marketing claim plausible.
 | A8 | Pack weights (1300 mAh ≈ 110 g, 2200 mAh ≈ 200 g) | Settled by weighing both packs |
 | A9 | Static thrust ≈ 0.93 W | Owner observation: thrust-to-weight near 1:1 and no hover, so below weight. A luggage-scale pull test pins it |
 | A10 | Reflex V3 gyro is **not** modelled in v1 — see §6 | Resolved: the owner flies without it |
+| A11 | Tail lift slope 3.5/rad, downwash reduction 0.6, surface effectiveness (elevator 0.5, aileron 0.4, rudder 0.45), aileron moment arm 0.35 of the semi-span, CY_beta −0.35 | Textbook values for a high-wing trainer, not measured. Pitch stiffness and the three control powers are **derived** from them plus the tail and wing geometry. Settled by a flight-test identification pass: a pull test and a roll/yaw rate measurement |
 
 ## 6. Stabilisation — resolved, out of v1
 

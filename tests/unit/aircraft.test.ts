@@ -37,6 +37,7 @@ const GROUPS = [
   'control',
   'thrust',
   'prop',
+  'derivatives',
 ] as const;
 
 const DERIVED_KEYS = [
@@ -50,6 +51,10 @@ const DERIVED_KEYS = [
   'inertia',
   'maxStaticThrustNewtons',
   'maxDeflectionRad',
+  'pitchStiffnessPerRad',
+  'elevatorPitchPerRad',
+  'aileronRollPerRad',
+  'rudderYawPerRad',
 ];
 
 describe('ranger parameters', () => {

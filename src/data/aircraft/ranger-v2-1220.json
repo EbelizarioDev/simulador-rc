@@ -96,5 +96,16 @@
     "diameter": 0.254,
     "pitch": 0.127,
     "blades": 2
+  },
+  "derivatives": {
+    "provenance": "estimated",
+    "assumption": "A11 in docs/calibration/ranger-v2-1220.md: tail lift slope, downwash reduction and control-surface effectiveness are textbook values for a high-wing trainer of this size, not measured. Pitch stiffness and the three control powers are DERIVED from these factors plus the tail areas and arms and the wing geometry, never stored. Settled by a flight-test identification pass on the real airframe.",
+    "tailLiftSlopePerRad": 3.5,
+    "downwashReduction": 0.6,
+    "elevatorEffectiveness": 0.5,
+    "aileronEffectiveness": 0.4,
+    "rudderEffectiveness": 0.45,
+    "aileronSpanFraction": 0.35,
+    "sideForcePerRad": -0.35
   }
 }

@@ -110,6 +110,28 @@ export interface PropParams extends Sourced {
   readonly blades: number;
 }
 
+/**
+ * The estimated factors the stability and control derivatives are built from.
+ * The derivatives themselves are never stored: `src/core/derivatives.ts` derives
+ * them from these factors and the airframe's own geometry.
+ */
+export interface DerivativeFactors extends Sourced {
+  /** Tail lift-curve slope, per radian. */
+  readonly tailLiftSlopePerRad: number;
+  /** 1 - dEpsilon/dAlpha: how much of the tail's angle of attack downwash removes. */
+  readonly downwashReduction: number;
+  /** Elevator effectiveness tau, the fraction of its angle the tail sees. */
+  readonly elevatorEffectiveness: number;
+  /** Aileron effectiveness tau. */
+  readonly aileronEffectiveness: number;
+  /** Rudder effectiveness tau. */
+  readonly rudderEffectiveness: number;
+  /** Effective aileron moment arm as a fraction of the semi-span. */
+  readonly aileronSpanFraction: number;
+  /** Side force per radian of sideslip, CY_beta. Negative: wind from the right pushes left. */
+  readonly sideForcePerRad: number;
+}
+
 export interface Aircraft {
   readonly name: string;
   readonly geometry: Geometry;
@@ -122,6 +144,7 @@ export interface Aircraft {
   readonly control: ControlParams;
   readonly thrust: ThrustParams;
   readonly prop: PropParams;
+  readonly derivatives: DerivativeFactors;
 }
 
 export interface InertiaTensor {
@@ -169,6 +192,7 @@ const GROUPS = [
   'control',
   'thrust',
   'prop',
+  'derivatives',
 ] as const;
 
 const PROVENANCES: readonly Provenance[] = ['published', 'derived', 'estimated'];
@@ -224,6 +248,7 @@ export function validateAircraft(raw: unknown): Aircraft {
     control: group<ControlParams>(record, 'control'),
     thrust: group<ThrustParams>(record, 'thrust'),
     prop: group<PropParams>(record, 'prop'),
+    derivatives: group<DerivativeFactors>(record, 'derivatives'),
   };
 
   for (const key of Object.keys(record)) {
