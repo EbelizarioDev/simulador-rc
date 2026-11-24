@@ -1,0 +1,202 @@
+/**
+ * The fixed-step 6DOF integrator.
+ *
+ * One step is exactly `FIXED_STEP_SECONDS`: the trajectory is a pure function of
+ * the state, the stick and the air, so the same inputs always produce the same
+ * flight. Nothing in this file reads a clock, and `advance` exists only so a
+ * caller can repeat the same step without writing its own loop — never to skip a
+ * variable amount of simulated time.
+ *
+ * State and equations, in the body frame X forward, Y right, Z down (see
+ * `units.ts` and `frames.ts`):
+ *
+ * - Position and velocity are kept in the world (NED) frame, attitude is the
+ *   body-to-world quaternion, and the angular rates are the body rates p, q, r.
+ *   Velocity in world sidesteps the `-omega x V` term a body-frame velocity
+ *   would drag in, and the aerodynamic side needs the body frame anyway, so the
+ *   airspeed is rotated into it once per step.
+ * - Translation: `m dV/dt = R(q)(F_aero + T) + W`, with the aerodynamic force
+ *   taken at the *airspeed* — velocity relative to the air mass, not to the
+ *   ground, so wind already matters here.
+ * - Rotation: `I dOmega/dt = M - Omega x (I Omega)` (`rigid-body.ts`), with the
+ *   moment from `forces.ts`.
+ * - Attitude: `dq/dt = 0.5 * q (x) Omega`, normalised after every step so a long
+ *   flight cannot drift off the unit sphere.
+ *
+ * Integration is semi-implicit Euler, as `docs/plan.md` §2 asks: forces and
+ * moments are evaluated once at the current state, then the *new* velocity moves
+ * the position and the *new* rates turn the attitude. It is first order, it is
+ * stable at 250 Hz for this airframe, and it costs one force evaluation per step.
+ * RK4 stays behind the door: it needs four evaluations and it is not needed until
+ * a trajectory comparison says it is.
+ */
+
+import { inertiaTensor, type Aircraft } from './aircraft';
+import {
+  aerodynamicForce,
+  aerodynamicMoment,
+  thrustForce,
+  thrustResponseRate,
+  type ControlInputs,
+} from './forces';
+import {
+  add,
+  magnitude,
+  quatMultiply,
+  quatNormalize,
+  rotateBodyToWorld,
+  rotateWorldToBody,
+  scale,
+  sub,
+  vec3,
+  type Quat,
+  type Vec3,
+} from './frames';
+import { angularAcceleration } from './rigid-body';
+import { G, SEA_LEVEL_DENSITY } from './units';
+
+/** The one physics timestep: 1/250 s, four milliseconds. */
+export const FIXED_STEP_SECONDS = 1 / 250;
+
+/**
+ * The air the airframe is flying in.
+ *
+ * `wind` is the velocity of the air mass itself, in the world frame, so an
+ * aircraft drifting with it feels no aerodynamics at all. T5 replaces a constant
+ * wind with a seeded gust field; the seam is here so the integrator never has to
+ * learn about gusts.
+ */
+export interface Atmosphere {
+  /** Air density in kg/m^3. */
+  readonly density: number;
+  /** Air-mass velocity in the world frame, m/s. */
+  readonly wind: Vec3;
+}
+
+/** Sea-level ISA still air. */
+export const STILL_AIR: Atmosphere = {
+  density: SEA_LEVEL_DENSITY,
+  wind: vec3(0, 0, 0),
+};
+
+/** A complete flight state. */
+export interface FlightState {
+  /** Position in the world frame (NED), metres. */
+  readonly position: Vec3;
+  /** Velocity in the world frame (NED), m/s. */
+  readonly velocity: Vec3;
+  /** Body-to-world rotation. */
+  readonly attitude: Quat;
+  /** Body angular rates p, q, r in rad/s. */
+  readonly rates: Vec3;
+  /** The motor thrust actually being produced right now, newtons. */
+  readonly thrust: number;
+}
+
+/** Initial conditions; every field defaults to "at rest, level, at the origin". */
+export interface InitialConditions {
+  readonly position?: Vec3;
+  readonly velocity?: Vec3;
+  readonly attitude?: Quat;
+  readonly rates?: Vec3;
+  readonly thrust?: number;
+}
+
+/** Build a state, filling in the level-and-still defaults. */
+export function initialState(conditions: InitialConditions = {}): FlightState {
+  return {
+    position: conditions.position ?? vec3(0, 0, 0),
+    velocity: conditions.velocity ?? vec3(0, 0, 0),
+    attitude: conditions.attitude ?? { w: 1, x: 0, y: 0, z: 0 },
+    rates: conditions.rates ?? vec3(0, 0, 0),
+    thrust: conditions.thrust ?? 0,
+  };
+}
+
+/**
+ * Advance the state by one physics step. Pure: the input state is never mutated,
+ * and the same arguments always return the same state.
+ */
+export function step(
+  aircraft: Aircraft,
+  state: FlightState,
+  controls: ControlInputs,
+  atmosphere: Atmosphere = STILL_AIR,
+): FlightState {
+  const dt = FIXED_STEP_SECONDS;
+  const mass = aircraft.mass.allUpMass;
+  const { attitude } = state;
+
+  // Airspeed, not ground speed: everything aerodynamic sees the air mass.
+  const airspeedBody = rotateWorldToBody(
+    attitude,
+    sub(state.velocity, atmosphere.wind),
+  );
+  const speed = magnitude(airspeedBody);
+
+  // Motor: the throttle commands a thrust, the motor reaches it with a lag.
+  const commandedThrust = thrustForce(aircraft, controls.throttle, speed);
+  const thrust = Math.max(
+    0,
+    state.thrust + thrustResponseRate(aircraft, state.thrust, commandedThrust) * dt,
+  );
+
+  // Forces: aerodynamics plus thrust, all in the body frame, then gravity in world.
+  const forceBody = add(
+    aerodynamicForce(aircraft, airspeedBody, atmosphere.density),
+    vec3(thrust, 0, 0),
+  );
+  const forceWorld = add(
+    rotateBodyToWorld(attitude, forceBody),
+    vec3(0, 0, mass * G),
+  );
+  const accelerationWorld = scale(forceWorld, 1 / mass);
+
+  // Moments, in the body frame, through the full tensor.
+  const moment = aerodynamicMoment(
+    aircraft,
+    airspeedBody,
+    state.rates,
+    controls,
+    atmosphere.density,
+  );
+  const angularAccelerationBody = angularAcceleration(
+    inertiaTensor(aircraft),
+    moment,
+    state.rates,
+  );
+
+  // Semi-implicit: update the rates and the velocity first, then carry them.
+  const velocity = add(state.velocity, scale(accelerationWorld, dt));
+  const rates = add(state.rates, scale(angularAccelerationBody, dt));
+  const position = add(state.position, scale(velocity, dt));
+
+  const spin = quatMultiply(attitude, { w: 0, x: rates.x, y: rates.y, z: rates.z });
+  const halfStep = 0.5 * dt;
+  const advanced = quatNormalize({
+    w: attitude.w + halfStep * spin.w,
+    x: attitude.x + halfStep * spin.x,
+    y: attitude.y + halfStep * spin.y,
+    z: attitude.z + halfStep * spin.z,
+  });
+
+  return { position, velocity, attitude: advanced, rates, thrust };
+}
+
+/**
+ * Run `steps` physics steps at the same stick and air. Equal to calling `step`
+ * that many times, and it takes exactly the same simulated time every run.
+ */
+export function advance(
+  aircraft: Aircraft,
+  state: FlightState,
+  controls: ControlInputs,
+  steps: number,
+  atmosphere: Atmosphere = STILL_AIR,
+): FlightState {
+  let current = state;
+  for (let index = 0; index < steps; index += 1) {
+    current = step(aircraft, current, controls, atmosphere);
+  }
+  return current;
+}

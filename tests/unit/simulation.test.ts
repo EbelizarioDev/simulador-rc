@@ -1,0 +1,231 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+import { validateAircraft, type Aircraft } from '../../src/core/aircraft';
+import {
+  NEUTRAL_CONTROLS,
+  thrustForce,
+  type ControlInputs,
+} from '../../src/core/forces';
+import {
+  FORWARD,
+  magnitude,
+  quatFromAxisAngle,
+  rotateBodyToWorld,
+  vec3,
+  type Quat,
+} from '../../src/core/frames';
+import {
+  FIXED_STEP_SECONDS,
+  STILL_AIR,
+  advance,
+  initialState,
+  step,
+  type Atmosphere,
+  type FlightState,
+} from '../../src/core/simulation';
+import { G, SEA_LEVEL_DENSITY } from '../../src/core/units';
+
+const RAW = readFileSync(
+  new URL('../../src/data/aircraft/ranger-v2-1220.json', import.meta.url),
+  'utf8',
+);
+
+function load(): Aircraft {
+  return validateAircraft(JSON.parse(RAW));
+}
+
+function controls(overrides: Partial<ControlInputs> = {}): ControlInputs {
+  return { ...NEUTRAL_CONTROLS, ...overrides };
+}
+
+/**
+ * No air at all. Aerodynamics contributes nothing, which isolates the
+ * translational and rotational integration from the wing: the free-fall and
+ * attitude tests below are about the integrator, not about the airframe.
+ */
+const VACUUM: Atmosphere = { density: 0, wind: vec3(0, 0, 0) };
+
+/** Angle of a rotation quaternion, ignoring which way the sign points. */
+function rotationAngle(q: Quat): number {
+  return 2 * Math.acos(Math.min(1, Math.abs(q.w)));
+}
+
+describe('the fixed step', () => {
+  it('is 1/250 s', () => {
+    expect(FIXED_STEP_SECONDS).toBe(0.004);
+  });
+
+  it('is the only step the integrator takes', () => {
+    const aircraft = load();
+    const one = step(aircraft, initialState(), controls(), STILL_AIR);
+    let advanced = initialState();
+    advanced = advance(aircraft, advanced, controls(), 1, STILL_AIR);
+    expect(advanced).toEqual(one);
+  });
+});
+
+describe('free flight under gravity alone', () => {
+  it('accelerates at g straight down when there is no airspeed', () => {
+    const aircraft = load();
+    const after = step(aircraft, initialState(), controls(), VACUUM);
+    expect(after.velocity.x).toBeCloseTo(0, 12);
+    expect(after.velocity.y).toBeCloseTo(0, 12);
+    expect(after.velocity.z).toBeCloseTo(G * FIXED_STEP_SECONDS, 12);
+  });
+
+  it('holds the semi-implicit Euler result after one second of fall', () => {
+    const aircraft = load();
+    const after = advance(aircraft, initialState(), controls(), 250, VACUUM);
+    // Semi-implicit Euler integrates a constant acceleration exactly in velocity,
+    // and overshoots the analytic distance by half a step.
+    expect(after.velocity.z).toBeCloseTo(G, 9);
+    expect(after.position.z).toBeCloseTo(0.5 * G + 0.5 * G * FIXED_STEP_SECONDS, 9);
+  });
+
+  it('does not rotate while nothing is spinning', () => {
+    const aircraft = load();
+    const after = advance(aircraft, initialState(), controls(), 250, VACUUM);
+    expect(rotationAngle(after.attitude)).toBeCloseTo(0, 12);
+  });
+});
+
+describe('the attitude integrator', () => {
+  it('follows the exact rotation for a constant body rate', () => {
+    const aircraft = load();
+    // With no air there is no aerodynamic moment, and +Y is a principal axis of
+    // this airframe's tensor, so the rate stays constant and the attitude
+    // integration can be compared against the exact answer.
+    const state = initialState({ rates: vec3(0, 1, 0) });
+    const after = advance(aircraft, state, controls(), 62, VACUUM);
+
+    const exact = quatFromAxisAngle(vec3(0, 1, 0), 62 * FIXED_STEP_SECONDS);
+    expect(rotationAngle(after.attitude)).toBeCloseTo(rotationAngle(exact), 3);
+  });
+
+  it('rotates a positive pitch rate into a nose-up attitude', () => {
+    const aircraft = load();
+    const state = initialState({ rates: vec3(0, 1, 0) });
+    const after = advance(aircraft, state, controls(), 62, VACUUM);
+    // +Y is right, and rotation about it takes +X toward -Z: with Z down, that is
+    // the nose going up.
+    expect(rotateBodyToWorld(after.attitude, FORWARD).z).toBeLessThan(-0.2);
+  });
+
+  it('keeps the quaternion of a tumbling airframe unit length', () => {
+    const aircraft = load();
+    let state: FlightState = initialState({ rates: vec3(2.5, -1.7, 0.9) });
+    state = advance(aircraft, state, controls(), 1000, STILL_AIR);
+    const q = state.attitude;
+    expect(Math.hypot(q.w, q.x, q.y, q.z)).toBeCloseTo(1, 12);
+  });
+});
+
+describe('determinism and purity', () => {
+  it('produces an identical trajectory from identical inputs', () => {
+    const aircraft = load();
+    const start = initialState({
+      position: vec3(0, 0, -60),
+      velocity: vec3(14, 0, 0),
+      rates: vec3(0.3, -0.2, 0.1),
+    });
+    const stick = controls({ aileron: 0.4, elevator: -0.3, rudder: 0.2, throttle: 0.7 });
+
+    const first = advance(aircraft, start, stick, 1000, STILL_AIR);
+    const second = advance(aircraft, start, stick, 1000, STILL_AIR);
+    expect(second).toEqual(first);
+  });
+
+  it('leaves the input state untouched', () => {
+    const aircraft = load();
+    const start = initialState({ velocity: vec3(12, 1, -0.5), rates: vec3(0.1, 0.2, 0.3) });
+    const before = JSON.parse(JSON.stringify(start));
+    step(aircraft, start, controls({ elevator: 0.5, throttle: 1 }), STILL_AIR);
+    expect(JSON.parse(JSON.stringify(start))).toEqual(before);
+  });
+
+  it('keeps the wall clock out of the core', () => {
+    const root = new URL('../../src/', import.meta.url);
+    const clock = /\b(Date\.now|performance\.now|new Date|requestAnimationFrame|setTimeout|setInterval)\b/;
+    const offenders: string[] = [];
+
+    const walk = (directory: URL): void => {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const child = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, directory);
+        if (entry.isDirectory()) {
+          walk(child);
+        } else if (entry.name.endsWith('.ts')) {
+          if (clock.test(readFileSync(child, 'utf8'))) {
+            offenders.push(child.pathname);
+          }
+        }
+      }
+    };
+    walk(root);
+
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe('the air mass the airframe flies in', () => {
+  it('feels no aerodynamics when it drifts exactly with the wind', () => {
+    const aircraft = load();
+    const wind = vec3(10, 0, 0);
+    const atmosphere = { density: SEA_LEVEL_DENSITY, wind };
+    const state = initialState({ velocity: wind, position: vec3(0, 0, -50) });
+
+    const after = step(aircraft, state, controls(), atmosphere);
+    expect(after.velocity.x).toBeCloseTo(wind.x, 12);
+    expect(after.velocity.y).toBeCloseTo(0, 12);
+    expect(after.velocity.z).toBeCloseTo(G * FIXED_STEP_SECONDS, 12);
+  });
+
+  it('does feel the same airspeed when the air is still', () => {
+    const aircraft = load();
+    const state = initialState({ velocity: vec3(10, 0, 0), position: vec3(0, 0, -50) });
+    const after = step(aircraft, state, controls(), STILL_AIR);
+    // Flying north at 10 m/s through still air, the wing carries part of the weight.
+    expect(after.velocity.z).toBeLessThan(G * FIXED_STEP_SECONDS);
+  });
+});
+
+describe('the assembled airframe', () => {
+  it('pitches up in response to a pull at flying speed', () => {
+    const aircraft = load();
+    let state = initialState({ velocity: vec3(14, 0, 0), position: vec3(0, 0, -50) });
+    state = advance(aircraft, state, controls({ elevator: 1 }), 25, STILL_AIR);
+    expect(state.rates.y).toBeGreaterThan(0);
+  });
+
+  it('covers one time constant worth of the gap to the command per step over tau', () => {
+    const aircraft = load();
+    const tau = aircraft.thrust.responseTimeConstantSeconds;
+    // At rest the throttle commands the static thrust, and one 4 ms step must
+    // close exactly dt/tau of the gap: that is the lag, integrated.
+    const commanded = thrustForce(aircraft, 1, 0);
+    const after = step(aircraft, initialState(), controls({ throttle: 1 }), STILL_AIR);
+    expect(after.thrust).toBeCloseTo(
+      commanded * (FIXED_STEP_SECONDS / tau),
+      12,
+    );
+  });
+
+  it('decays a spinning motor toward a closed throttle, never below zero', () => {
+    const aircraft = load();
+    const tau = aircraft.thrust.responseTimeConstantSeconds;
+    const state = initialState({ thrust: 20 });
+    const after = advance(aircraft, state, controls({ throttle: 0 }), 5, STILL_AIR);
+    // Closed throttle commands exactly zero, so the state follows (1 - dt/tau)^n.
+    expect(after.thrust).toBeCloseTo(20 * (1 - FIXED_STEP_SECONDS / tau) ** 5, 9);
+    expect(after.thrust).toBeGreaterThan(0);
+  });
+
+  it('does not gain or lose mass-less energy out of nowhere in a second of trimmed glide', () => {
+    const aircraft = load();
+    const state = initialState({ velocity: vec3(10, 0, 0), position: vec3(0, 0, -50) });
+    const after = advance(aircraft, state, controls(), 250, STILL_AIR);
+    // A glide trades height for distance; it must not climb without thrust.
+    expect(after.position.z).toBeGreaterThan(state.position.z);
+    expect(magnitude(after.velocity)).toBeLessThan(25);
+  });
+});
