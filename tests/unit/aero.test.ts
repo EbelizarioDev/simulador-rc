@@ -211,14 +211,39 @@ describe('forces', () => {
     expect(force.x).toBeLessThan(0);
   });
 
-  it('tilts the lift vector with alpha while drag stays opposite the flight path', () => {
+  it('tilts the lift vector forward of the body axis while drag opposes the path', () => {
     const aircraft = load();
     const speed = 12;
-    const force = longitudinalForce(aircraft, 0.2, speed, SEA_LEVEL_DENSITY);
-    const lift = liftForce(aircraft, 0.2, speed, SEA_LEVEL_DENSITY);
-    const drag = dragForce(aircraft, 0.2, speed, SEA_LEVEL_DENSITY);
-    expect(force.x).toBeCloseTo(-lift * Math.sin(0.2) - drag * Math.cos(0.2), 12);
-    expect(force.z).toBeCloseTo(-lift * Math.cos(0.2) - drag * Math.sin(0.2), 12);
+    const alpha = 0.2;
+    const force = longitudinalForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY);
+    const lift = liftForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY);
+    const drag = dragForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY);
+    expect(force.x).toBeCloseTo(lift * Math.sin(alpha) - drag * Math.cos(alpha), 12);
+    expect(force.z).toBeCloseTo(-lift * Math.cos(alpha) - drag * Math.sin(alpha), 12);
+  });
+
+  it('keeps lift perpendicular to the flight path at any alpha', () => {
+    const aircraft = load();
+    const speed = 12;
+    // Unit vector along the relative wind in the body plane of symmetry.
+    const path = (alpha: number) => ({ x: Math.cos(alpha), z: Math.sin(alpha) });
+    for (const alpha of [0, 0.1, -0.15, 0.3, 0.9]) {
+      const lift = liftForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY);
+      const drag = dragForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY);
+      const force = longitudinalForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY);
+      // Lift alone is (L sin a, -L cos a); drag alone is (-D cos a, -D sin a).
+      const liftX = lift * Math.sin(alpha);
+      const liftZ = -lift * Math.cos(alpha);
+      const dragX = -drag * Math.cos(alpha);
+      const dragZ = -drag * Math.sin(alpha);
+      // Perpendicular to the path: the dot product vanishes.
+      expect(liftX * path(alpha).x + liftZ * path(alpha).z).toBeCloseTo(0, 9);
+      // Anti-parallel to the path: the cross product vanishes and it points back.
+      expect(dragX * path(alpha).z - dragZ * path(alpha).x).toBeCloseTo(0, 9);
+      expect(dragX * path(alpha).x + dragZ * path(alpha).z).toBeCloseTo(-drag, 9);
+      expect(force.x).toBeCloseTo(liftX + dragX, 12);
+      expect(force.z).toBeCloseTo(liftZ + dragZ, 12);
+    }
   });
 });
 

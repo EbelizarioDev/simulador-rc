@@ -135,8 +135,10 @@ export function dragForce(
  * Aerodynamic force in the body frame for the longitudinal problem.
  *
  * Lift is perpendicular to the flight path and towards body -Z, drag is along
- * -V; with alpha = atan2(w, u) and u > 0 that puts the velocity direction at
- * (cos alpha, 0, sin alpha) and the lift direction at (-sin alpha, 0, -cos alpha).
+ * -V; with alpha = atan2(w, u) the velocity direction is (cos alpha, 0, sin alpha),
+ * so the lift direction is (sin alpha, 0, -cos alpha). Lift therefore tilts
+ * *forward* of the body axis as alpha grows, which is why a descending glide
+ * trades some of it against drag.
  * The lateral component (sideslip, roll and yaw moments) is not part of this
  * function: it comes from the airframe's lateral coefficients in the integrator.
  */
@@ -151,7 +153,7 @@ export function longitudinalForce(
   const sinAlpha = Math.sin(alphaRad);
   const cosAlpha = Math.cos(alphaRad);
   return {
-    x: -lift * sinAlpha - drag * cosAlpha,
+    x: lift * sinAlpha - drag * cosAlpha,
     y: 0,
     z: -lift * cosAlpha - drag * sinAlpha,
   };
