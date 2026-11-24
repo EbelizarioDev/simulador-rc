@@ -31,6 +31,7 @@
  * a trajectory comparison says it is.
  */
 
+import { STILL_AIR, type Atmosphere } from './atmosphere';
 import { inertiaTensor, type Aircraft } from './aircraft';
 import {
   aerodynamicForce,
@@ -53,34 +54,18 @@ import {
   type Vec3,
 } from './frames';
 import { angularAcceleration } from './rigid-body';
-import { G, SEA_LEVEL_DENSITY } from './units';
+import { G } from './units';
 
 /** The one physics timestep: 1/250 s, four milliseconds. */
 export const FIXED_STEP_SECONDS = 1 / 250;
 
-/**
- * The air the airframe is flying in.
- *
- * `wind` is the velocity of the air mass itself, in the world frame, so an
- * aircraft drifting with it feels no aerodynamics at all. T5 replaces a constant
- * wind with a seeded gust field; the seam is here so the integrator never has to
- * learn about gusts.
- */
-export interface Atmosphere {
-  /** Air density in kg/m^3. */
-  readonly density: number;
-  /** Air-mass velocity in the world frame, m/s. */
-  readonly wind: Vec3;
-}
-
-/** Sea-level ISA still air. */
-export const STILL_AIR: Atmosphere = {
-  density: SEA_LEVEL_DENSITY,
-  wind: vec3(0, 0, 0),
-};
-
 /** A complete flight state. */
 export interface FlightState {
+  /**
+   * Simulated seconds since this state was created. The air is a function of it,
+   * so the clock travels with the state and a replay lands on the same gusts.
+   */
+  readonly time: number;
   /** Position in the world frame (NED), metres. */
   readonly position: Vec3;
   /** Velocity in the world frame (NED), m/s. */
@@ -95,6 +80,7 @@ export interface FlightState {
 
 /** Initial conditions; every field defaults to "at rest, level, at the origin". */
 export interface InitialConditions {
+  readonly time?: number;
   readonly position?: Vec3;
   readonly velocity?: Vec3;
   readonly attitude?: Quat;
@@ -105,6 +91,7 @@ export interface InitialConditions {
 /** Build a state, filling in the level-and-still defaults. */
 export function initialState(conditions: InitialConditions = {}): FlightState {
   return {
+    time: conditions.time ?? 0,
     position: conditions.position ?? vec3(0, 0, 0),
     velocity: conditions.velocity ?? vec3(0, 0, 0),
     attitude: conditions.attitude ?? { w: 1, x: 0, y: 0, z: 0 },
@@ -127,10 +114,11 @@ export function step(
   const mass = aircraft.mass.allUpMass;
   const { attitude } = state;
 
-  // Airspeed, not ground speed: everything aerodynamic sees the air mass.
+  // Airspeed, not ground speed: everything aerodynamic sees the air mass, and
+  // that air carries gusts that are a function of the instant only.
   const airspeedBody = rotateWorldToBody(
     attitude,
-    sub(state.velocity, atmosphere.wind),
+    sub(state.velocity, atmosphere.windAt(state.time)),
   );
   const speed = magnitude(airspeedBody);
 
@@ -180,7 +168,14 @@ export function step(
     z: attitude.z + halfStep * spin.z,
   });
 
-  return { position, velocity, attitude: advanced, rates, thrust };
+  return {
+    time: state.time + dt,
+    position,
+    velocity,
+    attitude: advanced,
+    rates,
+    thrust,
+  };
 }
 
 /**

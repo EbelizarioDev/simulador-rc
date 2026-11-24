@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import { STILL_AIR, constantWind, gustyAir, type Atmosphere } from '../../src/core/atmosphere';
 import { validateAircraft, type Aircraft } from '../../src/core/aircraft';
 import {
   NEUTRAL_CONTROLS,
@@ -17,14 +18,12 @@ import {
 } from '../../src/core/frames';
 import {
   FIXED_STEP_SECONDS,
-  STILL_AIR,
   advance,
   initialState,
   step,
-  type Atmosphere,
   type FlightState,
 } from '../../src/core/simulation';
-import { G, SEA_LEVEL_DENSITY } from '../../src/core/units';
+import { G } from '../../src/core/units';
 
 const RAW = readFileSync(
   new URL('../../src/data/aircraft/ranger-v2-1220.json', import.meta.url),
@@ -44,7 +43,7 @@ function controls(overrides: Partial<ControlInputs> = {}): ControlInputs {
  * translational and rotational integration from the wing: the free-fall and
  * attitude tests below are about the integrator, not about the airframe.
  */
-const VACUUM: Atmosphere = { density: 0, wind: vec3(0, 0, 0) };
+const VACUUM: Atmosphere = { density: 0, windAt: () => vec3(0, 0, 0) };
 
 /** Angle of a rotation quaternion, ignoring which way the sign points. */
 function rotationAngle(q: Quat): number {
@@ -121,6 +120,28 @@ describe('the attitude integrator', () => {
   });
 });
 
+describe('the simulated clock', () => {
+  it('advances one step per step and starts where it is told', () => {
+    const aircraft = load();
+    const after = advance(aircraft, initialState({ time: 10 }), controls(), 7, STILL_AIR);
+    expect(after.time).toBeCloseTo(10 + 7 * FIXED_STEP_SECONDS, 12);
+  });
+
+  it('feels the gusts of the instant it is in, reproducibly', () => {
+    const aircraft = load();
+    const air = gustyAir({ seed: 424242, mean: vec3(4, 0, 0), turbulence: 2 });
+    const start = initialState({ velocity: vec3(12, 0, 0), position: vec3(0, 0, -60) });
+    const stick = controls({ throttle: 0.6, elevator: -0.1 });
+
+    const first = advance(aircraft, start, stick, 500, air);
+    const second = advance(aircraft, start, stick, 500, air);
+    expect(second).toEqual(first);
+    // A gust that never touched the airframe would leave it in still-air trim.
+    const still = advance(aircraft, start, stick, 500, STILL_AIR);
+    expect(first.velocity).not.toEqual(still.velocity);
+  });
+});
+
 describe('determinism and purity', () => {
   it('produces an identical trajectory from identical inputs', () => {
     const aircraft = load();
@@ -171,7 +192,7 @@ describe('the air mass the airframe flies in', () => {
   it('feels no aerodynamics when it drifts exactly with the wind', () => {
     const aircraft = load();
     const wind = vec3(10, 0, 0);
-    const atmosphere = { density: SEA_LEVEL_DENSITY, wind };
+    const atmosphere = constantWind(wind);
     const state = initialState({ velocity: wind, position: vec3(0, 0, -50) });
 
     const after = step(aircraft, state, controls(), atmosphere);
