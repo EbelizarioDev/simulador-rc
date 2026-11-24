@@ -1,0 +1,233 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+import {
+  bestGlideRatio,
+  dragCoefficient,
+  dragCoefficientAtAlpha,
+  dragForce,
+  dynamicPressure,
+  liftCoefficient,
+  liftForce,
+  longitudinalForce,
+} from '../../src/core/aero';
+import { inducedDragFactor, validateAircraft, weight, type Aircraft } from '../../src/core/aircraft';
+import { stallSpeed } from '../../src/core/aircraft';
+import { SEA_LEVEL_DENSITY } from '../../src/core/units';
+
+const RAW = readFileSync(
+  new URL('../../src/data/aircraft/ranger-v2-1220.json', import.meta.url),
+  'utf8',
+);
+
+function load(): Aircraft {
+  return validateAircraft(JSON.parse(RAW));
+}
+
+/** The angle where the linear lift law first reaches CL_max. */
+function ceilingAlpha(aircraft: Aircraft): number {
+  return (aircraft.lift.clMax - aircraft.lift.cl0) / aircraft.lift.clAlphaPerRad;
+}
+
+describe('lift curve in the attached region', () => {
+  it('gives CL0 at zero alpha, because the section is cambered', () => {
+    const aircraft = load();
+    expect(liftCoefficient(aircraft, 0)).toBeCloseTo(aircraft.lift.cl0, 12);
+    expect(liftCoefficient(aircraft, 0)).toBeGreaterThan(0);
+  });
+
+  it('rises at CL_alpha per radian below the stall', () => {
+    const aircraft = load();
+    const slope =
+      (liftCoefficient(aircraft, 0.1) - liftCoefficient(aircraft, 0.05)) / 0.05;
+    expect(slope).toBeCloseTo(aircraft.lift.clAlphaPerRad, 9);
+  });
+
+  it('reaches CL_max at the angle the linear law predicts', () => {
+    const aircraft = load();
+    expect(ceilingAlpha(aircraft)).toBeLessThan(aircraft.lift.alphaStall);
+    expect(liftCoefficient(aircraft, ceilingAlpha(aircraft))).toBeCloseTo(
+      aircraft.lift.clMax,
+      12,
+    );
+  });
+
+  it('never exceeds CL_max anywhere in the attached region', () => {
+    const aircraft = load();
+    const alphaStall = aircraft.lift.alphaStall;
+    for (let alpha = -alphaStall; alpha <= alphaStall; alpha += 0.001) {
+      expect(Math.abs(liftCoefficient(aircraft, alpha))).toBeLessThanOrEqual(
+        aircraft.lift.clMax + 1e-12,
+      );
+    }
+  });
+
+  it('holds CL_max from the ceiling angle up to the declared stall angle', () => {
+    const aircraft = load();
+    const ceiling = ceilingAlpha(aircraft);
+    const midpoint = (ceiling + aircraft.lift.alphaStall) / 2;
+    expect(liftCoefficient(aircraft, midpoint)).toBeCloseTo(aircraft.lift.clMax, 12);
+    expect(liftCoefficient(aircraft, aircraft.lift.alphaStall)).toBeCloseTo(
+      aircraft.lift.clMax,
+      12,
+    );
+  });
+});
+
+describe('lift curve past the stall', () => {
+  it('drops at the declared post-stall slope just past alpha_stall', () => {
+    const aircraft = load();
+    const alphaStall = aircraft.lift.alphaStall;
+    const delta = 1e-4;
+    const slope =
+      (liftCoefficient(aircraft, alphaStall + delta) -
+        liftCoefficient(aircraft, alphaStall)) /
+      delta;
+    expect(slope).toBeCloseTo(aircraft.lift.postStallSlopePerRad, 4);
+  });
+
+  it('decreases monotonically from the stall to the flat-plate limit', () => {
+    const aircraft = load();
+    let previous = liftCoefficient(aircraft, aircraft.lift.alphaStall);
+    for (let alpha = aircraft.lift.alphaStall + 0.005; alpha <= 1.5; alpha += 0.005) {
+      const current = liftCoefficient(aircraft, alpha);
+      expect(current).toBeLessThanOrEqual(previous + 1e-12);
+      previous = current;
+    }
+  });
+
+  it('stops at zero rather than going negative in a deep stall', () => {
+    const aircraft = load();
+    // The decay reaches zero at alpha_stall + CL_max / |slope| = 1.323 rad.
+    expect(liftCoefficient(aircraft, 1.4)).toBe(0);
+    expect(liftCoefficient(aircraft, Math.PI / 2)).toBe(0);
+  });
+});
+
+describe('lift curve at negative alpha', () => {
+  it('follows the same linear law, so camber keeps CL positive at small negative alpha', () => {
+    const aircraft = load();
+    expect(liftCoefficient(aircraft, -0.05)).toBeCloseTo(
+      aircraft.lift.cl0 - aircraft.lift.clAlphaPerRad * 0.05,
+      12,
+    );
+    expect(liftCoefficient(aircraft, -0.05)).toBeGreaterThan(0);
+  });
+
+  it('stays negative and bounded past the negative stall', () => {
+    const aircraft = load();
+    expect(liftCoefficient(aircraft, -0.5)).toBeLessThan(0);
+    expect(liftCoefficient(aircraft, -0.5)).toBeGreaterThan(-aircraft.lift.clMax);
+    expect(liftCoefficient(aircraft, -1.4)).toBe(0);
+  });
+
+  it('never leaves the CL_max envelope in either direction', () => {
+    const aircraft = load();
+    for (let alpha = -1.6; alpha <= 1.6; alpha += 0.002) {
+      expect(Math.abs(liftCoefficient(aircraft, alpha))).toBeLessThanOrEqual(
+        aircraft.lift.clMax + 1e-12,
+      );
+    }
+  });
+});
+
+describe('drag polar', () => {
+  it('is CD0 at zero lift and adds the induced term', () => {
+    const aircraft = load();
+    expect(dragCoefficient(aircraft, 0)).toBeCloseTo(aircraft.drag.cd0, 12);
+    const cl = 0.9;
+    expect(dragCoefficient(aircraft, cl)).toBeCloseTo(
+      aircraft.drag.cd0 + inducedDragFactor(aircraft) * cl * cl,
+      12,
+    );
+  });
+
+  it('grows with either sign of lift', () => {
+    const aircraft = load();
+    expect(dragCoefficient(aircraft, 1.0)).toBeGreaterThan(
+      dragCoefficient(aircraft, 0.5),
+    );
+    expect(dragCoefficient(aircraft, -1.0)).toBeCloseTo(
+      dragCoefficient(aircraft, 1.0),
+      12,
+    );
+  });
+
+  it('follows the lift curve through alpha', () => {
+    const aircraft = load();
+    const alpha = 0.15;
+    expect(dragCoefficientAtAlpha(aircraft, alpha)).toBeCloseTo(
+      dragCoefficient(aircraft, liftCoefficient(aircraft, alpha)),
+      12,
+    );
+  });
+
+  it('gives the ~9:1 glide ratio the calibration document targets', () => {
+    const aircraft = load();
+    const k = inducedDragFactor(aircraft);
+    const optimum = 1 / (2 * Math.sqrt(aircraft.drag.cd0 * k));
+    expect(bestGlideRatio(aircraft)).toBeCloseTo(optimum, 12);
+    expect(bestGlideRatio(aircraft)).toBeGreaterThan(8.5);
+    expect(bestGlideRatio(aircraft)).toBeLessThan(10);
+  });
+});
+
+describe('forces', () => {
+  it('uses dynamic pressure, wing area and the coefficient', () => {
+    const aircraft = load();
+    const alpha = 0.12;
+    const speed = 12;
+    const q = dynamicPressure(SEA_LEVEL_DENSITY, speed);
+    expect(q).toBeCloseTo(0.5 * SEA_LEVEL_DENSITY * speed * speed, 12);
+    expect(liftForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY)).toBeCloseTo(
+      q * aircraft.geometry.wingArea * liftCoefficient(aircraft, alpha),
+      12,
+    );
+    expect(dragForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY)).toBeCloseTo(
+      q * aircraft.geometry.wingArea * dragCoefficientAtAlpha(aircraft, alpha),
+      12,
+    );
+  });
+
+  it('holds the aircraft up at the predicted stall speed', () => {
+    const aircraft = load();
+    const speed = stallSpeed(aircraft);
+    expect(
+      liftForce(aircraft, aircraft.lift.alphaStall, speed, SEA_LEVEL_DENSITY),
+    ).toBeCloseTo(weight(aircraft), 9);
+  });
+
+  it('produces no force at zero airspeed', () => {
+    const aircraft = load();
+    expect(liftForce(aircraft, 0.2, 0, SEA_LEVEL_DENSITY)).toBe(0);
+    expect(dragForce(aircraft, 0.2, 0, SEA_LEVEL_DENSITY)).toBe(0);
+  });
+
+  it('acts up along -Z and backwards along -X at zero alpha', () => {
+    const aircraft = load();
+    const force = longitudinalForce(aircraft, 0, 12, SEA_LEVEL_DENSITY);
+    expect(force.y).toBe(0);
+    expect(force.z).toBeLessThan(0);
+    expect(force.x).toBeLessThan(0);
+  });
+
+  it('tilts the lift vector with alpha while drag stays opposite the flight path', () => {
+    const aircraft = load();
+    const speed = 12;
+    const force = longitudinalForce(aircraft, 0.2, speed, SEA_LEVEL_DENSITY);
+    const lift = liftForce(aircraft, 0.2, speed, SEA_LEVEL_DENSITY);
+    const drag = dragForce(aircraft, 0.2, speed, SEA_LEVEL_DENSITY);
+    expect(force.x).toBeCloseTo(-lift * Math.sin(0.2) - drag * Math.cos(0.2), 12);
+    expect(force.z).toBeCloseTo(-lift * Math.cos(0.2) - drag * Math.sin(0.2), 12);
+  });
+});
+
+describe('purity', () => {
+  it('is a pure function of its inputs', () => {
+    const aircraft = load();
+    expect(liftCoefficient(aircraft, 0.13)).toBe(liftCoefficient(aircraft, 0.13));
+    expect(longitudinalForce(aircraft, 0.13, 9, SEA_LEVEL_DENSITY)).toEqual(
+      longitudinalForce(aircraft, 0.13, 9, SEA_LEVEL_DENSITY),
+    );
+  });
+});
