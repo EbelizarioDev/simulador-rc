@@ -50,7 +50,7 @@ Reference: `GLOSSARY.md` (vocabulary), `docs/calibration/ranger-v2-1220.md` (tar
 | T3 | Curvas aerodinámicas: CL(α) lineal, CLmax, pérdida progresiva post-α_stall, CD(α) parásita + inducida | S6 | inline | `8a027ac` |
 | T3b | Derivadas de estabilidad y control derivadas de la geometría de cola (Cm_α, Cm_δe, Cl_δa, Cn_δr, CY_β) | S6 | inline | `974173b` |
 | T4 | Integrador 6DOF a paso fijo 1/250 s, determinista, sin reloj de pared en el core | S6 | inline | `e5ad42c` |
-| T5 | Atmósfera: viento constante + ráfagas desde generador sembrado (reproducible) | S7 | inline | — |
+| T5 | Atmósfera: viento constante + ráfagas desde generador sembrado (reproducible) | S7 | inline | `4541c7c` |
 | T6 | Escenarios de calibración contra `docs/calibration/ranger-v2-1220.md` §3: despegue y rodadura, ascenso, pérdida, viraje de 30°, planeo sin motor | S1, S2 | inline | — |
 | T7 | Telemetría: frame con magnitudes cerradas, ring buffer de 5 s a 100 Hz, replay desde un script de entradas | S6 | inline | — |
 | T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | inline | — |
@@ -152,6 +152,14 @@ Los tests de T1 fijan los signos para que nadie los mute en silencio.
   T4 se partió en tres slices de revisión porque el ensamblado de fuerzas y el integrador
   son unidades separadas: el primero se puede leer como física, el segundo como esquema
   numérico.
+
+- T5 → `4541c7c`. La atmósfera sale del integrador a `src/core/atmosphere.ts` y entrega
+  viento como **función del tiempo simulado**, no como valor: no hay estado de generador
+  escondido en el closure, así que un replay se encuentra con la misma ráfaga en el mismo
+  instante. `FlightState` pasa a llevar su propio reloj por eso mismo. Las ráfagas son
+  cuatro sinusoides sembradas por eje con amplitud `turbulence*sqrt(2/n)`, lo que da el RMS
+  pedido y una cota de amplitud `turbulence*sqrt(2n)` que el test verifica en vez de
+  suponer. 141 tests verdes.
 
 **Defecto abierto (bloquea T6, no T5)**: `thrust.thrustFalloffPerMetrePerSecond = 0.35`
 apaga el empuje a `1/0.35 = 2.86 m/s`, y la velocidad de pérdida del Ranger es 7.27 m/s.
