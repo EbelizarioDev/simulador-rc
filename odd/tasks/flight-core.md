@@ -133,3 +133,9 @@ Los tests de T1 fijan los signos para que nadie los mute en silencio.
   la sesión desde el repo, no desde `$HOME`.
 - T2 requirió `@types/node` como devDependency (el test lee el JSON con `node:fs` para no
   agregar `resolveJsonModule` al core). Cambio de configuración, no de comportamiento.
+- **T2 revisado con datos reales** → `9986fde`. El dueño aportó: batería 3S 2200 mAh 50C
+  (masa 1.090 kg), deflexiones del manual en los rates que él vuela (alerón low 8 mm,
+  elevador low 10 mm, timón high 15 mm) y la cota de empuje ("casi 1 a 1 pero no hace
+  hover" ⇒ T/W < 1). Derivados actualizados: carga alar 4,29 kg/m², pérdida 7,27 m/s,
+  empuje estático 9,9 N. Los milímetros se guardan como publicados y el ángulo de
+  deflexión se **deriva** de una cuerda de superficie estimada.
