@@ -47,15 +47,20 @@ Reference: `GLOSSARY.md` (vocabulary), `docs/calibration/ranger-v2-1220.md` (tar
 |---|---|---|---|---|
 | T1 | Convenciones de unidades (SI) y frames — Cuerpo: X adelante, Y derecha, Z **abajo** (right-handed, alineado con NED) — con tests que fijan los signos de α, β y momentos | S6 | worker | `7f21d41` |
 | T2 | Esquema de parámetros del Ranger y **valores derivados** (AR, MAC, carga alar, inercia desde geometría); nada derivable se escribe a mano | S1, S2 | inline | `1018904` |
-| T3 | Curvas aerodinámicas: CL(α) lineal, CLmax, pérdida progresiva post-α_stall, CD(α) parásita + inducida | S6 | inline | — |
-| T4 | Integrador 6DOF a paso fijo 1/250 s, determinista, sin reloj de pared en el core | S6 | inline | — |
+| T3 | Curvas aerodinámicas: CL(α) lineal, CLmax, pérdida progresiva post-α_stall, CD(α) parásita + inducida | S6 | inline | `8a027ac` |
+| T3b | Derivadas de estabilidad y control derivadas de la geometría de cola (Cm_α, Cm_δe, Cl_δa, Cn_δr, CY_β) | S6 | inline | `974173b` |
+| T4 | Integrador 6DOF a paso fijo 1/250 s, determinista, sin reloj de pared en el core | S6 | inline | `e5ad42c` |
 | T5 | Atmósfera: viento constante + ráfagas desde generador sembrado (reproducible) | S7 | inline | — |
 | T6 | Escenarios de calibración contra `docs/calibration/ranger-v2-1220.md` §3: despegue y rodadura, ascenso, pérdida, viraje de 30°, planeo sin motor | S1, S2 | inline | — |
 | T7 | Telemetría: frame con magnitudes cerradas, ring buffer de 5 s a 100 Hz, replay desde un script de entradas | S6 | inline | — |
 | T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | inline | — |
 
-Dependencies: T1 → T2 → T3 → T4 → (T5, T6) → T7 → T8. All inline: each task depends on the
-previous one, so there are no independent units to delegate.
+Dependencies: T1 → T2 → T3 → T3b → T4 → (T5, T6) → T7 → T8. All inline: each task depends on
+the previous one, so there are no independent units to delegate.
+
+T3b was not in the original plan: assembling the moments for T4 needs the derivative set, and
+the lateral coefficients (`lateral`) were already declared in the data file without a consumer.
+It is recorded as its own task so the moment signs have a home with tests.
 
 Not in this feature: renderer, cámaras, entrada de dispositivos, selector de configuración,
 daño, lecciones, diagnóstico, persistencia.
@@ -133,6 +138,34 @@ Los tests de T1 fijan los signos para que nadie los mute en silencio.
   la sesión desde el repo, no desde `$HOME`.
 - T2 requirió `@types/node` como devDependency (el test lee el JSON con `node:fs` para no
   agregar `resolveJsonModule` al core). Cambio de configuración, no de comportamiento.
+- T3 → `8a027ac`, corregido en `1e40318` (el vector de sustentación se inclina **adelante**
+  del eje del cuerpo, no atrás: con α > 0 el plano de sustentación no es perpendicular al
+  eje X). 81 tests verdes, `tsc --noEmit` limpio.
+- T3b → `974173b`. Las derivadas no se guardan: se derivan de los factores estimados del
+  data file más áreas y brazos de palanca. `Cm_α` sale negativo con los valores del Ranger,
+  que es la comprobación de que la cola estabiliza.
+- El boceto del plan (`docs/plan.md` §2) pide el integrador semi-implícito con RK4 *detrás
+  de un flag*. T4 entrega el semi-implícito; RK4 queda para cuando una comparación de
+  trayectorias muestre que hace falta.
+- T4 → `04a8f49` (fuerzas, momentos y empuje), `3c32127` (ecuación rotacional con el tensor
+  completo) y `e5ad42c` (integrador a paso fijo). 130 tests verdes, `tsc --noEmit` limpio.
+  T4 se partió en tres slices de revisión porque el ensamblado de fuerzas y el integrador
+  son unidades separadas: el primero se puede leer como física, el segundo como esquema
+  numérico.
+
+**Defecto abierto (bloquea T6, no T5)**: `thrust.thrustFalloffPerMetrePerSecond = 0.35`
+apaga el empuje a `1/0.35 = 2.86 m/s`, y la velocidad de pérdida del Ranger es 7.27 m/s.
+No existe ninguna velocidad a la que el ala sostenga el peso **y** la hélice empuje, así
+que con estos datos el avión no puede volar motorizado: solo planea. En crucero (12 m/s)
+el arrastre de vuelo nivelado es 1.27 N y el modelo entrega 0 N. El coeficiente es
+`1/V_pitch` y la hélice declarada tiene 0.127 m de paso, de modo que el valor correcto está
+en el orden de 0.06, no de 0.35. Derivarlo bien exige las RPM del motor, que no están en el
+data file. Se resuelve en T6 con el dueño (medición de empuje estático o RPM real).
+
+Aprendizaje de los tests: la caída libre "en aire quieto" no sirve para aislar el
+integrador —apenas el avión toma velocidad aparecen sustentación y momento— y una rotación
+pura en aire quieto tampoco mantiene la velocidad angular. Los tests de integración pura
+corren en vacío (`density: 0`), que es la forma de aislar el esquema numérico de la aerodinámica.
 - **T2 revisado con datos reales** → `9986fde`. El dueño aportó: batería 3S 2200 mAh 50C
   (masa 1.090 kg), deflexiones del manual en los rates que él vuela (alerón low 8 mm,
   elevador low 10 mm, timón high 15 mm) y la cota de empuje ("casi 1 a 1 pero no hace
