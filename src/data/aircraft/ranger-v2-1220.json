@@ -1,0 +1,93 @@
+{
+  "name": "FMS Ranger V2 1220 mm",
+  "notes": "Calibration baseline for v1. Group provenance per docs/adr/0004: published facts, derived arithmetic, or labelled estimates. Never present an estimate as published.",
+  "geometry": {
+    "provenance": "published",
+    "wingspan": 1.22,
+    "wingArea": 0.254,
+    "overallLength": 0.947,
+    "horizontalTailSpan": 0.42,
+    "horizontalTailArea": 0.036,
+    "verticalTailArea": 0.022
+  },
+  "tailGeometry": {
+    "provenance": "estimated",
+    "assumption": "A1/A2 in docs/calibration/ranger-v2-1220.md: tail areas and arms are not published. Values are scaled from photographs and the Cessna 152 proportions. Settled by measuring the owner's airframe.",
+    "horizontalTailMomentArm": 0.55,
+    "verticalTailMomentArm": 0.55
+  },
+  "mass": {
+    "provenance": "published",
+    "assumption": "All-up mass is the land configuration. The published 1200 g figure includes floats, which v1 does not model.",
+    "allUpMass": 1.0,
+    "cgFromLeadingEdge": {
+      "min": 0.05,
+      "max": 0.06,
+      "nominal": 0.055
+    }
+  },
+  "pointMasses": {
+    "provenance": "estimated",
+    "assumption": "A3 in docs/calibration/ranger-v2-1220.md: no published inertia. A seven-point distribution over the published geometry, offsets in body axes (x forward, y right, z down) from the CG. Wing halves sit at y = +/-0.35 m so their roll inertia matches a uniform rod of the published span. Settled by a physical pendulum or bifilar test on the real airframe.",
+    "items": [
+      { "label": "wingLeft", "mass": 0.09, "offset": { "x": 0.0, "y": -0.35, "z": 0.0 } },
+      { "label": "wingRight", "mass": 0.09, "offset": { "x": 0.0, "y": 0.35, "z": 0.0 } },
+      { "label": "fuselage", "mass": 0.26, "offset": { "x": -0.02, "y": 0.0, "z": 0.0 } },
+      { "label": "tail", "mass": 0.05, "offset": { "x": -0.5, "y": 0.0, "z": 0.0 } },
+      { "label": "motor", "mass": 0.06, "offset": { "x": 0.48, "y": 0.0, "z": -0.02 } },
+      { "label": "battery", "mass": 0.16, "offset": { "x": 0.05, "y": 0.0, "z": 0.02 } },
+      { "label": "systems", "mass": 0.29, "offset": { "x": 0.0, "y": 0.0, "z": 0.03 } }
+    ]
+  },
+  "lift": {
+    "provenance": "estimated",
+    "assumption": "A4 in docs/calibration/ranger-v2-1220.md: EPO wing, semi-flat-bottom section, slight washout, no flaps. Bounded by the 7.0 m/s stall-speed target: CL_max 1.3 at 1.000 kg over 0.254 m2.",
+    "cl0": 0.25,
+    "clAlphaPerRad": 4.5,
+    "clMax": 1.3,
+    "alphaStall": 0.24,
+    "postStallSlopePerRad": -1.2
+  },
+  "drag": {
+    "provenance": "estimated",
+    "assumption": "A5 in docs/calibration/ranger-v2-1220.md: EPO surface roughness and fixed tricycle gear. Bounded by the ~9:1 glide-ratio target.",
+    "cd0": 0.04,
+    "oswaldEfficiency": 0.75
+  },
+  "lateral": {
+    "provenance": "estimated",
+    "assumption": "Typical values for a high-wing trainer of this size; no published data. Bounded by the roll-rate and turn-radius targets.",
+    "clBetaPerRad": -0.05,
+    "cnBetaPerRad": 0.06,
+    "rollDampingPerRad": -0.45,
+    "pitchDampingPerRad": -6.0,
+    "yawDampingPerRad": -0.6
+  },
+  "control": {
+    "provenance": "estimated",
+    "assumption": "A6 in docs/calibration/ranger-v2-1220.md: throws are not published. Set to the largest deflection that still meets the roll/pitch rate targets. Settled by measuring the owner's throws.",
+    "maxDeflectionRad": {
+      "aileron": 0.35,
+      "elevator": 0.35,
+      "rudder": 0.35
+    },
+    "effectivenessPerRad": {
+      "aileron": 0.12,
+      "elevator": 0.35,
+      "rudder": 0.08
+    }
+  },
+  "thrust": {
+    "provenance": "estimated",
+    "assumption": "Derived from the published power system (3136-1200KV, 20A ESC, 3S, 10x5 prop), not measured. Static thrust of order 0.8-0.9 of weight. Settled by a static-thrust measurement with a luggage scale.",
+    "maxStaticThrustNewtons": 8.3,
+    "responseTimeConstantSeconds": 0.02,
+    "thrustFalloffPerMetrePerSecond": 0.35
+  },
+  "prop": {
+    "provenance": "published",
+    "diameter": 0.254,
+    "pitch": 0.127,
+    "blades": 2
+  }
+}

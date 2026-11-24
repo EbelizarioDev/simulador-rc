@@ -1,0 +1,313 @@
+/**
+ * The aircraft contract: parameters as data, every derived quantity computed.
+ *
+ * Shape follows `docs/plan.md` §3.1. Provenance follows `docs/adr/0004`: a group
+ * is `published`, `derived` or `estimated`, and an estimate must state the
+ * assumption it rests on and what would settle it. A derived quantity is never
+ * stored — it is computed from geometry and mass, so it cannot contradict them.
+ *
+ * Nothing here touches the DOM, a renderer or the clock.
+ */
+
+import type { Vec3 } from './frames';
+import { G, SEA_LEVEL_DENSITY } from './units';
+
+export type Provenance = 'published' | 'derived' | 'estimated';
+
+export interface Sourced {
+  readonly provenance: Provenance;
+  /** Required when `provenance` is `estimated`: what the number rests on. */
+  readonly assumption?: string;
+}
+
+export interface Geometry extends Sourced {
+  readonly wingspan: number;
+  readonly wingArea: number;
+  readonly overallLength: number;
+  readonly horizontalTailSpan: number;
+  readonly horizontalTailArea: number;
+  readonly verticalTailArea: number;
+}
+
+export interface TailGeometry extends Sourced {
+  readonly horizontalTailMomentArm: number;
+  readonly verticalTailMomentArm: number;
+}
+
+export interface CgRange {
+  readonly min: number;
+  readonly max: number;
+  readonly nominal: number;
+}
+
+export interface MassProperties extends Sourced {
+  readonly allUpMass: number;
+  readonly cgFromLeadingEdge: CgRange;
+}
+
+export interface PointMass {
+  readonly label: string;
+  readonly mass: number;
+  /** Offset from the CG in body axes: x forward, y right, z down. */
+  readonly offset: Vec3;
+}
+
+export interface PointMassSet extends Sourced {
+  readonly items: readonly PointMass[];
+}
+
+export interface LiftParams extends Sourced {
+  readonly cl0: number;
+  readonly clAlphaPerRad: number;
+  readonly clMax: number;
+  readonly alphaStall: number;
+  readonly postStallSlopePerRad: number;
+}
+
+export interface DragParams extends Sourced {
+  readonly cd0: number;
+  readonly oswaldEfficiency: number;
+}
+
+export interface LateralParams extends Sourced {
+  readonly clBetaPerRad: number;
+  readonly cnBetaPerRad: number;
+  readonly rollDampingPerRad: number;
+  readonly pitchDampingPerRad: number;
+  readonly yawDampingPerRad: number;
+}
+
+export type ControlChannel = 'aileron' | 'elevator' | 'rudder';
+
+export interface ControlParams extends Sourced {
+  readonly maxDeflectionRad: Readonly<Record<ControlChannel, number>>;
+  readonly effectivenessPerRad: Readonly<Record<ControlChannel, number>>;
+}
+
+export interface ThrustParams extends Sourced {
+  readonly maxStaticThrustNewtons: number;
+  readonly responseTimeConstantSeconds: number;
+  readonly thrustFalloffPerMetrePerSecond: number;
+}
+
+export interface PropParams extends Sourced {
+  readonly diameter: number;
+  readonly pitch: number;
+  readonly blades: number;
+}
+
+export interface Aircraft {
+  readonly name: string;
+  readonly geometry: Geometry;
+  readonly tailGeometry: TailGeometry;
+  readonly mass: MassProperties;
+  readonly pointMasses: PointMassSet;
+  readonly lift: LiftParams;
+  readonly drag: DragParams;
+  readonly lateral: LateralParams;
+  readonly control: ControlParams;
+  readonly thrust: ThrustParams;
+  readonly prop: PropParams;
+}
+
+export interface InertiaTensor {
+  readonly ixx: number;
+  readonly iyy: number;
+  readonly izz: number;
+  readonly ixy: number;
+  readonly ixz: number;
+  readonly iyz: number;
+  readonly iyx: number;
+  readonly izx: number;
+  readonly izy: number;
+}
+
+export interface Derived {
+  /** b^2 / S */
+  readonly aspectRatio: number;
+  /** S / b */
+  readonly meanChord: number;
+  /** m / S, kg/m^2 */
+  readonly wingLoading: number;
+  /** W = m g, newtons */
+  readonly weightNewtons: number;
+  /** CG position as a percentage of the mean aerodynamic chord. */
+  readonly cgPercentMac: number;
+  /** k in CD = CD0 + k CL^2 */
+  readonly inducedDragFactor: number;
+  /** sqrt(2W / (rho S CLmax)), m/s */
+  readonly stallSpeed: number;
+  readonly inertia: InertiaTensor;
+}
+
+const GROUPS = [
+  'geometry',
+  'tailGeometry',
+  'mass',
+  'pointMasses',
+  'lift',
+  'drag',
+  'lateral',
+  'control',
+  'thrust',
+  'prop',
+] as const;
+
+const PROVENANCES: readonly Provenance[] = ['published', 'derived', 'estimated'];
+
+function fail(message: string): never {
+  throw new Error(`invalid aircraft parameters: ${message}`);
+}
+
+function group<T extends Sourced>(raw: Record<string, unknown>, name: string): T {
+  const value = raw[name] as (T & Record<string, unknown>) | undefined;
+  if (value === undefined || value === null || typeof value !== 'object') {
+    fail(`missing group "${name}"`);
+  }
+  if (!PROVENANCES.includes(value.provenance)) {
+    fail(`group "${name}" has an invalid or missing provenance`);
+  }
+  if (value.provenance === 'estimated' && !value.assumption) {
+    fail(`group "${name}" is estimated but states no assumption`);
+  }
+  return value;
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const key of Object.keys(value as object)) {
+      deepFreeze((value as Record<string, unknown>)[key]);
+    }
+  }
+  return value;
+}
+
+/**
+ * Validate a parsed parameter payload and freeze it. Throws with a message that
+ * names the offending group, so a broken data file fails at load, not in flight.
+ */
+export function validateAircraft(raw: unknown): Aircraft {
+  if (typeof raw !== 'object' || raw === null) {
+    fail('payload is not an object');
+  }
+  const record = raw as Record<string, unknown>;
+  const name = typeof record.name === 'string' ? record.name : 'unnamed aircraft';
+
+  const aircraft: Aircraft = {
+    name,
+    geometry: group<Geometry>(record, 'geometry'),
+    tailGeometry: group<TailGeometry>(record, 'tailGeometry'),
+    mass: group<MassProperties>(record, 'mass'),
+    pointMasses: group<PointMassSet>(record, 'pointMasses'),
+    lift: group<LiftParams>(record, 'lift'),
+    drag: group<DragParams>(record, 'drag'),
+    lateral: group<LateralParams>(record, 'lateral'),
+    control: group<ControlParams>(record, 'control'),
+    thrust: group<ThrustParams>(record, 'thrust'),
+    prop: group<PropParams>(record, 'prop'),
+  };
+
+  for (const key of Object.keys(record)) {
+    if (key !== 'name' && key !== 'notes' && !(GROUPS as readonly string[]).includes(key)) {
+      fail(`unknown top-level key "${key}"`);
+    }
+  }
+
+  if (!(aircraft.geometry.wingspan > 0) || !(aircraft.geometry.wingArea > 0)) {
+    fail('wingspan and wingArea must be positive');
+  }
+  if (!(aircraft.mass.allUpMass > 0)) {
+    fail('allUpMass must be positive');
+  }
+  if (aircraft.pointMasses.items.length === 0) {
+    fail('pointMasses must not be empty');
+  }
+
+  return deepFreeze(aircraft);
+}
+
+/** b^2 / S */
+export function aspectRatio(aircraft: Aircraft): number {
+  const { wingspan, wingArea } = aircraft.geometry;
+  return (wingspan * wingspan) / wingArea;
+}
+
+/** S / b */
+export function meanChord(aircraft: Aircraft): number {
+  const { wingspan, wingArea } = aircraft.geometry;
+  return wingArea / wingspan;
+}
+
+/** m / S in kg/m^2 */
+export function wingLoading(aircraft: Aircraft): number {
+  return aircraft.mass.allUpMass / aircraft.geometry.wingArea;
+}
+
+/** Weight in newtons. */
+export function weight(aircraft: Aircraft): number {
+  return aircraft.mass.allUpMass * G;
+}
+
+/**
+ * CG position as a percentage of the mean chord.
+ * `cgMeters` defaults to the nominal published position.
+ */
+export function cgPercentMac(aircraft: Aircraft, cgMeters?: number): number {
+  const cg = cgMeters ?? aircraft.mass.cgFromLeadingEdge.nominal;
+  return (cg / meanChord(aircraft)) * 100;
+}
+
+/** k in CD = CD0 + k CL^2, with k = 1 / (pi AR e). */
+export function inducedDragFactor(aircraft: Aircraft): number {
+  return 1 / (Math.PI * aspectRatio(aircraft) * aircraft.drag.oswaldEfficiency);
+}
+
+/**
+ * Stall speed in m/s: sqrt(2W / (rho S CLmax)) at sea level.
+ * Only as good as CLmax, which is an estimate until M0 measures it.
+ */
+export function stallSpeed(aircraft: Aircraft): number {
+  const denominator =
+    SEA_LEVEL_DENSITY * aircraft.geometry.wingArea * aircraft.lift.clMax;
+  return Math.sqrt((2 * weight(aircraft)) / denominator);
+}
+
+/**
+ * Inertia tensor about the CG from the declared point-mass distribution.
+ * Off-diagonal terms are the negated products of inertia, so the returned
+ * object is symmetric by construction.
+ */
+export function inertiaTensor(aircraft: Aircraft): InertiaTensor {
+  let ixx = 0;
+  let iyy = 0;
+  let izz = 0;
+  let ixy = 0;
+  let ixz = 0;
+  let iyz = 0;
+
+  for (const { mass, offset } of aircraft.pointMasses.items) {
+    ixx += mass * (offset.y * offset.y + offset.z * offset.z);
+    iyy += mass * (offset.x * offset.x + offset.z * offset.z);
+    izz += mass * (offset.x * offset.x + offset.y * offset.y);
+    ixy -= mass * offset.x * offset.y;
+    ixz -= mass * offset.x * offset.z;
+    iyz -= mass * offset.y * offset.z;
+  }
+
+  return { ixx, iyy, izz, ixy, ixz, iyz, iyx: ixy, izx: ixz, izy: iyz };
+}
+
+/** Every derived quantity, recomputed on each call so no caller can corrupt it. */
+export function deriveAll(aircraft: Aircraft): Derived {
+  return {
+    aspectRatio: aspectRatio(aircraft),
+    meanChord: meanChord(aircraft),
+    wingLoading: wingLoading(aircraft),
+    weightNewtons: weight(aircraft),
+    cgPercentMac: cgPercentMac(aircraft),
+    inducedDragFactor: inducedDragFactor(aircraft),
+    stallSpeed: stallSpeed(aircraft),
+    inertia: inertiaTensor(aircraft),
+  };
+}
