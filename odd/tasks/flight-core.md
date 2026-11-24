@@ -45,7 +45,7 @@ Reference: `GLOSSARY.md` (vocabulary), `docs/calibration/ranger-v2-1220.md` (tar
 
 | ID | Task | Specs | Route | Commit |
 |---|---|---|---|---|
-| T1 | Convenciones de unidades (SI) y frames — Cuerpo: X adelante, Y derecha, Z **abajo** (right-handed, alineado con NED) — con tests que fijan los signos de α, β y momentos | S6 | worker | pendiente |
+| T1 | Convenciones de unidades (SI) y frames — Cuerpo: X adelante, Y derecha, Z **abajo** (right-handed, alineado con NED) — con tests que fijan los signos de α, β y momentos | S6 | worker | `7f21d41` |
 | T2 | Esquema de parámetros del Ranger y **valores derivados** (AR, MAC, carga alar, inercia desde geometría); nada derivable se escribe a mano | S1, S2 | inline | — |
 | T3 | Curvas aerodinámicas: CL(α) lineal, CLmax, pérdida progresiva post-α_stall, CD(α) parásita + inducida | S6 | inline | — |
 | T4 | Integrador 6DOF a paso fijo 1/250 s, determinista, sin reloj de pared en el core | S6 | inline | — |
