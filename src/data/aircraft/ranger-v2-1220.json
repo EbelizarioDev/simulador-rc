@@ -1,5 +1,5 @@
 {
-  "name": "FMS Ranger V2 1220 mm",
+  "name": "FMS Ranger V2 1220 mm (owner's airframe, 3S 2200)",
   "notes": "Calibration baseline for v1. Group provenance per docs/adr/0004: published facts, derived arithmetic, or labelled estimates. Never present an estimate as published.",
   "geometry": {
     "provenance": "published",
@@ -12,14 +12,14 @@
   },
   "tailGeometry": {
     "provenance": "estimated",
-    "assumption": "A1/A2 in docs/calibration/ranger-v2-1220.md: tail areas and arms are not published. Values are scaled from photographs and the Cessna 152 proportions. Settled by measuring the owner's airframe.",
+    "assumption": "A1/A2 in docs/calibration/ranger-v2-1220.md: tail areas and arms are not published. Scaled from photographs and the Cessna 152 proportions. Settled by measuring the owner's airframe.",
     "horizontalTailMomentArm": 0.55,
     "verticalTailMomentArm": 0.55
   },
   "mass": {
-    "provenance": "published",
-    "assumption": "All-up mass is the land configuration. The published 1200 g figure includes floats, which v1 does not model.",
-    "allUpMass": 1.0,
+    "provenance": "estimated",
+    "assumption": "The published 1000 g is the land configuration with the recommended 3S 1300 mAh 25C pack (~110 g). The owner flies a 3S 2200 mAh 50C pack (~200 g), so 1.000 kg + ~0.09 kg. The 1200 g published figure includes floats, which v1 does not model. Settled by weighing the model on a kitchen scale.",
+    "allUpMass": 1.09,
     "cgFromLeadingEdge": {
       "min": 0.05,
       "max": 0.06,
@@ -28,20 +28,20 @@
   },
   "pointMasses": {
     "provenance": "estimated",
-    "assumption": "A3 in docs/calibration/ranger-v2-1220.md: no published inertia. A seven-point distribution over the published geometry, offsets in body axes (x forward, y right, z down) from the CG. Wing halves sit at y = +/-0.35 m so their roll inertia matches a uniform rod of the published span. Settled by a physical pendulum or bifilar test on the real airframe.",
+    "assumption": "A3 in docs/calibration/ranger-v2-1220.md: no published inertia. Seven-point distribution summing to the all-up mass, offsets in body axes (x forward, y right, z down) from the CG. Wing halves sit at y = +/-0.35 m so their roll inertia matches a uniform rod of the published span. The battery point is the owner's 3S 2200 pack. Settled by a bifilar or pendulum test on the real airframe.",
     "items": [
       { "label": "wingLeft", "mass": 0.09, "offset": { "x": 0.0, "y": -0.35, "z": 0.0 } },
       { "label": "wingRight", "mass": 0.09, "offset": { "x": 0.0, "y": 0.35, "z": 0.0 } },
       { "label": "fuselage", "mass": 0.26, "offset": { "x": -0.02, "y": 0.0, "z": 0.0 } },
       { "label": "tail", "mass": 0.05, "offset": { "x": -0.5, "y": 0.0, "z": 0.0 } },
       { "label": "motor", "mass": 0.06, "offset": { "x": 0.48, "y": 0.0, "z": -0.02 } },
-      { "label": "battery", "mass": 0.16, "offset": { "x": 0.05, "y": 0.0, "z": 0.02 } },
-      { "label": "systems", "mass": 0.29, "offset": { "x": 0.0, "y": 0.0, "z": 0.03 } }
+      { "label": "battery", "mass": 0.2, "offset": { "x": 0.05, "y": 0.0, "z": 0.02 } },
+      { "label": "systems", "mass": 0.34, "offset": { "x": 0.0, "y": 0.0, "z": 0.03 } }
     ]
   },
   "lift": {
     "provenance": "estimated",
-    "assumption": "A4 in docs/calibration/ranger-v2-1220.md: EPO wing, semi-flat-bottom section, slight washout, no flaps. Bounded by the 7.0 m/s stall-speed target: CL_max 1.3 at 1.000 kg over 0.254 m2.",
+    "assumption": "A4 in docs/calibration/ranger-v2-1220.md: EPO wing, semi-flat-bottom section, slight washout, no flaps. Bounded by the stall-speed target: CL_max 1.3 at 1.090 kg over 0.254 m2 gives 7.27 m/s.",
     "cl0": 0.25,
     "clAlphaPerRad": 4.5,
     "clMax": 1.3,
@@ -64,23 +64,30 @@
     "yawDampingPerRad": -0.6
   },
   "control": {
-    "provenance": "estimated",
-    "assumption": "A6 in docs/calibration/ranger-v2-1220.md: throws are not published. Set to the largest deflection that still meets the roll/pitch rate targets. Settled by measuring the owner's throws.",
-    "maxDeflectionRad": {
-      "aileron": 0.35,
-      "elevator": 0.35,
-      "rudder": 0.35
+    "provenance": "published",
+    "assumption": "Throws are the manual's dual-rate table, at the rates the owner actually flies: aileron and elevator low rate, rudder factory high rate. The 15/10/15 mm high-rate figures are recorded for the high-rate rows. Deflection angles are DERIVED from these millimetres and the estimated control-surface chords below, never stored.",
+    "maxDeflectionMm": {
+      "aileron": { "low": 8, "high": 10 },
+      "elevator": { "low": 10, "high": 15 },
+      "rudder": { "low": 12, "high": 15 }
     },
-    "effectivenessPerRad": {
-      "aileron": 0.12,
-      "elevator": 0.35,
-      "rudder": 0.08
+    "flownRate": {
+      "aileron": "low",
+      "elevator": "low",
+      "rudder": "high"
+    },
+    "controlSurfaceChordM": {
+      "provenance": "estimated",
+      "assumption": "Control-surface chords are not published. Aileron ~26 % of the 208 mm mean wing chord; elevator and rudder scaled from photographs. Settled by measuring the surfaces.",
+      "aileron": 0.055,
+      "elevator": 0.06,
+      "rudder": 0.07
     }
   },
   "thrust": {
     "provenance": "estimated",
-    "assumption": "Derived from the published power system (3136-1200KV, 20A ESC, 3S, 10x5 prop), not measured. Static thrust of order 0.8-0.9 of weight. Settled by a static-thrust measurement with a luggage scale.",
-    "maxStaticThrustNewtons": 8.3,
+    "assumption": "Owner-reported: thrust-to-weight close to 1:1 and the model cannot hover, which bounds static thrust strictly below weight. Taken as 0.93 W. Settled by a static-thrust pull test against a luggage scale.",
+    "thrustToWeightRatio": 0.93,
     "responseTimeConstantSeconds": 0.02,
     "thrustFalloffPerMetrePerSecond": 0.35
   },

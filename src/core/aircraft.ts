@@ -78,14 +78,28 @@ export interface LateralParams extends Sourced {
 }
 
 export type ControlChannel = 'aileron' | 'elevator' | 'rudder';
+export type ControlRate = 'low' | 'high';
+
+export interface ControlSurfaceChords extends Sourced {
+  readonly aileron: number;
+  readonly elevator: number;
+  readonly rudder: number;
+}
 
 export interface ControlParams extends Sourced {
-  readonly maxDeflectionRad: Readonly<Record<ControlChannel, number>>;
-  readonly effectivenessPerRad: Readonly<Record<ControlChannel, number>>;
+  /** Linear throw at the trailing edge, published by the manual's dual-rate table. */
+  readonly maxDeflectionMm: Readonly<
+    Record<ControlChannel, Readonly<Record<ControlRate, number>>>
+  >;
+  /** The rate the owner actually flies each surface at. */
+  readonly flownRate: Readonly<Record<ControlChannel, ControlRate>>;
+  /** Estimated: turns a published millimetre throw into an angle. */
+  readonly controlSurfaceChordM: ControlSurfaceChords;
 }
 
 export interface ThrustParams extends Sourced {
-  readonly maxStaticThrustNewtons: number;
+  /** Owner-bounded: close to 1:1 but the model cannot hover, so strictly below 1. */
+  readonly thrustToWeightRatio: number;
   readonly responseTimeConstantSeconds: number;
   readonly thrustFalloffPerMetrePerSecond: number;
 }
@@ -137,6 +151,10 @@ export interface Derived {
   readonly inducedDragFactor: number;
   /** sqrt(2W / (rho S CLmax)), m/s */
   readonly stallSpeed: number;
+  /** Static thrust in newtons, bounded above by weight. */
+  readonly maxStaticThrustNewtons: number;
+  /** Deflection angle in radians at the rate the owner flies. */
+  readonly flownDeflectionRad: Readonly<Record<ControlChannel, number>>;
   readonly inertia: InertiaTensor;
 }
 
@@ -223,6 +241,17 @@ export function validateAircraft(raw: unknown): Aircraft {
   if (aircraft.pointMasses.items.length === 0) {
     fail('pointMasses must not be empty');
   }
+  for (const channel of ['aileron', 'elevator', 'rudder'] as const) {
+    if (!aircraft.control.maxDeflectionMm[channel]) {
+      fail(`control throws missing for "${channel}"`);
+    }
+    if (!aircraft.control.flownRate[channel]) {
+      fail(`flownRate missing for "${channel}"`);
+    }
+    if (!(aircraft.control.controlSurfaceChordM[channel] > 0)) {
+      fail(`controlSurfaceChordM must be positive for "${channel}"`);
+    }
+  }
 
   return deepFreeze(aircraft);
 }
@@ -273,6 +302,33 @@ export function stallSpeed(aircraft: Aircraft): number {
   return Math.sqrt((2 * weight(aircraft)) / denominator);
 }
 
+/** Static thrust in newtons. */
+export function maxStaticThrust(aircraft: Aircraft): number {
+  return aircraft.thrust.thrustToWeightRatio * weight(aircraft);
+}
+
+/**
+ * Deflection angle from a published linear throw and an estimated surface chord:
+ * `asin(throw / chord)`. The chord is an estimate, so the angle inherits that.
+ */
+export function deflectionRad(
+  aircraft: Aircraft,
+  channel: ControlChannel,
+  rate: ControlRate,
+): number {
+  const millimetres = aircraft.control.maxDeflectionMm[channel][rate];
+  const chord = aircraft.control.controlSurfaceChordM[channel];
+  return Math.asin(Math.min(1, millimetres / 1000 / chord));
+}
+
+/** Deflection angle at the rate the owner actually flies each surface. */
+export function flownDeflectionRad(
+  aircraft: Aircraft,
+  channel: ControlChannel,
+): number {
+  return deflectionRad(aircraft, channel, aircraft.control.flownRate[channel]);
+}
+
 /**
  * Inertia tensor about the CG from the declared point-mass distribution.
  * Off-diagonal terms are the negated products of inertia, so the returned
@@ -308,6 +364,12 @@ export function deriveAll(aircraft: Aircraft): Derived {
     cgPercentMac: cgPercentMac(aircraft),
     inducedDragFactor: inducedDragFactor(aircraft),
     stallSpeed: stallSpeed(aircraft),
+    maxStaticThrustNewtons: maxStaticThrust(aircraft),
+    flownDeflectionRad: {
+      aileron: flownDeflectionRad(aircraft, 'aileron'),
+      elevator: flownDeflectionRad(aircraft, 'elevator'),
+      rudder: flownDeflectionRad(aircraft, 'rudder'),
+    },
     inertia: inertiaTensor(aircraft),
   };
 }

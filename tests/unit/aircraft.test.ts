@@ -5,11 +5,14 @@ import {
   aspectRatio,
   cgPercentMac,
   deriveAll,
+  flownDeflectionRad,
   inducedDragFactor,
   inertiaTensor,
+  maxStaticThrust,
   meanChord,
   validateAircraft,
   wingLoading,
+  weight,
   type Aircraft,
 } from '../../src/core/aircraft';
 import { G } from '../../src/core/units';
@@ -45,6 +48,8 @@ const DERIVED_KEYS = [
   'stallSpeed',
   'weight',
   'inertia',
+  'maxStaticThrustNewtons',
+  'maxDeflectionRad',
 ];
 
 describe('ranger parameters', () => {
@@ -95,14 +100,44 @@ describe('derived values match the calibration document', () => {
     expect(meanChord(load())).toBeCloseTo(0.208, 3);
   });
 
-  it('wing loading is 3.94 kg/m2', () => {
-    expect(wingLoading(load())).toBeCloseTo(3.94, 2);
+  it('wing loading is 4.29 kg/m2 on the owner 3S 2200 pack', () => {
+    expect(wingLoading(load())).toBeCloseTo(4.29, 2);
   });
 
-  it('all-up weight is 1.000 kg times g', () => {
+  it('all-up weight is 1.090 kg times g', () => {
     const aircraft = load();
-    expect(aircraft.mass.allUpMass).toBeCloseTo(1.0, 6);
-    expect(deriveAll(aircraft).weightNewtons).toBeCloseTo(1.0 * G, 6);
+    expect(aircraft.mass.allUpMass).toBeCloseTo(1.09, 6);
+    expect(deriveAll(aircraft).weightNewtons).toBeCloseTo(1.09 * G, 6);
+  });
+
+  it('stall speed is 7.27 m/s at CL_max 1.3', () => {
+    expect(deriveAll(load()).stallSpeed).toBeCloseTo(7.27, 1);
+  });
+
+  it('static thrust stays below weight, because the model cannot hover', () => {
+    const aircraft = load();
+    expect(maxStaticThrust(aircraft)).toBeLessThan(weight(aircraft));
+    expect(maxStaticThrust(aircraft)).toBeGreaterThan(0.85 * weight(aircraft));
+  });
+
+  it('uses the manual throws at the rates the owner flies', () => {
+    const aircraft = load();
+    expect(aircraft.control.maxDeflectionMm.aileron).toEqual({ low: 8, high: 10 });
+    expect(aircraft.control.maxDeflectionMm.elevator).toEqual({ low: 10, high: 15 });
+    expect(aircraft.control.maxDeflectionMm.rudder).toEqual({ low: 12, high: 15 });
+    expect(aircraft.control.flownRate).toEqual({
+      aileron: 'low',
+      elevator: 'low',
+      rudder: 'high',
+    });
+  });
+
+  it('derives deflection angles from throws and surface chords', () => {
+    const aircraft = load();
+    // 8 mm over a 55 mm aileron chord, 10 mm over 60 mm, 15 mm over 70 mm
+    expect(flownDeflectionRad(aircraft, 'aileron')).toBeCloseTo(Math.asin(8 / 55), 6);
+    expect(flownDeflectionRad(aircraft, 'elevator')).toBeCloseTo(Math.asin(10 / 60), 6);
+    expect(flownDeflectionRad(aircraft, 'rudder')).toBeCloseTo(Math.asin(15 / 70), 6);
   });
 
   it('maps the published CG range onto 24.0 % to 28.8 % MAC', () => {

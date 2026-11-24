@@ -24,11 +24,15 @@ a fact.
 | Material | EPO (expanded polyolefin) | FMS manual |
 | Gear | Tricycle, steerable nosewheel | FMS manual / product page |
 | Flaps | **None** | Retailer spec sheet (hobbyzone) |
+| Control throws (high / low) | elevator 15 / 10 mm · aileron 10 / 8 mm · rudder 15 / 12 mm | Manual MAN-G0275, dual-rate table |
+| Owner's flown rates | aileron low (8 mm) · elevator low (10 mm) · rudder high (15 mm) | Owner report |
 | Stabiliser | Reflex V3 gyro in RTF / combo versions | FMS product page |
 
 **Weight resolution**: 1200 g corresponds to the float configuration. The published wing
 loading 39.4 g/dm² only closes with 1000 g on 25.4 dm² (1000 / 25.4 = 39.37), so the
-land configuration weight is taken as **1.000 kg**. The float configuration is real — the
+land configuration weight is taken as **1.000 kg**. The owner, however, flies a 3S 2200 mAh
+50C pack (~200 g) instead of the recommended 1300 mAh pack (~110 g), so the **calibration
+mass is 1.090 kg** — the value in the parameter file. Settled by a kitchen scale. The float configuration is real — the
 V2 ships with floats — but **out of v1 scope**: floats need a water surface and a distinct
 surface regime (buoyancy, planing, water rudder), and v1 has one field with a paved strip
 and grass. The v1 gear axis is tricycle / conventional only; the axis is named so a third
@@ -45,7 +49,9 @@ aspect ratio ≈ 6.9.
 | Wing area | — | S = 0.254 m² |
 | Aspect ratio | b²/S = 1.22² / 0.254 | **5.86** |
 | Mean chord | S/b = 0.254 / 1.22 | **208 mm** |
-| Wing loading | m/S = 1.000 / 0.254 | **3.94 kg/m²** (39.4 g/dm² ✓ matches published) |
+| Wing loading | m/S = 1.090 / 0.254 | **4.29 kg/m²** (the published 39.4 g/dm² is the stock 1300 mAh pack) |
+| Static thrust | 0.93 × W | **9.9 N** — owner-bounded: close to 1:1, cannot hover, so strictly below weight |
+| Flown deflections | asin(throw / surface chord) | aileron 0.146 rad · elevator 0.167 rad · rudder 0.216 rad |
 | CG as % MAC | 50–60 mm over 208 mm chord | **24–29 % MAC** |
 | Scale vs Cessna 152 | 1.22 m over 10.16 m | ≈ **1:8.3** span |
 
@@ -57,10 +63,10 @@ wing is stubbier than the aircraft it evokes. The simulator must model the *mode
 
 | Metric | Target | Basis |
 |---|---|---|
-| All-up mass | 1.000 kg | Published (land config) |
+| All-up mass | 1.090 kg | Published 1.000 kg on the stock 1300 pack, plus the owner's 2200 pack |
 | Wing area | 0.254 m² | Published |
 | CG | 24–29 % MAC | Published range, converted |
-| Stall speed | **7.0 m/s ± 0.5** | Derived, CL_max 1.2–1.4 |
+| Stall speed | **7.3 m/s ± 0.5** | Derived, CL_max 1.2–1.4 at 1.090 kg |
 | Cruise speed | ~13 m/s (47 km/h) | Estimate — owner to confirm |
 | Max level speed | ~17 m/s (61 km/h) | Derived from pitch speed (§4) |
 | Climb rate | 6–9 m/s | Estimate from thrust-to-weight — owner to confirm |
@@ -69,9 +75,10 @@ wing is stubbier than the aircraft it evokes. The simulator must model the *mode
 | Roll rate at cruise | 90–130 °/s | Estimate — owner to confirm |
 | Turn radius at 30° bank, 13 m/s | ~30 m | Derived: V²/(g·tan φ) |
 
-Stall speed arithmetic (so it can be checked): V = √(2W / (ρ·S·CL_max)) with W = 9.81 N,
-ρ = 1.225 kg/m³, S = 0.254 m², CL_max = 1.3 → √(19.62 / 0.4045) = **6.96 m/s**. CL_max 1.2
-gives 7.25 m/s and CL_max 1.4 gives 6.71 m/s, hence the ±0.5 band on a 7.0 m/s target.
+Stall speed arithmetic (so it can be checked): V = √(2W / (ρ·S·CL_max)) with W = 10.69 N
+(1.090 kg × g), ρ = 1.225 kg/m³, S = 0.254 m², CL_max = 1.3 → √(21.38 / 0.4045) = **7.27 m/s**.
+CL_max 1.2 gives 7.57 m/s and CL_max 1.4 gives 7.00 m/s, hence the ±0.5 band on a 7.3 m/s
+target.
 
 ## 4. Power-system cross-check
 
@@ -90,17 +97,22 @@ what makes the "almost vertical climb" marketing claim plausible.
 | A3 | Inertia tensor from a point-mass distribution over the published geometry | Derived, documented in the parameters file |
 | A4 | CL_max 1.2–1.4 (EPO wing, semi-flat-bottom, slight washout) | Bounded by the stall-speed target |
 | A5 | CD0 ≈ 0.04 (EPO surface, fixed tricycle gear) | Bounded by the glide-ratio target |
-| A6 | Control throws | **Not published.** Measured from the owner's airframe or set to the largest deflection that still meets the roll/pitch rate targets |
-| A7 | Reflex V3 gyro is **not** modelled in v1 — see §6 | Owner decision |
+| A6 | Control throws | **Resolved** from the manual's dual-rate table: elevator 15/10 mm, aileron 10/8 mm, rudder 15/12 mm; flown at aileron low, elevator low, rudder high |
+| A7 | Control-surface chords (aileron 55 mm, elevator 60 mm, rudder 70 mm) | Only used to turn the published millimetre throws into angles. Measured with a rule |
+| A8 | Pack weights (1300 mAh ≈ 110 g, 2200 mAh ≈ 200 g) | Settled by weighing both packs |
+| A9 | Static thrust ≈ 0.93 W | Owner observation: thrust-to-weight near 1:1 and no hover, so below weight. A luggage-scale pull test pins it |
+| A10 | Reflex V3 gyro is **not** modelled in v1 — see §6 | Resolved: the owner flies without it |
 
-## 6. Open item with the owner
+## 6. Stabilisation — resolved, out of v1
 
-The RTF and combo versions ship with the **Reflex V3** gyro/stabiliser. If the owner flies
-with stabilisation active (especially self-levelling), a simulator with no gyro will feel
-**harder** than the real aircraft, and that is a difference in the airframe-electronics, not
-in the flight model. Recommendation: v1 models the bare airframe with no stabilisation,
-because the lesson arc exists to expose exactly the errors a gyro hides. Verify the Ranger
-against the sim with the gyro **off** on the real aircraft.
+The RTF and combo versions ship with the **Reflex V3** gyro. The owner flies his Ranger
+**without it, even in wind**, and knows the airframe's limits, so v1 models the bare
+airframe and his verification against the real aircraft is fair: both are unassisted.
+
+Stabilisation becomes a feature of its own when the catalogue grows, attached to the
+aircraft that have it — the E-flite Apprentice's **SAFE** is the reference case, and it is
+not the same system as a simple rate damper, so it deserves its own design pass rather than
+a flag on the v1 airframe.
 
 ## 7. Verification loop with the owner
 
