@@ -46,7 +46,7 @@ Reference: `GLOSSARY.md` (vocabulary), `docs/calibration/ranger-v2-1220.md` (tar
 | ID | Task | Specs | Route | Commit |
 |---|---|---|---|---|
 | T1 | Convenciones de unidades (SI) y frames — Cuerpo: X adelante, Y derecha, Z **abajo** (right-handed, alineado con NED) — con tests que fijan los signos de α, β y momentos | S6 | worker | `7f21d41` |
-| T2 | Esquema de parámetros del Ranger y **valores derivados** (AR, MAC, carga alar, inercia desde geometría); nada derivable se escribe a mano | S1, S2 | inline | — |
+| T2 | Esquema de parámetros del Ranger y **valores derivados** (AR, MAC, carga alar, inercia desde geometría); nada derivable se escribe a mano | S1, S2 | inline | `1018904` |
 | T3 | Curvas aerodinámicas: CL(α) lineal, CLmax, pérdida progresiva post-α_stall, CD(α) parásita + inducida | S6 | inline | — |
 | T4 | Integrador 6DOF a paso fijo 1/250 s, determinista, sin reloj de pared en el core | S6 | inline | — |
 | T5 | Atmósfera: viento constante + ráfagas desde generador sembrado (reproducible) | S7 | inline | — |
@@ -123,3 +123,13 @@ Z abajo** (right-handed, alineado con NED), no Z arriba como decía el borrador 
 X adelante × Y derecha = Z abajo es lo único que cierra con mano derecha, y con Z abajo el
 ángulo de ataque sale α = atan2(w, u), positivo con el morro por encima de la trayectoria.
 Los tests de T1 fijan los signos para que nadie los mute en silencio.
+
+**Evidencia de implementación**:
+
+- T1 → `7f21d41`; T2 → `1018904`. 45 tests verdes, `tsc --noEmit` limpio.
+- La delegación a `gentle-ai-worker` funciona (T1), pero quedó bloqueada para T2: el writer
+  exige que la raíz de sesión sea un worktree git, y esta sesión vive en `~` mientras el
+  proyecto está en `~/repos/simulador-rc`. T2 se hizo inline. Para futuras features: abrir
+  la sesión desde el repo, no desde `$HOME`.
+- T2 requirió `@types/node` como devDependency (el test lee el JSON con `node:fs` para no
+  agregar `resolveJsonModule` al core). Cambio de configuración, no de comportamiento.
