@@ -101,7 +101,13 @@ export interface ThrustParams extends Sourced {
   /** Owner-bounded: close to 1:1 but the model cannot hover, so strictly below 1. */
   readonly thrustToWeightRatio: number;
   readonly responseTimeConstantSeconds: number;
-  readonly thrustFalloffPerMetrePerSecond: number;
+  /**
+   * Static full-throttle rpm of the power system. Multiplied by the prop pitch it
+   * gives the pitch speed, and its reciprocal is the thrust falloff: the two are
+   * derived, never written down, so a different prop cannot silently keep the old
+   * falloff with it.
+   */
+  readonly designRpm: number;
 }
 
 export interface PropParams extends Sourced {
@@ -266,6 +272,12 @@ export function validateAircraft(raw: unknown): Aircraft {
   if (aircraft.pointMasses.items.length === 0) {
     fail('pointMasses must not be empty');
   }
+  if (!(aircraft.thrust.designRpm > 0)) {
+    fail('propulsion designRpm must be positive');
+  }
+  if (!(aircraft.prop.pitch > 0)) {
+    fail('propeller pitch must be positive');
+  }
   for (const channel of ['aileron', 'elevator', 'rudder'] as const) {
     if (!aircraft.control.maxDeflectionMm[channel]) {
       fail(`control throws missing for "${channel}"`);
@@ -330,6 +342,28 @@ export function stallSpeed(aircraft: Aircraft): number {
 /** Static thrust in newtons. */
 export function maxStaticThrust(aircraft: Aircraft): number {
   return aircraft.thrust.thrustToWeightRatio * weight(aircraft);
+}
+
+/**
+ * Pitch speed in m/s: the speed at which the propeller's blade pitch is exactly
+ * used up, `pitch * rpm / 60`. Above it a propeller accelerates air backwards
+ * faster than the aircraft flies forward, so it stops making thrust.
+ */
+export function pitchSpeed(aircraft: Aircraft): number {
+  return aircraft.prop.pitch * (aircraft.thrust.designRpm / 60);
+}
+
+/**
+ * Thrust lost per metre per second of airspeed, `1 / pitch speed`.
+ *
+ * A propeller unloads roughly linearly from its static thrust to nothing at the
+ * pitch speed. The coefficient used to be a hand-written estimate of 0.35, which
+ * put that zero at 2.86 m/s — below the airframe's own stall speed, so the model
+ * could not hold level flight at any speed at all. Deriving it instead keeps the
+ * power system and the prop in agreement.
+ */
+export function thrustFalloffPerMetre(aircraft: Aircraft): number {
+  return 1 / pitchSpeed(aircraft);
 }
 
 /**

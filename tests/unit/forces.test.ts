@@ -1,8 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { dynamicPressure, longitudinalForce } from '../../src/core/aero';
-import { flownDeflectionRad, meanChord, validateAircraft, weight, type Aircraft } from '../../src/core/aircraft';
+import { dragCoefficient, dynamicPressure, longitudinalForce } from '../../src/core/aero';
+import {
+  deriveAll,
+  flownDeflectionRad,
+  meanChord,
+  validateAircraft,
+  weight,
+  type Aircraft,
+} from '../../src/core/aircraft';
 import { stabilityDerivatives } from '../../src/core/derivatives';
 import {
   NEUTRAL_CONTROLS,
@@ -202,6 +209,32 @@ describe('aerodynamic moments', () => {
     expect(moment.x).toBe(0);
     expect(moment.y).toBe(0);
     expect(moment.z).toBe(0);
+  });
+});
+
+/** The drag of level flight at a speed: the lift it needs, and what that costs. */
+function levelFlightDrag(aircraft: Aircraft, speed: number): number {
+  const area = aircraft.geometry.wingArea;
+  const q = dynamicPressure(SEA_LEVEL_DENSITY, speed);
+  const liftCoef = weight(aircraft) / (q * area);
+  return q * area * dragCoefficient(aircraft, liftCoef);
+}
+
+describe('the airframe can fly on its motor', () => {
+  it('out-thrusts the drag of level flight from just above the stall to cruise', () => {
+    const aircraft = load();
+    const stall = deriveAll(aircraft).stallSpeed;
+    for (const speed of [stall, stall * 1.2, stall * 1.6, 12, 14]) {
+      expect(thrustForce(aircraft, 1, speed)).toBeGreaterThan(
+        levelFlightDrag(aircraft, speed),
+      );
+    }
+  });
+
+  it('runs out of thrust past the pitch speed, because a propeller cannot reach it', () => {
+    const aircraft = load();
+    expect(thrustForce(aircraft, 1, 25)).toBe(0);
+    expect(levelFlightDrag(aircraft, 15)).toBeGreaterThan(0);
   });
 });
 

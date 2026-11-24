@@ -49,6 +49,7 @@ Reference: `GLOSSARY.md` (vocabulary), `docs/calibration/ranger-v2-1220.md` (tar
 | T2 | Esquema de parámetros del Ranger y **valores derivados** (AR, MAC, carga alar, inercia desde geometría); nada derivable se escribe a mano | S1, S2 | inline | `1018904` |
 | T3 | Curvas aerodinámicas: CL(α) lineal, CLmax, pérdida progresiva post-α_stall, CD(α) parásita + inducida | S6 | inline | `8a027ac` |
 | T3b | Derivadas de estabilidad y control derivadas de la geometría de cola (Cm_α, Cm_δe, Cl_δa, Cn_δr, CY_β) | S6 | inline | `974173b` |
+| T2b | Caída de empuje derivada del paso de hélice y las RPM; el coeficiente escrito a mano apagaba el motor bajo la pérdida | S1, S2, S6 | inline | `—` |
 | T4 | Integrador 6DOF a paso fijo 1/250 s, determinista, sin reloj de pared en el core | S6 | inline | `e5ad42c` |
 | T5 | Atmósfera: viento constante + ráfagas desde generador sembrado (reproducible) | S7 | inline | `4541c7c` |
 | T6 | Escenarios de calibración contra `docs/calibration/ranger-v2-1220.md` §3: despegue y rodadura, ascenso, pérdida, viraje de 30°, planeo sin motor | S1, S2 | inline | — |
@@ -161,14 +162,27 @@ Los tests de T1 fijan los signos para que nadie los mute en silencio.
   pedido y una cota de amplitud `turbulence*sqrt(2n)` que el test verifica en vez de
   suponer. 141 tests verdes.
 
-**Defecto abierto (bloquea T6, no T5)**: `thrust.thrustFalloffPerMetrePerSecond = 0.35`
+**Defecto cerrado en T2b** (era: bloqueaba T6): `thrust.thrustFalloffPerMetrePerSecond = 0.35`
 apaga el empuje a `1/0.35 = 2.86 m/s`, y la velocidad de pérdida del Ranger es 7.27 m/s.
 No existe ninguna velocidad a la que el ala sostenga el peso **y** la hélice empuje, así
 que con estos datos el avión no puede volar motorizado: solo planea. En crucero (12 m/s)
 el arrastre de vuelo nivelado es 1.27 N y el modelo entrega 0 N. El coeficiente es
 `1/V_pitch` y la hélice declarada tiene 0.127 m de paso, de modo que el valor correcto está
 en el orden de 0.06, no de 0.35. Derivarlo bien exige las RPM del motor, que no están en el
-data file. Se resuelve en T6 con el dueño (medición de empuje estático o RPM real).
+data file. Se resolvió en T2b con el dueño delegando la decisión técnica al agente: `designRpm` pasa a ser
+un dato **estimado** (9000 rpm estáticas) y la caída se **deriva** como `1/(pitch·rpm/60)`,
+que da 0.0525 y una V_pitch de 19.05 m/s. El data file ya no declara
+`thrustFalloffPerMetrePerSecond`, y un test lo verifica: nada derivable se escribe a mano.
+Velocidad tope resultante ≈ 16.5 m/s, y el empuje supera al arrastre de vuelo nivelado en
+todo el rango útil (por encima de la pérdida), que es la regla que los tests fijan.
+
+**Hallazgo abierto para T6**: el modelo no tiene `Cm0` (ni la contribución de la propia ala a
+la rigidez de cabeceo, sólo la cola). La consecuencia práctica es que con la palanca centrada
+el avión se recorta en α = 0 y vuela a ~16.5 m/s con un descenso de ~0.9 m/s aunque vaya a
+fondo: para volar nivelado hace falta un poco de elevador arriba. Es físico en el sentido de
+que un avión real también se recorta con el elevador, pero un entrenador bien puesto en CG
+vuela solo a una velocidad de diseño, y eso es lo que el dueño va a notar. Se resuelve en T6
+derivando `Cm0` de la posición del CG contra el centro aerodinámico.
 
 Aprendizaje de los tests: la caída libre "en aire quieto" no sirve para aislar el
 integrador —apenas el avión toma velocidad aparecen sustentación y momento— y una rotación

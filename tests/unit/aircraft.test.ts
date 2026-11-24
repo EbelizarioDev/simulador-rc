@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   aspectRatio,
+  pitchSpeed,
+  thrustFalloffPerMetre,
   cgPercentMac,
   deriveAll,
   flownDeflectionRad,
@@ -197,5 +199,30 @@ describe('purity', () => {
     const first = deriveAll(aircraft);
     (first.inertia as { ixx: number }).ixx = 999;
     expect(deriveAll(aircraft).inertia.ixx).not.toBe(999);
+  });
+});
+
+describe('thrust falls off with the propeller, not with a magic number', () => {
+  it('pitch speed is the blade pitch advanced once per revolution at the design rpm', () => {
+    const aircraft = load();
+    expect(aircraft.prop.pitch).toBeCloseTo(0.127, 6);
+    expect(pitchSpeed(aircraft)).toBeCloseTo(
+      aircraft.prop.pitch * (aircraft.thrust.designRpm / 60),
+      9,
+    );
+    expect(pitchSpeed(aircraft)).toBeGreaterThan(15);
+    expect(pitchSpeed(aircraft)).toBeLessThan(25);
+  });
+
+  it('the falloff is the reciprocal of that speed and is never written by hand', () => {
+    const aircraft = load();
+    expect(thrustFalloffPerMetre(aircraft)).toBeCloseTo(1 / pitchSpeed(aircraft), 12);
+    expect(JSON.parse(RAW).thrust.thrustFalloffPerMetrePerSecond).toBeUndefined();
+  });
+
+  it('rejects a propeller with no design rpm', () => {
+    const raw = JSON.parse(RAW);
+    raw.thrust.designRpm = 0;
+    expect(() => validateAircraft(raw)).toThrow(/designRpm/);
   });
 });

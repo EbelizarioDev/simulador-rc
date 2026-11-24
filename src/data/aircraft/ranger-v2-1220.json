@@ -86,10 +86,10 @@
   },
   "thrust": {
     "provenance": "estimated",
-    "assumption": "Owner-reported: thrust-to-weight close to 1:1 and the model cannot hover, which bounds static thrust strictly below weight. Taken as 0.93 W. Settled by a static-thrust pull test against a luggage scale.",
+    "assumption": "Owner-reported: thrust-to-weight close to 1:1 and the model cannot hover, which bounds static thrust strictly below weight. Taken as 0.93 W. designRpm is estimated at 9000 rpm static for a 3S outrunner turning the published 10x5 prop; it is not the falloff coefficient, which is DERIVED from it and the prop pitch as 1 / (pitch * rpm / 60). Settled by a static-thrust pull test against a luggage scale, or a tachometer reading.",
     "thrustToWeightRatio": 0.93,
     "responseTimeConstantSeconds": 0.02,
-    "thrustFalloffPerMetrePerSecond": 0.35
+    "designRpm": 9000
   },
   "prop": {
     "provenance": "published",

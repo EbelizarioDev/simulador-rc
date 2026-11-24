@@ -29,6 +29,7 @@ import { dynamicPressure, longitudinalForce } from './aero';
 import {
   flownDeflectionRad,
   meanChord,
+  thrustFalloffPerMetre,
   weight,
   type Aircraft,
 } from './aircraft';
@@ -200,8 +201,9 @@ export function aerodynamicMoment(
  * Static thrust is `T/W * W`, bounded below weight by the owner's own report
  * ("close to 1:1 but it cannot hover"). A propeller unloads as it starts moving
  * through its own slipstream, so the available thrust falls linearly with
- * airspeed and never goes negative: a stopped propeller is a drag problem for
- * the airframe model, not a negative thrust here.
+ * airspeed, reaching zero at the blade's pitch speed and never going negative:
+ * a stopped propeller is a drag problem for the airframe model, not a negative
+ * thrust here. Both ends are airframe data, not tuning knobs.
  */
 export function thrustForce(
   aircraft: Aircraft,
@@ -214,10 +216,7 @@ export function thrustForce(
   }
   const staticThrust = aircraft.thrust.thrustToWeightRatio * weight(aircraft);
   const speed = speedMs > 0 ? speedMs : 0;
-  const available = Math.max(
-    0,
-    1 - aircraft.thrust.thrustFalloffPerMetrePerSecond * speed,
-  );
+  const available = Math.max(0, 1 - thrustFalloffPerMetre(aircraft) * speed);
   return staticThrust * setting * available;
 }
 
