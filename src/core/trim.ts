@@ -44,17 +44,24 @@
  * take even the widest bracket of this airframe below one ulp of the root, so
  * the loops are spent at machine precision.
  *
- * **One simplification kept on purpose**: the thrust line is assumed to pass
- * through the CG, so thrust contributes no pitching moment. It does not: the
- * point-mass data puts the motor 2 cm above the CG (`pointMasses` motor
- * `z = -0.02`), and thrust along +X above the CG is a nose-down moment of
- * `T * 0.02` m. At half throttle that is 0.1 N·m if the propeller were making
- * its static thrust (4.97 N), which is about 1.3 degrees of trim angle; at the
- * trim speed it has unloaded to 1.43 N, so the omission is really 0.029 N·m,
- * about 0.4 degrees. It is not modelled here and not silently dropped either:
- * a nose-down moment would need more nose-up `Cm0` to hold the same trim angle,
- * and settling it means a power-off pitch measurement or a thrust-offset
- * experiment on the real airframe.
+ * **The powerplant is part of the balance, and it used to be left out.** Two
+ * moments the motor makes were missing from this solve: the slipstream it throws
+ * over the tailplane, and the thrust line sitting 2 cm above the CG. Neither is
+ * neglected here any more, and neither is a correction knob — both are derived
+ * from the same thrust this solve already computes:
+ *
+ * - The tail's share of the pitch moment is scaled by
+ *   `tailSlipstreamFactor` (`aircraft.ts`), which is 1 with the motor stopped and
+ *   about 1.15 at the trim speed at half throttle.
+ * - The thrust acts at the motor's own point mass, so `thrustMoment` is a
+ *   nose-down `-0.02 T` about +Y.
+ *
+ * Both enter `Cm0` below, which is why the number moved from +0.0196 to about
+ * +0.0276: the airframe needs more nose-up zero-lift moment to sit at the same
+ * trimmed angle with the slipstream stiffening its tail and the thrust line
+ * pushing the other way. Leaving them out of the solve while the flight model
+ * applies them would put a steady pitching moment on an airframe the owner was
+ * promised flies level hands-off.
  *
  * Everything else is still air and sea level. With wind or gusts, holding a
  * heading and a height is the pilot's job, and trim is explicitly out of scope
@@ -76,11 +83,16 @@
 import { dragCoefficient } from './aero';
 import {
   pitchSpeed,
+  tailSlipstreamFactor,
   thrustAvailableNewtons,
+  thrustMoment,
   weight,
   type Aircraft,
 } from './aircraft';
-import { stabilityDerivatives } from './derivatives';
+import {
+  tailPitchStiffnessPerRad,
+  wingPitchStiffnessPerRad,
+} from './derivatives';
 import { SEA_LEVEL_DENSITY } from './units';
 
 /** A flight condition the airframe holds with the sticks centred. */
@@ -245,17 +257,43 @@ function solveTrimPoint(aircraft: Aircraft): TrimPoint {
 }
 
 /**
- * The zero-lift pitching moment `Cm0` that makes the airframe trim at its own
- * cruise throttle: `Cm0 = -Cm_alpha * alpha_trim`, so
- * `Cm0 + Cm_alpha * alpha_trim = 0` with the elevator centred.
+ * The zero-lift pitching moment `Cm0` that makes the airframe trim hands-off at
+ * its own cruise throttle.
  *
- * Derived, never a literal, for the same reason as every other coefficient: a
- * CG shift, a bigger tail or a different cruise throttle has to move it, or the
- * model would be holding a number the airframe no longer agrees with. For the
- * Ranger it comes out at about +0.0196, nose-up, which is what lets the wing sit
- * at ~1.56 degrees and carry the weight instead of trimming at alpha = 0.
+ * With the elevator centred, the pitch moment at the trim condition is
+ * `q S c (Cm0 + Cm_alpha_wing alpha + R Cm_alpha_tail alpha)` plus the thrust
+ * line's own moment, where `R` is the slipstream factor over the tail. Solving
+ * that for `Cm0` with the moment set to zero is the definition:
+ *
+ *   `Cm0 = -(wing * alpha + R * tail * alpha + M_thrust / (q S c))`
+ *
+ * Derived, never a literal, for the same reason as every other coefficient: a CG
+ * shift, a bigger tail, a different cruise throttle or a motor moved in the
+ * point-mass data has to move it, or the model would be holding a number the
+ * airframe no longer agrees with. For the Ranger it comes out at about +0.0276,
+ * nose-up, which is what lets the wing sit at ~1.56 degrees and carry the weight
+ * instead of trimming at alpha = 0.
+ *
+ * The thrust and the slipstream are evaluated exactly as the flight model does:
+ * the axial speed through the disc is `V cos alpha`, and the thrust is the one
+ * the airframe makes at this speed and throttle. If the two disagreed by a
+ * fraction of a per cent, the 30-second hands-off test would drift.
  */
 export function zeroLiftPitchMoment(aircraft: Aircraft): number {
   const trim = trimPoint(aircraft);
-  return -stabilityDerivatives(aircraft).pitchStiffnessPerRad * trim.alphaRad;
+  const area = aircraft.geometry.wingArea;
+  const chord = area / aircraft.geometry.wingspan;
+  const dynamicPressure = 0.5 * SEA_LEVEL_DENSITY * trim.speedMs * trim.speedMs;
+  const reference = dynamicPressure * area * chord;
+  const thrust = thrustAvailableNewtons(aircraft, trim.throttle, trim.speedMs);
+  const slipstream = tailSlipstreamFactor(
+    aircraft,
+    thrust,
+    trim.speedMs * Math.cos(trim.alphaRad),
+  );
+  const restingMoment =
+    wingPitchStiffnessPerRad(aircraft) * trim.alphaRad +
+    slipstream * tailPitchStiffnessPerRad(aircraft) * trim.alphaRad +
+    thrustMoment(aircraft, thrust).y / reference;
+  return -restingMoment;
 }

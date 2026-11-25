@@ -4,12 +4,23 @@ import { describe, expect, it } from 'vitest';
 import { dragCoefficient, dynamicPressure } from '../../src/core/aero';
 import {
   deriveAll,
+  tailSlipstreamFactor,
+  thrustAvailableNewtons,
+  thrustMoment,
   validateAircraft,
   weight,
   type Aircraft,
 } from '../../src/core/aircraft';
-import { stabilityDerivatives } from '../../src/core/derivatives';
-import { thrustForce } from '../../src/core/forces';
+import {
+  tailPitchStiffnessPerRad,
+  wingPitchStiffnessPerRad,
+} from '../../src/core/derivatives';
+import {
+  NEUTRAL_CONTROLS,
+  aerodynamicMoment,
+  thrustForce,
+} from '../../src/core/forces';
+import { vec3 } from '../../src/core/frames';
 import { trimPoint, zeroLiftPitchMoment } from '../../src/core/trim';
 import { SEA_LEVEL_DENSITY } from '../../src/core/units';
 
@@ -168,25 +179,62 @@ describe('the trim point', () => {
 });
 
 describe('the zero-lift pitching moment', () => {
-  it('cancels the pitch stiffness exactly at the trim angle', () => {
+  it('cancels the whole pitch moment at the trim angle, powerplant included', () => {
     const aircraft = load();
-    const derivatives = stabilityDerivatives(aircraft);
     const trim = trimPoint(aircraft);
+    const area = aircraft.geometry.wingArea;
+    const chord = area / aircraft.geometry.wingspan;
+    const q = dynamicPressure(SEA_LEVEL_DENSITY, trim.speedMs);
+    const reference = q * area * chord;
+    const thrust = thrustAvailableNewtons(aircraft, trim.throttle, trim.speedMs);
+    const slipstream = tailSlipstreamFactor(
+      aircraft,
+      thrust,
+      trim.speedMs * Math.cos(trim.alphaRad),
+    );
 
+    // Three terms, all of them derived: the wing's own share, the tail's share
+    // seen through the propeller's slipstream, and the moment of a thrust line
+    // that does not pass through the CG.
     expect(zeroLiftPitchMoment(aircraft)).toBeCloseTo(
-      -derivatives.pitchStiffnessPerRad * trim.alphaRad,
+      -(
+        wingPitchStiffnessPerRad(aircraft) * trim.alphaRad +
+        slipstream * tailPitchStiffnessPerRad(aircraft) * trim.alphaRad +
+        thrustMoment(aircraft, thrust).y / reference
+      ),
       12,
     );
-    expect(
-      zeroLiftPitchMoment(aircraft) + derivatives.pitchStiffnessPerRad * trim.alphaRad,
-    ).toBeCloseTo(0, 12);
+
+    // And the assembled moment at that state is zero, which is the condition the
+    // owner actually asked for: level, hands off, no trim (S9).
+    const moment = aerodynamicMoment(
+      aircraft,
+      vec3(
+        trim.speedMs * Math.cos(trim.alphaRad),
+        0,
+        trim.speedMs * Math.sin(trim.alphaRad),
+      ),
+      vec3(0, 0, 0),
+      NEUTRAL_CONTROLS,
+      SEA_LEVEL_DENSITY,
+      thrust,
+    );
+    expect(moment.y + thrustMoment(aircraft, thrust).y).toBeCloseTo(0, 12);
+    expect(thrustForce(aircraft, trim.throttle, trim.speedMs)).toBeCloseTo(
+      thrust,
+      12,
+    );
   });
 
-  it('is nose-up by about two percent of the chord', () => {
+  it('is nose-up by about three percent of the chord', () => {
     const cm0 = zeroLiftPitchMoment(load());
-    expect(cm0).toBeGreaterThan(0.015);
-    expect(cm0).toBeLessThan(0.025);
-    expect(cm0).toBeCloseTo(0.01963, 4);
+    expect(cm0).toBeGreaterThan(0.025);
+    expect(cm0).toBeLessThan(0.03);
+    // It used to be 0.01963, from `-Cm_alpha * alpha_trim` alone. The extra 0.008
+    // is what the powerplant costs: a slipstream that stiffens the tail and a
+    // thrust line above the CG, both of which have to be cancelled for S9 to hold
+    // at half throttle. Neither term exists in the data file as a number.
+    expect(cm0).toBeCloseTo(0.02759, 4);
   });
 
   it('follows the CG position instead of being written down', () => {

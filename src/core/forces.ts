@@ -17,11 +17,13 @@
  *   file: the tail is pushed to the left.
  * - Roll about +X positive is right-wing-down, yaw about +Z positive is
  *   nose-right, pitch about +Y positive is nose-up.
- * - Pitch is `Cm0 + Cm_alpha * alpha + Cm_de * elevator`, scaled by
- *   `q S c`. `Cm0` is the zero-lift moment derived from the trim requirement
- *   (see `trim.ts`): without it the airframe would trim at alpha = 0 and could
- *   not fly level hands-off at all. Its sign is nose-up, so a positive alpha
- *   still pitches the nose down on balance.
+ * - Pitch is `Cm0 + Cm_alpha_wing * alpha + slipstream * (Cm_alpha_tail * alpha
+ *   + Cm_de * elevator)`, scaled by `q S c`. `Cm0` is the zero-lift moment
+ *   derived from the trim requirement (see `trim.ts`): without it the airframe
+ *   would trim at alpha = 0 and could not fly level hands-off at all. Its sign is
+ *   nose-up, so a positive alpha still pitches the nose down on balance. The
+ *   tail's share is scaled by the propeller slipstream (`tailSlipstreamFactor`),
+ *   which is 1 with the motor stopped.
  * - Controls are the pilot's own signs: +aileron = stick right, +elevator =
  *   pull, +rudder = right pedal. Full stick is the deflection the owner flies
  *   the surface at, taken from the airframe's published throws.
@@ -34,10 +36,15 @@ import { dynamicPressure, longitudinalForce } from './aero';
 import {
   flownDeflectionRad,
   meanChord,
+  tailSlipstreamFactor,
   thrustAvailableNewtons,
   type Aircraft,
 } from './aircraft';
-import { stabilityDerivatives } from './derivatives';
+import {
+  stabilityDerivatives,
+  tailPitchStiffnessPerRad,
+  wingPitchStiffnessPerRad,
+} from './derivatives';
 import { angleOfAttack, magnitude, sideslipAngle, vec3, type Vec3 } from './frames';
 import { zeroLiftPitchMoment } from './trim';
 import { SEA_LEVEL_DENSITY } from './units';
@@ -156,6 +163,19 @@ function dampingMoment(
  * damping of each axis. Pitch stiffness uses the mean chord as its reference
  * length, roll and yaw use the span, which is why a metre of span buys much more
  * roll authority than a metre of chord buys pitch authority.
+ *
+ * **The tail does not always see the freestream.** A tractor propeller throws a
+ * tube of accelerated air over the tailplane, so the tail's own share of the
+ * pitch moment — its stiffness and the elevator's power — is scaled by
+ * `tailSlipstreamFactor`, which is dynamic pressure behind the disc over
+ * freestream dynamic pressure. The wing's share is not scaled: it is not in the
+ * stream. `thrustNewtons` is the thrust the motor is *actually* making at this
+ * instant, after the lag, so the slipstream follows the throttle the way the air
+ * does; at zero thrust the factor is exactly 1 and the moment is the airframe's
+ * own, down to the last bit.
+ *
+ * The thrust line's own moment is not here: it is not aerodynamic, so
+ * `simulation.ts` adds `thrustMoment` beside this one.
  */
 export function aerodynamicMoment(
   aircraft: Aircraft,
@@ -163,6 +183,7 @@ export function aerodynamicMoment(
   ratesBody: Vec3,
   controls: ControlInputs,
   density: number = SEA_LEVEL_DENSITY,
+  thrustNewtons = 0,
 ): Vec3 {
   const speed = magnitude(velocityBody);
   if (!(speed > 0)) {
@@ -181,11 +202,23 @@ export function aerodynamicMoment(
   const aileron = flownDeflectionRad(aircraft, 'aileron') * stick(controls.aileron);
   const rudder = flownDeflectionRad(aircraft, 'rudder') * stick(controls.rudder);
 
+  // The propeller's axis is body X, so the speed through the disc is the body-X
+  // component of the airspeed, not its magnitude: at a large angle of attack the
+  // disc is not meeting the air head-on.
+  const slipstream = tailSlipstreamFactor(
+    aircraft,
+    thrustNewtons,
+    velocityBody.x,
+    density,
+  );
+
   const pitch =
     q * wingArea * chord *
       (zeroLiftPitchMoment(aircraft) +
-        derivatives.pitchStiffnessPerRad * alpha +
-        derivatives.elevatorPitchPerRad * elevator) +
+        wingPitchStiffnessPerRad(aircraft) * alpha +
+        slipstream *
+          (tailPitchStiffnessPerRad(aircraft) * alpha +
+            derivatives.elevatorPitchPerRad * elevator)) +
     dampingMoment(density, speed, wingArea, chord, lateral.pitchDampingPerRad, ratesBody.y);
 
   const roll =

@@ -77,9 +77,25 @@ const TOO_FAST = glide(0.2);
  *
  * Target: ratio 9 ± 1.5, sink about 1.0 m/s at about 9 m/s. The sweep matters,
  * because a glide is only as good as the speed the pilot holds: hands off at the
- * trim attitude the Ranger glides 7.5 : 1 at 13.5 m/s, which is a *worse* glide
- * than the airframe has, and measuring only that would libel the model. At its
- * own best-glide speed it does the job.
+ * trim attitude the Ranger glides **7.97 : 1 at 12.70 m/s**, which is a *worse*
+ * glide than the airframe has, and measuring only that would libel the model. At
+ * its own best-glide speed — **9.36 : 1 at 9.07 m/s**, 0.96 m/s of sink — it does
+ * the job.
+ *
+ * Both hands-off numbers moved when the powerplant's moments did (T13), and the
+ * reason is `Cm0` rather than the slipstream: the zero-lift pitching moment is one
+ * scalar and it is derived from the owner's S9 requirement that the airframe flies
+ * level hands-off at half throttle, so it now has to cancel the slipstream's
+ * stiffer tail and the thrust line's nose-down moment as well. It went from
+ * 0.01963 to 0.02759. With the motor off the pitch balance is `Cm0 + Cm_alpha
+ * alpha = 0`, so the airframe now glides at 2.19 deg of angle of attack instead of
+ * 1.56 — the same 0.63 deg that a nose-down thrust line and a blown tail cost at
+ * the top of the throttle — and the hands-off glide improved from 7.48 : 1 at
+ * 13.5 m/s to 7.97 : 1 at 12.70 m/s for it. The best glide did not move — 9.37 -> 9.36 : 1,
+ * because at that elevator position the wing is doing the same work — so what
+ * shrank is the *gap* between hands off and best glide, from a third to a sixth.
+ * With the throttle closed the propeller's terms are exactly zero: what moved is
+ * the trim the airframe was calibrated to, not a term that leaks into the glide.
  */
 describe('glide with the motor off', () => {
   it('reaches the best glide ratio in the target band, at the target speed', () => {
@@ -91,10 +107,13 @@ describe('glide with the motor off', () => {
     expect(BEST.glideRatio).toBeLessThan(9.6);
   });
 
-  it('glides about a third further with the stick held at best glide than with it centred', () => {
-    expect(TRIM_ATTITUDE.glideRatio).toBeGreaterThan(7.2);
-    expect(TRIM_ATTITUDE.glideRatio).toBeLessThan(7.8);
-    expect(BEST.glideRatio / TRIM_ATTITUDE.glideRatio).toBeGreaterThan(1.2);
+  it('glides about a sixth further with the stick held at best glide than with it centred', () => {
+    // Measured 7.97 : 1 hands off and 9.36 : 1 held: the ratio is 1.17 and not the
+    // 1.26 it was, because `Cm0` moved the hands-off trim closer to best glide.
+    expect(TRIM_ATTITUDE.glideRatio).toBeGreaterThan(7.9);
+    expect(TRIM_ATTITUDE.glideRatio).toBeLessThan(8.1);
+    expect(BEST.glideRatio / TRIM_ATTITUDE.glideRatio).toBeGreaterThan(1.15);
+    expect(BEST.glideRatio / TRIM_ATTITUDE.glideRatio).toBeLessThan(1.25);
   });
 
   it('glides worse when the speed is wrong in either direction', () => {

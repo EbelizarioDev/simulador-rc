@@ -141,11 +141,25 @@ describe('the terminal demo smoke mode', () => {
     expect(liftOff, 'the scripted takeoff never left the strip').toBeDefined();
     const line = liftOff as SummaryLine;
     // The scripted rotation starts at the bottom of the takeoff band, so the
-    // wheels leave in the first few seconds — not at the end of the run.
+    // wheels leave in the first few seconds — not at the end of the run. Measured
+    // at t=3 s with the propeller slipstream and the thrust line in the model
+    // (t=4 s before them).
     expect(line.second).toBeGreaterThan(2);
     expect(line.second).toBeLessThan(8);
     // Airborne is a measured clearance, not a label: the lowest wheel is clear.
-    expect(Number(line.fields.get('alt'))).toBeGreaterThan(0.05);
+    // The line is printed once per simulated second, so the *event* can fall a
+    // fraction of a second before the print: at t=3 the wheels have only just
+    // left (2 cm), and what has to be true here is that they are off the strip
+    // and that the next second is unambiguously climbing. Asserting a taller
+    // figure would be asserting a sampling instant, not the lift-off.
+    expect(line.fields.get('wheels')).toBe('air');
+    expect(Number(line.fields.get('alt'))).toBeGreaterThan(0);
+    expect(Number(line.fields.get('vs'))).toBeGreaterThan(0);
+    const next = SUMMARY.find((entry) => entry.second === line.second + 1);
+    expect(next, 'the run ended the second after lift-off').toBeDefined();
+    expect((next as SummaryLine).fields.get('wheels')).toBe('air');
+    // Measured 0.70 m one second after lift-off.
+    expect(Number((next as SummaryLine).fields.get('alt'))).toBeGreaterThan(0.2);
     // And it stays off the ground for the rest of the run, climbing.
     for (const later of SUMMARY.filter((entry) => entry.second >= line.second)) {
       expect(later.fields.get('wheels')).toBe('air');

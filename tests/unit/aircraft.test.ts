@@ -3,8 +3,13 @@ import { describe, expect, it } from 'vitest';
 
 import {
   aspectRatio,
+  inducedVelocityMs,
   pitchSpeed,
+  propellerDiscAreaM2,
+  tailSlipstreamFactor,
+  thrustAxisOffset,
   thrustFalloffPerMetre,
+  thrustMoment,
   cgPercentMac,
   wheelbase,
   deriveAll,
@@ -18,7 +23,8 @@ import {
   weight,
   type Aircraft,
 } from '../../src/core/aircraft';
-import { G } from '../../src/core/units';
+import { vec3 } from '../../src/core/frames';
+import { G, SEA_LEVEL_DENSITY } from '../../src/core/units';
 
 const RAW = readFileSync(
   new URL('../../src/data/aircraft/ranger-v2-1220.json', import.meta.url),
@@ -40,6 +46,7 @@ const GROUPS = [
   'control',
   'thrust',
   'prop',
+  'slipstream',
   'gear',
   'derivatives',
 ] as const;
@@ -69,6 +76,11 @@ const DERIVED_KEYS = [
   'restHeight',
   'contactOffsets',
   'staticWheelLoads',
+  'propellerDiscAreaM2',
+  'inducedVelocityMs',
+  'tailSlipstreamFactor',
+  'thrustAxisOffset',
+  'thrustMoment',
 ];
 
 /**
@@ -304,6 +316,153 @@ describe('the gear', () => {
     const raw = JSON.parse(RAW) as Record<string, unknown>;
     delete raw.gear;
     expect(() => validateAircraft(raw)).toThrow(/gear/);
+  });
+});
+
+/**
+ * The two effects the model used to be missing, both derived and neither
+ * dial-able: the propeller slipstream over the tailplane and the thrust line
+ * sitting above the CG. They are what lets the airframe rotate near the stall
+ * instead of running the whole strip to 13 m/s.
+ */
+describe('the propeller slipstream', () => {
+  it('solves the axial momentum theory for the induced velocity', () => {
+    const aircraft = load();
+    const area = propellerDiscAreaM2(aircraft);
+    const thrust = maxStaticThrust(aircraft);
+
+    // The disc is the published propeller and nothing else.
+    expect(area).toBeCloseTo(Math.PI * (aircraft.prop.diameter / 2) ** 2, 12);
+    expect(area).toBeCloseTo(0.0507, 4);
+
+    // Static, V = 0: `T = 2 rho A v_i^2`, so 9.94 N on a 0.254 m disc is
+    // 8.95 m/s of induced velocity and a 17.9 m/s jet.
+    const staticInduced = inducedVelocityMs(aircraft, thrust, 0);
+    expect(staticInduced).toBeCloseTo(
+      Math.sqrt(thrust / (2 * SEA_LEVEL_DENSITY * area)),
+      9,
+    );
+    expect(staticInduced).toBeCloseTo(8.95, 2);
+
+    // In forward flight it is the root of the same equation,
+    // `T = 2 rho A v_i (V + v_i)`, and the aircraft's own translation is what
+    // slows the jet down.
+    const speed = 7.3;
+    const induced = inducedVelocityMs(aircraft, thrust, speed);
+    expect(2 * SEA_LEVEL_DENSITY * area * induced * (speed + induced)).toBeCloseTo(
+      thrust,
+      9,
+    );
+    expect(induced).toBeLessThan(staticInduced);
+  });
+
+  it('is exactly the freestream with the motor off, so nothing in the air moved', () => {
+    const aircraft = load();
+    for (const speed of [0, 3, 7.3, 13.56, 19]) {
+      // `toBe`, not `toBeCloseTo`: a closed throttle has to vanish exactly, or a
+      // glide would inherit a fraction of a powerplant it does not have.
+      expect(tailSlipstreamFactor(aircraft, 0, speed)).toBe(1);
+    }
+    // And a propeller in vacuum moves no air either.
+    expect(tailSlipstreamFactor(aircraft, 5, 8, 0)).toBe(1);
+    expect(inducedVelocityMs(aircraft, 5, 8, 0)).toBe(0);
+  });
+
+  it('puts more dynamic pressure over the tail the slower the aircraft flies', () => {
+    const aircraft = load();
+    const thrust = maxStaticThrust(aircraft);
+    const slow = tailSlipstreamFactor(aircraft, thrust, 7.3);
+    const cruise = tailSlipstreamFactor(aircraft, thrust, 13.56);
+    const fast = tailSlipstreamFactor(aircraft, thrust, 18);
+    expect(slow).toBeGreaterThan(cruise);
+    expect(cruise).toBeGreaterThan(fast);
+    expect(fast).toBeGreaterThan(1);
+    // About four times the freestream at 7.3 m/s on full power, against 1.9 at
+    // cruise: the tail used to see its own airspeed whether the motor was idling
+    // or flat out.
+    expect(slow).toBeCloseTo(4.02, 1);
+    expect(cruise).toBeCloseTo(1.94, 1);
+  });
+
+  it('derives the immersed fraction from the contracted tube and the tail span', () => {
+    const aircraft = load();
+    const speed = 9;
+    const thrust = maxStaticThrust(aircraft);
+    const induced = inducedVelocityMs(aircraft, thrust, speed);
+    const wake = speed + 2 * induced;
+    // Continuity: the far wake carries the disc's mass flow, so its area is
+    // `A (V + v_i) / (V + 2 v_i)`. The contraction is derived, not chosen.
+    const tubeDiameter =
+      aircraft.prop.diameter * Math.sqrt((speed + induced) / wake);
+    const immersed = Math.min(
+      1,
+      tubeDiameter / aircraft.geometry.horizontalTailSpan,
+    );
+    expect(immersed).toBeGreaterThan(0.5);
+    expect(immersed).toBeLessThan(0.56);
+    expect(tailSlipstreamFactor(aircraft, thrust, speed)).toBeCloseTo(
+      1 - immersed + immersed * (wake / speed) ** 2,
+      12,
+    );
+  });
+
+  it('meets the tail where the wake is already fully developed', () => {
+    const aircraft = load();
+    // The motor station plus the horizontal tail arm is where the tailplane sits
+    // behind the disc, and the model reads the far field there. Four diameters is
+    // far enough for an actuator-disc wake to have contracted; three is the floor
+    // the assumption is allowed to rest on.
+    const station =
+      thrustAxisOffset(aircraft).x + aircraft.tailGeometry.horizontalTailMomentArm;
+    expect(station).toBeCloseTo(1.03, 6);
+    expect(station / aircraft.prop.diameter).toBeGreaterThan(3);
+  });
+
+  it('is a required group with a stated assumption and no numbers of its own', () => {
+    const raw = JSON.parse(RAW) as {
+      slipstream: { provenance?: string; assumption?: string };
+    };
+    expect(raw.slipstream.provenance).toBe('estimated');
+    expect(typeof raw.slipstream.assumption).toBe('string');
+    // Every number the wake needs is elsewhere in the file or derived, so a
+    // stored factor here would be the one hand-written thing in the chain.
+    expect(Object.keys(raw.slipstream).sort()).toEqual(['assumption', 'provenance']);
+  });
+});
+
+describe('the thrust line', () => {
+  it('acts at the motor station the point masses already carry', () => {
+    const aircraft = load();
+    const motor = aircraft.pointMasses.items.find((item) => item.label === 'motor');
+    expect(motor).toBeDefined();
+    expect(thrustAxisOffset(aircraft)).toEqual(
+      (motor as { offset: unknown }).offset,
+    );
+    // Above the CG: Z points down, so the motor's station is negative.
+    expect(thrustAxisOffset(aircraft).z).toBeCloseTo(-0.02, 12);
+  });
+
+  it('pitches the nose down when it pulls, by thrust times the offset', () => {
+    const aircraft = load();
+    const thrust = maxStaticThrust(aircraft);
+    const moment = thrustMoment(aircraft, thrust);
+    expect(moment.y).toBeCloseTo(thrust * thrustAxisOffset(aircraft).z, 12);
+    expect(moment.y).toBeLessThan(0);
+    // Linear in the thrust, and exactly nothing from a motor that is not running.
+    expect(thrustMoment(aircraft, thrust / 2).y).toBeCloseTo(moment.y / 2, 12);
+    expect(thrustMoment(aircraft, 0)).toEqual(vec3(0, 0, 0));
+    // The motor is on the centreline and its x station is along the thrust, so
+    // the moment is pitch only.
+    expect(moment.x).toBeCloseTo(0, 12);
+    expect(moment.z).toBeCloseTo(0, 12);
+  });
+
+  it('rejects a payload with no motor station, because the thrust line would fall on the CG', () => {
+    const raw = JSON.parse(RAW) as { pointMasses: { items: { label: string }[] } };
+    raw.pointMasses.items = raw.pointMasses.items.filter(
+      (item) => item.label !== 'motor',
+    );
+    expect(() => validateAircraft(raw)).toThrow(/motor/);
   });
 });
 

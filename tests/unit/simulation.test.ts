@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { STILL_AIR, constantWind, gustyAir, type Atmosphere } from '../../src/core/atmosphere';
-import { validateAircraft, type Aircraft } from '../../src/core/aircraft';
+import { validateAircraft, inertiaTensor, thrustMoment, type Aircraft } from '../../src/core/aircraft';
 import {
   NEUTRAL_CONTROLS,
   thrustForce,
@@ -217,6 +217,26 @@ describe('the assembled airframe', () => {
     let state = initialState({ velocity: vec3(14, 0, 0), position: vec3(0, 0, -50) });
     state = advance(aircraft, state, controls({ elevator: 1 }), 25, STILL_AIR);
     expect(state.rates.y).toBeGreaterThan(0);
+  });
+
+  it('pitches the nose down from the thrust line above the CG, with no air to blame', () => {
+    const aircraft = load();
+    // In vacuum aerodynamics make nothing, so the only moment left is the one a
+    // thrust above the CG makes: `r x F` with r_z = -0.02 m. It is a moment no
+    // earlier step of this model produced, and it makes rotation harder.
+    const thrust = thrustForce(aircraft, 1, 0);
+    const after = step(
+      aircraft,
+      initialState({ thrust }),
+      controls({ throttle: 1 }),
+      VACUUM,
+    );
+    const expected =
+      (thrustMoment(aircraft, thrust).y / inertiaTensor(aircraft).iyy) *
+      FIXED_STEP_SECONDS;
+    expect(thrustMoment(aircraft, thrust).y).toBeLessThan(0);
+    expect(after.rates.y).toBeCloseTo(expected, 12);
+    expect(after.rates.y).toBeLessThan(0);
   });
 
   it('covers one time constant worth of the gap to the command per step over tau', () => {

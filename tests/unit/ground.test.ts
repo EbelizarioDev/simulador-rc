@@ -658,11 +658,15 @@ describe('friction in the plane the tyre is standing on', () => {
 
     // The premise, so a level rollout cannot pass this test by accident: the
     // airframe is genuinely pitched and genuinely rolled while the wheels carry
-    // load. Measured: 35.2 deg of pitch and 71.6 deg of roll, over 439 grounded
-    // steps of the two runs.
+    // load. Measured: 56.1 deg of pitch and 73.8 deg of roll, over 71 grounded
+    // steps of the two runs. It used to be 439 steps, and the count fell because
+    // the propeller slipstream and the thrust line (T13) gave the elevator enough
+    // authority that this much back pressure now takes the airframe off the strip
+    // in under a second; 71 is still more than enough poses to sweep, and the two
+    // rule assertions below are what the count is protecting.
     expect(maxPitch).toBeGreaterThan((10 * Math.PI) / 180);
     expect(maxRoll).toBeGreaterThan((10 * Math.PI) / 180);
-    expect(samples).toBeGreaterThan(300);
+    expect(samples).toBeGreaterThan(50);
 
     // The rule: every newton-second of momentum the contact step delivered along
     // the normal is the normal impulse the loads report, so the friction carried

@@ -9,7 +9,7 @@
  * Nothing here touches the DOM, a renderer or the clock.
  */
 
-import type { Vec3 } from './frames';
+import { cross, vec3, type Vec3 } from './frames';
 import { G, SEA_LEVEL_DENSITY } from './units';
 
 export type Provenance = 'published' | 'derived' | 'estimated';
@@ -123,6 +123,17 @@ export interface PropParams extends Sourced {
 }
 
 /**
+ * The propeller slipstream, as a model rather than as a factor.
+ *
+ * The group carries no number on purpose: every quantity the wake needs is
+ * either the thrust the motor is making at this instant, the disc area from
+ * `prop.diameter`, the airspeed, or geometry the file already declares. A
+ * `factor` field here would be the only hand-written thing in the chain, so
+ * there is none. The assumption states the two choices that remain.
+ */
+export type SlipstreamParams = Sourced;
+
+/**
  * The tricycle gear as geometry and as friction. Signs follow the body frame:
  * X forward, Y right, Z down, so "behind the CG" and "below the CG" are stored
  * as positive magnitudes with a named direction rather than as signed offsets —
@@ -193,6 +204,7 @@ export interface Aircraft {
   readonly control: ControlParams;
   readonly thrust: ThrustParams;
   readonly prop: PropParams;
+  readonly slipstream: SlipstreamParams;
   readonly gear: GearParams;
   readonly derivatives: DerivativeFactors;
 }
@@ -242,6 +254,7 @@ const GROUPS = [
   'control',
   'thrust',
   'prop',
+  'slipstream',
   'gear',
   'derivatives',
 ] as const;
@@ -299,6 +312,7 @@ export function validateAircraft(raw: unknown): Aircraft {
     control: group<ControlParams>(record, 'control'),
     thrust: group<ThrustParams>(record, 'thrust'),
     prop: group<PropParams>(record, 'prop'),
+    slipstream: group<SlipstreamParams>(record, 'slipstream'),
     gear: group<GearParams>(record, 'gear'),
     derivatives: group<DerivativeFactors>(record, 'derivatives'),
   };
@@ -317,6 +331,12 @@ export function validateAircraft(raw: unknown): Aircraft {
   }
   if (aircraft.pointMasses.items.length === 0) {
     fail('pointMasses must not be empty');
+  }
+  // The thrust acts at the powerplant's own station, so the distribution has to
+  // name it: a file without a motor would put the thrust line on the CG and
+  // silently drop the moment it makes.
+  if (!aircraft.pointMasses.items.some((item) => item.label === MOTOR_POINT_MASS_LABEL)) {
+    fail(`pointMasses must carry a "${MOTOR_POINT_MASS_LABEL}" station for the thrust line`);
   }
   if (!(aircraft.thrust.designRpm > 0)) {
     fail('propulsion designRpm must be positive');
@@ -436,6 +456,137 @@ export function stallSpeed(aircraft: Aircraft): number {
 /** Static thrust in newtons. */
 export function maxStaticThrust(aircraft: Aircraft): number {
   return aircraft.thrust.thrustToWeightRatio * weight(aircraft);
+}
+
+/**
+ * The label the point-mass distribution gives the powerplant. It is the station
+ * the thrust acts at, so the thrust line is read off the same data the inertia
+ * tensor is built from instead of being typed as an offset of its own.
+ */
+const MOTOR_POINT_MASS_LABEL = 'motor';
+
+/**
+ * The point the thrust acts at, as an offset from the CG in body axes.
+ *
+ * A tractor motor sits ahead of and above the CG — `x` positive, `z` negative
+ * with Z down — so a thrust along +X there makes a moment `r x F` that is not
+ * only a force through the centre of gravity. The offset is the motor's own
+ * point mass, never a pair of numbers written here: move the motor in the
+ * distribution and the moment moves with it.
+ */
+export function thrustAxisOffset(aircraft: Aircraft): Vec3 {
+  const motor = aircraft.pointMasses.items.find(
+    (item) => item.label === MOTOR_POINT_MASS_LABEL,
+  );
+  if (motor === undefined) {
+    fail(`pointMasses must carry a "${MOTOR_POINT_MASS_LABEL}" station for the thrust line`);
+  }
+  return motor.offset;
+}
+
+/**
+ * The moment the thrust makes about the CG, in body axes: `r x F` with
+ * `F = (T, 0, 0)`. For the Ranger's motor 2 cm above the CG that is
+ * `y = -0.02 T`, nose-down, which is the term the model used to omit.
+ * A motor that is not running makes no moment at all, exactly.
+ */
+export function thrustMoment(aircraft: Aircraft, thrustNewtons: number): Vec3 {
+  if (thrustNewtons === 0) {
+    return vec3(0, 0, 0);
+  }
+  return cross(thrustAxisOffset(aircraft), vec3(thrustNewtons, 0, 0));
+}
+
+/** Propeller disc area in square metres: `pi D^2 / 4`. */
+export function propellerDiscAreaM2(aircraft: Aircraft): number {
+  const radius = 0.5 * aircraft.prop.diameter;
+  return Math.PI * radius * radius;
+}
+
+/**
+ * Induced velocity at the propeller disc, by axial momentum theory.
+ *
+ * An actuator disc doing work on the air it passes adds a uniform velocity `v_i`
+ * at the disc and `2 v_i` far downstream, and the thrust is the rate of change
+ * of momentum through it:
+ *
+ *   `T = 2 rho A v_i (V + v_i)`
+ *
+ * which is a quadratic in `v_i` with one positive root:
+ *
+ *   `v_i = (sqrt(V^2 + 2 T / (rho A)) - V) / 2`
+ *
+ * `V` is the freestream along the propeller's own axis. A motor making no thrust
+ * moves no air (`v_i = 0`), and so does one in vacuum: a propeller with no air
+ * to accelerate is not a propeller.
+ */
+export function inducedVelocityMs(
+  aircraft: Aircraft,
+  thrustNewtons: number,
+  axialSpeedMs: number,
+  density: number = SEA_LEVEL_DENSITY,
+): number {
+  if (!(thrustNewtons > 0) || !(density > 0)) {
+    return 0;
+  }
+  const area = propellerDiscAreaM2(aircraft);
+  if (!(area > 0)) {
+    return 0;
+  }
+  const speed = axialSpeedMs > 0 ? axialSpeedMs : 0;
+  const discriminant = speed * speed + (2 * thrustNewtons) / (density * area);
+  return 0.5 * (Math.sqrt(discriminant) - speed);
+}
+
+/**
+ * The dynamic pressure the horizontal tail sees, as a multiple of the
+ * freestream's: the term this model was missing entirely.
+ *
+ * Three pieces, each derived:
+ *
+ * 1. The axial velocity in the far wake is `V + 2 v_i`, the induced velocity
+ *    doubled, which is the classic actuator-disc result. The tail sits
+ *    `motor.x + horizontalTailMomentArm` behind the disc — 1.03 m, four disc
+ *    diameters on the Ranger — so the far field is the right reading of it, and
+ *    `tests/unit/aircraft.test.ts` pins that the station is beyond three
+ *    diameters so the assumption cannot drift silently.
+ * 2. The tube contracts: the mass flow it carries is `A (V + v_i)`, so at the
+ *    far wake its area is `A (V + v_i) / (V + 2 v_i)`. That is a consequence of
+ *    continuity, not a contraction factor somebody chose.
+ * 3. The tailplane is `horizontalTailSpan` wide and the tube crosses it at that
+ *    contracted diameter, so `min(1, d_tube / span)` of the span sits inside the
+ *    stream. The rest of the tail sees the freestream. Averaging the two over
+ *    the span is the one remaining modelling choice, stated as such.
+ *
+ * The result is `(1 - f) + f (V + 2 v_i)^2 / V^2`: for the Ranger at 7.3 m/s with
+ * the motor at full power that is about 4, so a full pull on the stick has about
+ * four times the pitch authority it had with the slipstream missing. With the
+ * thrust at zero it returns exactly 1 — a closed throttle moves no air, and the
+ * flying tail is the plain one — and in vacuum it returns 1 as well.
+ */
+export function tailSlipstreamFactor(
+  aircraft: Aircraft,
+  thrustNewtons: number,
+  axialSpeedMs: number,
+  density: number = SEA_LEVEL_DENSITY,
+): number {
+  if (!(thrustNewtons > 0) || !(density > 0)) {
+    return 1;
+  }
+  const speed = axialSpeedMs > 0 ? axialSpeedMs : 0;
+  if (!(speed > 0)) {
+    return 1;
+  }
+  const induced = inducedVelocityMs(aircraft, thrustNewtons, speed, density);
+  const wakeSpeed = speed + 2 * induced;
+  const tubeAreaRatio = (speed + induced) / wakeSpeed;
+  const tubeDiameter = aircraft.prop.diameter * Math.sqrt(tubeAreaRatio);
+  const immersed = Math.min(
+    1,
+    tubeDiameter / aircraft.geometry.horizontalTailSpan,
+  );
+  const wakeRatio = wakeSpeed / speed;
+  return 1 - immersed + immersed * wakeRatio * wakeRatio;
 }
 
 /**

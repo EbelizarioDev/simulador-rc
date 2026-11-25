@@ -83,18 +83,26 @@ const CLIMB = measure();
  *
  * The target is 6-9 m/s in `docs/calibration/ranger-v2-1220.md` §3, and the
  * airframe does not reach it: with 0.93 W of static thrust falling to nothing at
- * the propeller's pitch speed, about 1.8 N of excess thrust is left at the climb
- * speed, which buys 1.9 m/s and not 6. The second assertion is the physical
+ * the propeller's pitch speed, about 1.1 N of excess thrust is left at the climb
+ * speed, which buys 1.5 m/s and not 6. The second assertion is the physical
  * reason — the climb rate *is* the excess power per unit weight — so a future
  * change to the power system moves both numbers together, and the gap to the
  * target stays visible in §8 instead of being quietly tuned away.
+ *
+ * The climb was 1.89 m/s at 13.47 m/s before T13 and is measured at **1.48 m/s at
+ * 14.03 m/s** now. That is the powerplant's own doing and not a tuning: the same
+ * propeller slipstream that gives the elevator its takeoff authority also sits
+ * over the tailplane in the climb, so the airframe trims at 1.21 deg instead of
+ * 1.56 deg, carries the weight at a smaller lift coefficient, and therefore has to
+ * fly faster — where the propeller's linear unloading leaves it less excess
+ * thrust. A blown tail is a stiffer tail, and a stiffer tail trims faster.
  */
 describe('climb at full throttle', () => {
   it('settles at the climb rate its excess thrust pays for', () => {
-    expect(CLIMB.settledClimbRateMs).toBeGreaterThan(1.85);
-    expect(CLIMB.settledClimbRateMs).toBeLessThan(1.95);
-    expect(CLIMB.settledSpeedMs).toBeGreaterThan(13.3);
-    expect(CLIMB.settledSpeedMs).toBeLessThan(13.7);
+    expect(CLIMB.settledClimbRateMs).toBeGreaterThan(1.45);
+    expect(CLIMB.settledClimbRateMs).toBeLessThan(1.5);
+    expect(CLIMB.settledSpeedMs).toBeGreaterThan(13.9);
+    expect(CLIMB.settledSpeedMs).toBeLessThan(14.2);
 
     // Settled, not still accelerating: the two five-second windows agree.
     expect(Math.abs(CLIMB.previousClimbRateMs - CLIMB.settledClimbRateMs)).toBeLessThan(0.02);

@@ -712,9 +712,17 @@ interface Landing {
   readonly rolloutM: number;
 }
 
-/** Best-glide approach with the throttle cut, flare at one metre, brakes at touchdown. */
+/**
+ * Best-glide approach with the throttle cut, flare at one metre, brakes at touchdown.
+ *
+ * The approach elevator is `GLIDE.best.elevator` and not the 0.7 it used to be
+ * hard-coded to: 0.7 was the *old* airframe's best glide, and when T13 moved `Cm0`
+ * the best glide became 0.6. A hard-coded 0.7 kept flying an approach the landing
+ * scenario no longer flies, and the two measurements drifted 0.5 m/s apart — which
+ * is exactly what the agreement test at the bottom exists to catch.
+ */
 function measureLanding(): Landing {
-  const approachStick = controls({ throttle: 0, elevator: 0.7 });
+  const approachStick = controls({ throttle: 0, elevator: GLIDE.best.elevator });
   let state = { ...trimmedState(aircraft), position: vec3(0, 0, -55) };
   state = fly(aircraft, state, () => approachStick, 25);
   while (-state.position.z - 0.133 > FLARE_HEIGHT_M) {
@@ -1043,8 +1051,10 @@ function reportText(): string {
     'prov. = objetivo provisional, inventado para calibrar: nadie lo midió en el avión real.',
     '7.3 mide una vuelta completa sobre el eje longitudinal del avión, que es lo que el dueño',
     `cronometra: integra la tasa de alabeo del cuerpo (p), ${fixed(ROLL.timeFor360Sec, 2)} s por vuelta. Leída desde la`,
-    `actitud, la misma vuelta da ${fixed(ROLL.timeFor360ByAttitudeSec, 2)} s, y esa lectura es la que falla: el alabeo baja la nariz 83°`,
-    `y ahí la extracción de Euler deja de medir un alabeo —dice 360° con ${fixed(ROLL.bodyRollAtAttitude360Deg, 0)}° de vuelo real—.`,
+    `actitud, la misma vuelta da ${fixed(ROLL.timeFor360ByAttitudeSec, 2)} s, y esa lectura no sirve: con la nariz baja,`,
+    `la extracción de Euler deja de medir un alabeo y se queda corta —dice 360° con ${fixed(ROLL.bodyRollAtAttitude360Deg, 0)}° de vuelo real—;`,
+    'con el cabeceo que el avión tenía antes de T13 la misma extracción se adelantaba, así que el',
+    'instrumento falla para los dos lados y por eso la fila usa la tasa del cuerpo.',
     'PASS/MISS compara el número medido con la banda que §7 declara, no con el avión: contra el',
     'avión compara el dueño, con las mediciones de §7.',
     'ASUMIDO — provisional, no medido: §3 lleva las nueve filas de pista que ganó con la reescritura de',
@@ -1114,11 +1124,16 @@ describe('sign-off report', () => {
     expect(HANDS_OFF.speedDriftM).toBeLessThan(0.05);
   });
 
-  it('agrees with the suite: 7.2 climbs 1.85–1.95 m/s at 13.3–13.7 m/s, settled', () => {
-    expect(CLIMB.climbRateMs).toBeGreaterThan(1.85);
-    expect(CLIMB.climbRateMs).toBeLessThan(1.95);
-    expect(CLIMB.speedMs).toBeGreaterThan(13.3);
-    expect(CLIMB.speedMs).toBeLessThan(13.7);
+  // Measured 1.48 m/s at 14.03 m/s, against 1.89 at 13.47 before T13: the
+  // slipstream over the tail stiffens the pitch axis in the climb too, so the
+  // airframe trims at 1.21 deg instead of 1.56 deg and has to fly faster, where
+  // the propeller's linear unloading leaves it less excess thrust. The band is the
+  // scenario's, not a target.
+  it('agrees with the suite: 7.2 climbs 1.45–1.50 m/s at 13.9–14.2 m/s, settled', () => {
+    expect(CLIMB.climbRateMs).toBeGreaterThan(1.45);
+    expect(CLIMB.climbRateMs).toBeLessThan(1.5);
+    expect(CLIMB.speedMs).toBeGreaterThan(13.9);
+    expect(CLIMB.speedMs).toBeLessThan(14.2);
     expect(Math.abs(CLIMB.previousClimbRateMs - CLIMB.climbRateMs)).toBeLessThan(0.02);
   });
 
@@ -1143,14 +1158,19 @@ describe('sign-off report', () => {
     expect(ROLL.rateAtVerticalDegPerSecond).toBeLessThan(70);
   });
 
-  it('shows the attitude reading running ahead, and by how much', () => {
+  it('shows the attitude reading disagreeing with the body rate, and by how much', () => {
     // The attitude extraction is the Z-Y-X Euler roll, which stops being a roll
-    // when the nose pitches near 90°; it reaches 360° before the airframe has
-    // finished 262° of real roll. The gap is the point of the row, so it is
-    // asserted instead of quietly dropping the instrument that disagrees.
-    expect(ROLL.timeFor360ByAttitudeSec).toBeLessThan(ROLL.timeFor360Sec);
-    expect(ROLL.bodyRollAtAttitude360Deg).toBeGreaterThan(240);
-    expect(ROLL.bodyRollAtAttitude360Deg).toBeLessThan(280);
+    // when the nose pitches far down. Which way it fails depends on the pitch the
+    // roll reaches, and that is why the row integrates the body rate instead of
+    // trusting either reading: with the old pitch behaviour it ran **ahead** (360°
+    // at 262° of real roll, 3.28 s against 4.01); with the powerplant's moments in
+    // the model it now **lags**, reaching 360° only after the airframe has rolled
+    // 439°, so it reads 4.59 s against the body rate's 4.03. The assertion pins
+    // the disagreement and its direction as measured, not the direction the old
+    // note remembered.
+    expect(ROLL.timeFor360ByAttitudeSec).toBeGreaterThan(ROLL.timeFor360Sec);
+    expect(ROLL.bodyRollAtAttitude360Deg).toBeGreaterThan(400);
+    expect(ROLL.bodyRollAtAttitude360Deg).toBeLessThan(470);
   });
 
   it('prints 7.3 against §3\u2019s own rate, not the retired 5.4–5.9 s band', () => {
@@ -1158,7 +1178,7 @@ describe('sign-off report', () => {
     expect(row?.band).toBe(`2.8–4.0 s ${PROVISIONAL}`);
     expect(row?.model).toContain('cuerpo');
     expect(row?.model).toContain(`${fixed(ROLL.timeFor360Sec, 2)} s`);
-    // 4.01 s is 0.3 % outside 4.00 s: the row says so instead of rounding it in.
+    // 4.03 s is 0.8 % outside 4.00 s: the row says so instead of rounding it in.
     expect(row?.verdict).toBe('MISS');
   });
 
@@ -1193,9 +1213,13 @@ describe('sign-off report', () => {
     expect(GLIDE.best.sinkRateMs).toBeLessThan(1.1);
     expect(GLIDE.best.glideRatio).toBeGreaterThan(8.5);
     expect(GLIDE.best.glideRatio).toBeLessThan(9.6);
-    expect(GLIDE.handsOff.glideRatio).toBeGreaterThan(7.2);
-    expect(GLIDE.handsOff.glideRatio).toBeLessThan(7.8);
-    expect(GLIDE.best.glideRatio / GLIDE.handsOff.glideRatio).toBeGreaterThan(1.2);
+    // Measured 7.97 : 1 hands off and 9.36 : 1 held, so the ratio is 1.17 against
+    // the 1.26 it was: `Cm0` moved the hands-off trim (T13) and the best glide did
+    // not move with it.
+    expect(GLIDE.handsOff.glideRatio).toBeGreaterThan(7.9);
+    expect(GLIDE.handsOff.glideRatio).toBeLessThan(8.1);
+    expect(GLIDE.best.glideRatio / GLIDE.handsOff.glideRatio).toBeGreaterThan(1.15);
+    expect(GLIDE.best.glideRatio / GLIDE.handsOff.glideRatio).toBeLessThan(1.25);
     expect(GLIDE.tooFast.airspeedMs).toBeGreaterThan(GLIDE.best.airspeedMs);
     expect(GLIDE.tooFast.glideRatio).toBeLessThan(GLIDE.best.glideRatio);
     expect(GLIDE.tooSlow.airspeedMs).toBeLessThan(GLIDE.best.airspeedMs);
@@ -1228,14 +1252,17 @@ describe('sign-off report', () => {
   });
 
   it('agrees with the suite: 7.8 the takeoff run and rotation `tests/scenario/takeoff.test.ts` measures', () => {
-    expect(TAKEOFF.distanceM).toBeGreaterThan(25);
-    expect(TAKEOFF.distanceM).toBeLessThan(30);
-    expect(TAKEOFF.timeS).toBeGreaterThan(3);
-    expect(TAKEOFF.timeS).toBeLessThan(3.4);
-    expect(TAKEOFF.speedMs).toBeGreaterThan(13.2);
-    expect(TAKEOFF.speedMs).toBeLessThan(13.7);
-    expect(TAKEOFF.pitchDeg).toBeGreaterThan(3.4);
-    expect(TAKEOFF.pitchDeg).toBeLessThan(3.9);
+    // Measured 23.88 m, 2.916 s, 13.02 m/s and 3.93 deg with the slipstream and the
+    // thrust line in the model, against 27.43 m, 3.184 s, 13.44 m/s and 3.65 before
+    // them. Still 3.1x the derived run, which is the row's MISS.
+    expect(TAKEOFF.distanceM).toBeGreaterThan(23.5);
+    expect(TAKEOFF.distanceM).toBeLessThan(24.2);
+    expect(TAKEOFF.timeS).toBeGreaterThan(2.85);
+    expect(TAKEOFF.timeS).toBeLessThan(2.95);
+    expect(TAKEOFF.speedMs).toBeGreaterThan(12.9);
+    expect(TAKEOFF.speedMs).toBeLessThan(13.1);
+    expect(TAKEOFF.pitchDeg).toBeGreaterThan(3.85);
+    expect(TAKEOFF.pitchDeg).toBeLessThan(4.0);
     expect(TAKEOFF.climbRate5sMs).toBeGreaterThan(0);
     expect(TAKEOFF.climbRate5sMs).toBeLessThan(TAKEOFF.speedMs);
     // The row's MISS: the airframe leaves the strip above the derived band, so
@@ -1250,11 +1277,14 @@ describe('sign-off report', () => {
   });
 
   it('agrees with the suite: 7.8 the landing `tests/scenario/landing.test.ts` measures', () => {
-    expect(LANDING.sinkMs).toBeGreaterThan(0.4);
-    expect(LANDING.sinkMs).toBeLessThan(0.5);
+    // Measured 0.61 m/s of sink at 7.63 m/s, against 0.44 at 8.34 before T13: the
+    // same `Cm0` move that changed the hands-off glide moved the approach this
+    // landing is flown out of, and the wheels now meet a little slower.
+    expect(LANDING.sinkMs).toBeGreaterThan(0.6);
+    expect(LANDING.sinkMs).toBeLessThan(0.62);
     expect(LANDING.sinkMs).toBeLessThan(DERIVED_SINK_MAX_MS);
-    expect(LANDING.speedMs).toBeGreaterThan(8.2);
-    expect(LANDING.speedMs).toBeLessThan(8.4);
+    expect(LANDING.speedMs).toBeGreaterThan(7.55);
+    expect(LANDING.speedMs).toBeLessThan(7.7);
     expect(LANDING.speedMs).toBeGreaterThan(STALL_G_SPEED);
     expect(LANDING.pitchDeg).toBeGreaterThan(5);
     expect(LANDING.pitchDeg).toBeLessThan(7);

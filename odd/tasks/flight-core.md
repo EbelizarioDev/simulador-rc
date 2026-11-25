@@ -71,6 +71,7 @@ que el trim no entra todavía.
 | T10 | Medir el costo en **tiempo de CPU** y no en reloj de pared: los dos guards de reloj fallaron por contención del host (load average 25–66 sobre 12 núcleos), no por el costo del simulador. `replay` lee `process.cpuUsage()` y la propiedad de amplitud de ráfagas afirma una vez por eje en vez de 90 000 veces. Seguimiento de R3-002 | S2, S6 | worker | `—` |
 | T11 | Tabla de sign-off: `npm run sign-off` imprime, por cada ítem de §7, el número que el modelo predice medido en el momento por el arnés de escenarios, su banda y `PASS`/`MISS`, con `prov.` en las filas de objetivo provisional y 7.8 esperando el modelo de suelo (T6c) | S2, S6 | worker | `—` |
 | T12 | El número de §7.3, medido con la definición del dueño: la vuelta completa son `4.01 s` (`89.7 °/s`) integrando la **tasa de alabeo del cuerpo**, no la actitud, que da `3.28 s` y falla por bloqueo de Euler con la nariz a 83°; la banda `2.8–4.0 s` se deriva de §3 (`90–130 °/s`) y el `5.7 s` y el `3.7 s` se retiran —uno era aritmética sobre la tasa de banco pequeño y el otro la lectura de actitud que se rompe—. `tools/` y `vitest.sign-off.config.ts` entran en el `include` de `tsconfig.json` | S1, S2, S6 | worker | `—` |
+| T13 | El empuje de la hélice sobre la cola y la línea de empuje que no pasa por el CG: la presión dinámica del chorro sale de la teoría de momento axial sobre el empuje que el motor está haciendo en ese instante, la porción inmersa de la cola del diámetro del disco contra la envergadura del estabilizador y su contracción por continuidad, y el brazo del empuje de la estación del motor en `pointMasses`. La rueda de nariz se descarga a **10.4 m/s** con la palanca a tope en vez de 11.6, después de 23.9 m de carrera en vez de 27.4; **no** a los 8.5–9 que predecía el diagnóstico, y la diferencia está medida: media cola dentro del chorro | S1, S2, S6 | worker | `—` |
 
 Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → T8. T6a va antes de T6b
 porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
@@ -910,3 +911,108 @@ la unidad es el documento.
   `git diff --stat` y `git status --short` sólo muestran los dos documentos. Queda anotado, para
   quien toque `tools/`: el pie del informe todavía dice "como §3 no tiene objetivo de pista", que
   deja de ser cierto con las filas nuevas.
+
+**T13 — el chorro de la hélice sobre la cola y la línea de empuje que no pasa por el CG**
+(route `worker`; el commit es del padre, por eso su columna Commit queda en `—`). El dueño voló el
+modelo y lo dijo así:
+
+> El avión se siente muy pesado, el ranger normalmente se eleva a toda potencia en 3 metros aproximadamente
+
+- **El presupuesto de momentos a 7.3 m/s lo explicaba, y eran dos términos ausentes.** Antes, con
+  la palanca a tope y el avión rodando (α ≈ 0, donde el ala ya lleva `CL0`), el modelo hacía
+  **+0.2233 N·m** en el CG: **+0.1894** del elevador y **+0.0339** de `Cm0`. La rueda de nariz pide
+  **0.8100 N·m** para descargarse —`0.094 m` del eje principal por `W − L`, que a esa velocidad son
+  10.689 − 2.073 N— así que estaba **3.63× corto**, y por eso el avión tenía que llegar a 11.6 m/s
+  con la palanca a tope. Después: **+0.5523** del elevador (×2.916 del chorro), **+0.0476** de `Cm0`
+  y **−0.1226** del empuje por encima del CG, o sea **+0.4773 N·m**, **1.70× corto**. Un término
+  nuevo ayuda y el otro estorba: el chorro multiplica la palanca por 2.9 y el empuje le resta un 26 %
+  de lo que ganó.
+- **El chorro, derivado.** Con el empuje que el motor está haciendo en ese instante y el área del
+  disco publicado, `T = 2 ρ A v_i (V + v_i)` da `v_i`; el tubo lejano va a `V + 2 v_i` y por
+  continuidad su área es `A (V + v_i) / (V + 2 v_i)`. Números: disco `A = 0.05067 m²` (0.254 m),
+  `v_i = 8.95 m/s` con el empuje estático de 9.94 N y chorro de 17.9 m/s; a 7.3 m/s, con la descarga
+  lineal que ya tiene el modelo, el empuje es 6.13 N, `v_i = 4.27 m/s`, el chorro 15.84 m/s y la
+  contracción deja el tubo en 0.217 m. Contra la envergadura de 0.42 m eso sumerge **0.517** del
+  estabilizador, y la presión dinámica media de la cola queda **2.92×** la de la corriente libre
+  (**4.02×** si se pregunta con el empuje estático, que es el número que el diagnóstico estimó en
+  2–3×). El factor no es un multiplicador: sale de `(1 − f) + f (V + 2 v_i)² / V²` con `f` del
+  cociente anterior. Con el gas cerrado devuelve **exactamente 1** y no hay nada que escalar.
+- **Las dos suposiciones, dichas en el archivo de datos** (grupo `slipstream`, `estimated`, y **sin
+  un solo número**, porque nada de lo que necesita es un dato nuevo): la cola se lee en el campo
+  lejano, que es donde está —la estación del motor más el brazo de la cola son `0.48 + 0.55 = 1.03 m`,
+  **4.05 diámetros** detrás del disco, y un test lo ancla en ≥ 3— y la inmersión se promedia sobre la
+  envergadura, que es un promedio por área si la sustentación del estabilizador y la potencia del
+  elevador están repartidas por igual. No se modela el mismo chorro sobre el ala ni sobre el
+  fuselaje, ni el giro que lleva, ni lo que un chorro axial le hace al ángulo local de la cola: el
+  ala soplada es otra tarea.
+- **La línea de empuje.** El brazo sale de la estación del punto de masa `motor`
+  `(x 0.48, y 0, z −0.02)`, no de dos números escritos: `r × F` con `F = (T, 0, 0)` da
+  `y = −0.02 T`, **−0.1226 N·m** morro abajo a 7.3 m/s —el −0.123 del diagnóstico— y solo cabeceo,
+  porque el motor está en la línea de simetría. Un archivo sin estación `motor` ahora se rechaza al
+  cargar: sin ella el empuje volvería al CG en silencio.
+- **`Cm0` tuvo que moverse, y ése es el hallazgo de la unidad.** S9 exige volar nivelado manos fuera
+  al 50 %, y el momento del chorro y el del empuje existen también ahí: `Cm0` pasa de **0.01963** a
+  **0.02759** (**+41 %**) porque el requisito de recorte ahora los incluye. La consecuencia es que el
+  **vuelo a motor corto no puede quedarse quieto**: con el `Cm0` viejo quedaría un residuo de
+  **−0.047 N·m** en el punto de recorte, o sea 0.63° de actitud y un descenso, y S9 es spec. Los
+  términos nuevos **sí** desaparecen exactamente con el gas cerrado (`tailSlipstreamFactor` devuelve
+  1 con `toBe`, el momento del empuje es el vector cero y el momento aerodinámico es la fórmula del
+  avión de antes al último dígito), pero el plano de recorte a motor corto se movió con `Cm0`:
+  planeo manos fuera **7.48 → 7.97 : 1**, mejor planeo **9.37 → 9.36 : 1** a **8.97 → 9.07 m/s** con
+  **0.95 → 0.96 m/s** de descenso. Un solo escalar no puede sostener las dos condiciones.
+- **El despegue, medido otra vez.** El escenario del piloto (media palanca desde 8.36 m/s) pasa de
+  **27.43 m / 3.184 s / 13.44 m/s / 3.65°** a **23.88 m / 2.916 s / 13.02 m/s / 3.93°**, con la rueda
+  de nariz despegando a **12.58 m/s** y **20.70 m** en vez de 13.11 y 24.46. Con la palanca **a tope**
+  desde la rotación: **13.96 m / 2.104 s / 11.21 m/s / 6.74°**, rueda de nariz a **10.43 m/s** y
+  **11.05 m** (era 12.18 m/s, 18.47 m). Palanca 0.2: 41.48 → **38.08 m** a 14.32 m/s. Manos fuera:
+  0.5 sigue sin irse en 60 s, **0.8 ahora sí se va** (298 m, 21.7 s, 15.12 m/s) porque `Cm0` subió,
+  0.9 → 86.8 m (era 110.1) y 1.0 → 66.2 m (era 74.7).
+- **Contra los 3 m del dueño, y hasta dónde llega.** 23.88 m contra 3 m: **8×**, y el modelo sigue
+  yéndose a 13.02 m/s = **1.79 × la pérdida** (era 1.85×) en vez de a la pérdida. Lo que falta no es
+  empuje ni ruedas: la cadena de §4 evaluada en la velocidad a la que el modelo realmente se va
+  predice **25.07 m** contra 23.88 medidos, **5 %**, y la actitud de despegue sigue 3.5° por debajo
+  de la banda derivada. Lo que falta es **autoridad de rotación**, y el chorro no la cerró porque
+  **el mismo chorro que multiplica el elevador multiplica la rigidez de la cola**: el ángulo que la
+  palanca alcanza apenas cambia. Para descargar la rueda de nariz a 7.3 m/s haría falta un factor
+  **4.67** y la geometría da **2.92**; la banda que pedía el diagnóstico, 8.5–9 m/s, exige que esté
+  sumergido **0.63–0.84** del estabilizador y la derivación da **0.52**, así que la rueda se descarga
+  a **~10 m/s**. Con la cola entera dentro del tubo el factor a 7.3 m/s sería 4.71 y se descargaría
+  **justo en la pérdida**, ~7.3 m/s: el objetivo de 8.5–9 no corresponde ni a media cola ni a la cola
+  entera, sino a tres cuartas partes de ella, que no es lo que la geometría del disco contra la
+  envergadura dice. Los otros dos candidatos siguen en pie y son los de A11: la efectividad del
+  elevador (0.5) y el throw de 10 mm del low rate que él vuela. Y hay un tercero que esta unidad deja
+  nombrado: **el ala soplada**, que es la que en un modelo así explica un despegue en 3 m.
+- **Los renglones de §7 que se movieron**, medidos por el informe: **7.1** sin cambio (0.00000 m y
+  0.00000 m/s, PASS). **7.2** 1.89 → **1.48 m/s** a 13.47 → **14.03 m/s**, 100 m en 52.9 → **67.6 s**:
+  ahora **MISS** contra 51–54 s, porque la cola soplada recorta el ángulo de recorte y el avión vuela
+  más rápido. **7.3** 4.01 → **4.03 s** (89.3 °/s), sigue MISS por 0.8 %, y la lectura por actitud
+  dejó de adelantarse: ahora da 4.59 s contra los 4.03 del cuerpo, o sea dice 360° cuando el avión
+  lleva 439° de vuelo real, al revés del 3.28 s de T12. Eso es del informe, no de la física del
+  alabeo: la fila sigue midiendo la tasa del cuerpo. **7.4** resbalamiento
+  1.13° igual, espiral 6.37 → **6.46°** a los 10 s, PASS. **7.5** mejor planeo 9.36 : 1 a 9.07 m/s y
+  manos fuera **7.97:1**, PASS contra la banda impresa. **7.6** 5.68 → **5.71 m/s**, PASS. **7.7**
+  **15.70 m/s** sin cambio, porque la velocidad máxima nivelada es un balance de fuerzas y no de
+  momentos: lo que se movió es la posición del elevador que la sostiene. **7.8** despegue 23.88 m,
+  aterrizaje **0.49 m/s a 8.12 m/s** (era 0.44 a 8.34), actitud 6.32° (era 6.07), calle 10.73 m (era
+  11.31), giro de la rueda de nariz 1.51 m sin cambio. Sigue en MISS contra su banda provisional.
+- **Fuera de la superficie de esta unidad, y hay que decirlo.** Cinco archivos que no se pueden tocar
+  desde acá quedan en rojo porque afirman los números viejos, y cada uno con el número nuevo al lado:
+  `tests/scenario/climb.test.ts` (1.48 m/s contra la banda 1.85–1.95, y 14.03 m/s contra 13.3–13.7),
+  `tests/scenario/glide.test.ts` (planeo manos fuera **7.97 : 1** contra la banda 7.2–7.8, y el
+  cociente mejor/manos fuera **1.174** contra > 1.2), `tests/scenario/landing.test.ts` (hundimiento
+  **0.607 m/s** contra < 0.5, actitud derivada a la velocidad de toque **7.29°** contra < 7, y el
+  cociente con flare **0.609** contra < 0.6), `tests/demo.test.ts` (`alt=0.02` en el segundo en que
+  las ruedas se van contra > 0.05) y `tests/unit/ground.test.ts` (la premisa `samples > 300` de un
+  barrido que ahora se va al aire antes: **71**). `tools/sign-off/report.test.ts` repite esas bandas
+  y cae con ellas, más el 7.3 por la lectura por actitud que dejó de adelantarse. `docs/calibration`
+  no se tocó: §7.2, §7.5, §7.8, §8 y la nota A15 —que decía que la línea de empuje pasa por el CG y
+  ya no— necesitan su pasada.
+- **Verificación**: `npx tsc --noEmit` limpio; `npx vitest run` **351/358** con **7 tests rojos en
+  los cinco archivos** enumerados arriba y su causa medida (ninguno es un defecto del modelo: los
+  siete afirman números que esta unidad movió a propósito); `npm run sign-off` imprime la tabla con
+  las filas nuevas y **12/17** en sus duplicados por las mismas bandas viejas; `npm run demo --
+  --smoke=20` pasa de `4s wheels=air ias=13.8 alt=0.80` a `3s wheels=air ias=13.1 alt=0.02`, o sea
+  se va del piso **un segundo antes**, y termina 33.22 m arriba en vez de 40.49 m porque el ascenso
+  sostenido a fondo bajó de 1.89 a 1.48 m/s. `src/render/**`, `src/app/**`, `tools/**` y `docs/**`
+  sin tocar; el diff son cinco archivos de `src/core`, el `slipstream` del data file, cuatro tests de
+  unidad, el escenario de despegue y este documento.

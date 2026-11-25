@@ -6,11 +6,17 @@ import {
   deriveAll,
   flownDeflectionRad,
   meanChord,
+  tailSlipstreamFactor,
+  thrustMoment,
   validateAircraft,
   weight,
   type Aircraft,
 } from '../../src/core/aircraft';
-import { stabilityDerivatives } from '../../src/core/derivatives';
+import {
+  stabilityDerivatives,
+  tailPitchStiffnessPerRad,
+  wingPitchStiffnessPerRad,
+} from '../../src/core/derivatives';
 import {
   NEUTRAL_CONTROLS,
   aerodynamicForce,
@@ -198,15 +204,38 @@ describe('aerodynamic moments', () => {
 
   it('damps harder at higher airspeed', () => {
     const aircraft = load();
-    // Sampled at the trim angle, where the static pitch moment is zero, so what
-    // is left is the damping of the pitch rate alone, 0.25 rho V S c^2 C_q, and
-    // that grows linearly with the airspeed.
-    const alpha = trimPoint(aircraft).alphaRad;
+    // Sampled at the trim angle and at the trim throttle, and the static moment is
+    // *subtracted* rather than assumed away: with the powerplant in the model the
+    // tail's stiffness depends on the slipstream, so the two speeds do not see the
+    // same static moment. What is left is the damping alone,
+    // `0.25 rho V S c^2 C_q`, and that is linear in the airspeed.
+    const trim = trimPoint(aircraft);
     const rates = vec3(0, 1, 0);
-    const slow = aerodynamicMoment(aircraft, velocity(alpha, 0, SPEED), rates, controls());
-    const fast = aerodynamicMoment(aircraft, velocity(alpha, 0, 2 * SPEED), rates, controls());
-    expect(Math.abs(fast.y)).toBeGreaterThan(Math.abs(slow.y));
-    expect(fast.y / slow.y).toBeCloseTo(2, 9);
+    const dampingAt = (speed: number): number => {
+      const thrust = thrustForce(aircraft, trim.throttle, speed);
+      const level = velocity(trim.alphaRad, 0, speed);
+      const still = aerodynamicMoment(
+        aircraft,
+        level,
+        STILL,
+        controls(),
+        SEA_LEVEL_DENSITY,
+        thrust,
+      );
+      const damped = aerodynamicMoment(
+        aircraft,
+        level,
+        rates,
+        controls(),
+        SEA_LEVEL_DENSITY,
+        thrust,
+      );
+      return damped.y - still.y;
+    };
+    const slow = dampingAt(SPEED);
+    const fast = dampingAt(2 * SPEED);
+    expect(Math.abs(fast)).toBeGreaterThan(Math.abs(slow));
+    expect(fast / slow).toBeCloseTo(2, 9);
   });
 
   it('is zero at zero airspeed and zero rates, not NaN', () => {
@@ -228,13 +257,19 @@ describe('the zero-lift pitching moment in the assembled moment', () => {
   it('leaves no pitching moment at the trim angle with the sticks centred', () => {
     const aircraft = load();
     const trim = trimPoint(aircraft);
+    const thrust = thrustForce(aircraft, trim.throttle, trim.speedMs);
     const moment = aerodynamicMoment(
       aircraft,
       velocity(trim.alphaRad, 0, trim.speedMs),
       STILL,
       controls(),
+      SEA_LEVEL_DENSITY,
+      thrust,
     );
-    expect(moment.y).toBeCloseTo(0, 12);
+    // The aerodynamic moment plus the thrust line's: `Cm0` is derived for exactly
+    // this condition, so the airframe the owner flies sits here with the motor at
+    // the throttle the trim point costs and the sticks centred.
+    expect(moment.y + thrustMoment(aircraft, thrust).y).toBeCloseTo(0, 12);
   });
 
   it('pitches the nose up at zero angle of attack, by q S c Cm0', () => {
@@ -270,8 +305,132 @@ describe('the zero-lift pitching moment in the assembled moment', () => {
   });
 });
 
-/** The drag of level flight at a speed: the lift it needs, and what that costs. */
-function levelFlightDrag(aircraft: Aircraft, speed: number): number {
+/**
+ * The powerplant's two moments, in the moment the integrator uses: the slipstream
+ * over the tail (it raises the elevator's power and the tail's stiffness) and the
+ * thrust line sitting above the CG (it pitches the nose down). Both are derived
+ * from the thrust the motor is making, and neither exists with the motor off.
+ */
+describe('the propeller slipstream over the tail', () => {
+  it('raises the elevator power by the tail dynamic pressure the motor makes', () => {
+    const aircraft = load();
+    const speed = 7.3;
+    const thrust = thrustForce(aircraft, 1, speed);
+    const q = dynamicPressure(SEA_LEVEL_DENSITY, speed);
+    const qSc = q * aircraft.geometry.wingArea * meanChord(aircraft);
+    const derivatives = stabilityDerivatives(aircraft);
+    const factor = tailSlipstreamFactor(aircraft, thrust, speed);
+    const elevator = flownDeflectionRad(aircraft, 'elevator');
+
+    const powered = aerodynamicMoment(
+      aircraft,
+      velocity(0, 0, speed),
+      STILL,
+      controls({ elevator: 1 }),
+      SEA_LEVEL_DENSITY,
+      thrust,
+    );
+    // At zero angle of attack the tail's stiffness contributes nothing, so what is
+    // left is `Cm0` plus the elevator's power, and the second one is scaled by the
+    // dynamic pressure behind the disc.
+    expect(powered.y).toBeCloseTo(
+      qSc *
+        (zeroLiftPitchMoment(aircraft) +
+          factor * derivatives.elevatorPitchPerRad * elevator),
+      9,
+    );
+    expect(factor).toBeGreaterThan(2.8);
+    const unpowered = aerodynamicMoment(
+      aircraft,
+      velocity(0, 0, speed),
+      STILL,
+      controls({ elevator: 1 }),
+    );
+    // Measured: 0.5999 N m with the motor at full power against 0.2370 without it,
+    // 2.53 times the pitch authority the takeoff was missing. Against the nose
+    // wheel's own threshold at this speed (0.810 N m) that is still short, which is
+    // why the airframe rotates at about 10 m/s and not at the stall.
+    expect(powered.y).toBeCloseTo(0.5999, 4);
+    expect(unpowered.y).toBeCloseTo(0.237, 4);
+    expect(powered.y / unpowered.y).toBeCloseTo(2.53, 2);
+  });
+
+  it('stiffens the tail and leaves the wing share alone', () => {
+    const aircraft = load();
+    const speed = 10;
+    const thrust = thrustForce(aircraft, 1, speed);
+    const alpha = 0.1;
+    const q = dynamicPressure(SEA_LEVEL_DENSITY, speed);
+    const qSc = q * aircraft.geometry.wingArea * meanChord(aircraft);
+    // The disc meets the axial component of the airspeed, which is what the moment
+    // assembly uses and what the factor has to be asked for.
+    const factor = tailSlipstreamFactor(aircraft, thrust, speed * Math.cos(alpha));
+
+    const powered = aerodynamicMoment(
+      aircraft,
+      velocity(alpha, 0, speed),
+      STILL,
+      controls(),
+      SEA_LEVEL_DENSITY,
+      thrust,
+    );
+    expect(powered.y).toBeCloseTo(
+      qSc *
+        (zeroLiftPitchMoment(aircraft) +
+          wingPitchStiffnessPerRad(aircraft) * alpha +
+          factor * tailPitchStiffnessPerRad(aircraft) * alpha),
+      9,
+    );
+    // A blown tail is a stiffer tail, so at a positive angle of attack it pushes
+    // the nose down harder than the same tail in still air.
+    const unpowered = aerodynamicMoment(
+      aircraft,
+      velocity(alpha, 0, speed),
+      STILL,
+      controls(),
+    );
+    expect(powered.y).toBeLessThan(unpowered.y);
+  });
+
+  it('is exactly the airframe of old with the throttle closed', () => {
+    const aircraft = load();
+    const derivatives = stabilityDerivatives(aircraft);
+    const elevator = flownDeflectionRad(aircraft, 'elevator');
+    const speed = 11;
+    const alpha = 0.06;
+    const q = dynamicPressure(SEA_LEVEL_DENSITY, speed);
+    const qSc = q * aircraft.geometry.wingArea * meanChord(aircraft);
+
+    // No thrust argument at all: the moment has to be the power-off one, to the
+    // last asserted digit, with the tail's stiffness and the elevator both back at
+    // freestream dynamic pressure.
+    const moment = aerodynamicMoment(
+      aircraft,
+      velocity(alpha, 0, speed),
+      STILL,
+      controls({ elevator: 0.4 }),
+    );
+    expect(moment.y).toBeCloseTo(
+      qSc *
+        (zeroLiftPitchMoment(aircraft) +
+          derivatives.pitchStiffnessPerRad * alpha +
+          derivatives.elevatorPitchPerRad * elevator * 0.4),
+      12,
+    );
+    expect(
+      aerodynamicMoment(
+        aircraft,
+        velocity(alpha, 0, speed),
+        STILL,
+        controls({ elevator: 0.4 }),
+        SEA_LEVEL_DENSITY,
+        0,
+      ),
+    ).toEqual(moment);
+  });
+});
+
+/** The drag of level flight at a speed: the lift it needs, and what that costs. */function levelFlightDrag(aircraft: Aircraft, speed: number): number {
   const area = aircraft.geometry.wingArea;
   const q = dynamicPressure(SEA_LEVEL_DENSITY, speed);
   const liftCoef = weight(aircraft) / (q * area);

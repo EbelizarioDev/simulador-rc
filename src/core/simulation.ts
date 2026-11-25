@@ -19,7 +19,8 @@
  *   taken at the *airspeed* — velocity relative to the air mass, not to the
  *   ground, so wind already matters here.
  * - Rotation: `I dOmega/dt = M - Omega x (I Omega)` (`rigid-body.ts`), with the
- *   moment from `forces.ts`.
+ *   moment from `forces.ts` plus the thrust line's own `r x F` from `aircraft.ts`:
+ *   the powerplant sits above the CG, so pulling also pitches the nose down.
  * - Attitude: `dq/dt = 0.5 * q (x) Omega`, normalised after every step so a long
  *   flight cannot drift off the unit sphere.
  * - Ground: `ground.ts` resolves the three wheels against the plane `z = 0` at
@@ -39,7 +40,7 @@
  */
 
 import { STILL_AIR, type Atmosphere } from './atmosphere';
-import { inertiaTensor, type Aircraft } from './aircraft';
+import { inertiaTensor, thrustMoment, type Aircraft } from './aircraft';
 import {
   aerodynamicForce,
   aerodynamicMoment,
@@ -155,13 +156,20 @@ export function step(
   );
   const accelerationWorld = scale(forceWorld, 1 / mass);
 
-  // Moments, in the body frame, through the full tensor.
-  const moment = aerodynamicMoment(
-    aircraft,
-    airspeedBody,
-    state.rates,
-    controls,
-    atmosphere.density,
+  // Moments, in the body frame, through the full tensor. Aerodynamics carries
+  // the slipstream over the tail (it needs the thrust the motor is making) and
+  // the thrust line adds its own `r x F`: the motor sits above the CG, so pull
+  // also pitches the nose down.
+  const moment = add(
+    aerodynamicMoment(
+      aircraft,
+      airspeedBody,
+      state.rates,
+      controls,
+      atmosphere.density,
+      thrust,
+    ),
+    thrustMoment(aircraft, thrust),
   );
   const angularAccelerationBody = angularAcceleration(
     inertiaTensor(aircraft),
