@@ -1,0 +1,194 @@
+/**
+ * Shared scaffolding for the calibration scenarios in this directory.
+ *
+ * Measurement helpers only: the airframe, the trim state every scenario starts
+ * from, and kinematic readings of a `FlightState`. Nothing here steers the
+ * aircraft — a scenario scripts the sticks itself, and nothing here reaches into
+ * the core beyond its public functions and the state it returns.
+ *
+ * Every scenario flies the same way: `fly` steps the core at its own fixed step
+ * in still air, `STILL_AIR`, so a number belongs to the airframe and to the
+ * sticks and to nothing else. The targets these numbers are compared against
+ * live in `docs/calibration/ranger-v2-1220.md` §3, and the achieved-versus-target
+ * table is §8 of the same document: a scenario that changes its numbers must
+ * change that table or explain why not.
+ */
+
+import { readFileSync } from 'node:fs';
+
+import { validateAircraft, type Aircraft } from '../../src/core/aircraft';
+import { STILL_AIR } from '../../src/core/atmosphere';
+import {
+  NEUTRAL_CONTROLS,
+  thrustForce,
+  type ControlInputs,
+} from '../../src/core/forces';
+import {
+  angleOfAttack,
+  magnitude,
+  quatFromAxisAngle,
+  rotateBodyToWorld,
+  rotateWorldToBody,
+  sideslipAngle,
+  vec3,
+} from '../../src/core/frames';
+import { FIXED_STEP_SECONDS, initialState, step, type FlightState } from '../../src/core/simulation';
+import { trimPoint, type TrimPoint } from '../../src/core/trim';
+import { G, SEA_LEVEL_DENSITY } from '../../src/core/units';
+
+const RAW = readFileSync(
+  new URL('../../src/data/aircraft/ranger-v2-1220.json', import.meta.url),
+  'utf8',
+);
+
+/** Steps per simulated second, taken from the core's own fixed step. */
+export const STEPS_PER_SECOND = Math.round(1 / FIXED_STEP_SECONDS);
+
+/** The owner's airframe, loaded from its parameter file. */
+export function loadAircraft(): Aircraft {
+  return validateAircraft(JSON.parse(RAW));
+}
+
+/** The trim point every scenario starts from, for the airframe given. */
+export function trimOf(aircraft: Aircraft): TrimPoint {
+  return trimPoint(aircraft);
+}
+
+/** A control state, with the sticks centred and the throttle closed by default. */
+export function controls(overrides: Partial<ControlInputs> = {}): ControlInputs {
+  return { ...NEUTRAL_CONTROLS, ...overrides };
+}
+
+/**
+ * The trimmed state: level path, nose up by the trim angle, motor already at the
+ * thrust that trim costs. Every scenario starts here, so what it measures
+ * belongs to the airframe and not to a starting condition.
+ */
+export function trimmedState(
+  aircraft: Aircraft,
+  trim: TrimPoint = trimPoint(aircraft),
+): FlightState {
+  return initialState({
+    position: vec3(0, 0, -50),
+    velocity: vec3(trim.speedMs, 0, 0),
+    attitude: quatFromAxisAngle(vec3(0, 1, 0), trim.alphaRad),
+    thrust: thrustForce(aircraft, trim.throttle, trim.speedMs),
+  });
+}
+
+/**
+ * Fly a scripted stick for `seconds` in still air and return the final state,
+ * calling `onStep` after every integration step so a scenario can sample the
+ * flight. The stick is a function of the step index and the state, so a scenario
+ * can hold a surface still or change it when the flight reaches a condition.
+ */
+export function fly(
+  aircraft: Aircraft,
+  state: FlightState,
+  stick: (index: number, state: FlightState) => ControlInputs,
+  seconds: number,
+  onStep?: (index: number, state: FlightState) => void,
+): FlightState {
+  let current = state;
+  const steps = Math.round(seconds * STEPS_PER_SECOND);
+  for (let index = 1; index <= steps; index += 1) {
+    current = step(aircraft, current, stick(index, current), STILL_AIR);
+    onStep?.(index, current);
+  }
+  return current;
+}
+
+/** Airspeed in m/s: the speed through the air mass. The air here is still. */
+export function airspeed(state: FlightState): number {
+  return magnitude(state.velocity);
+}
+
+/** Angle of attack in radians, from the state's own attitude and velocity. */
+export function alphaOf(state: FlightState): number {
+  return angleOfAttack(rotateWorldToBody(state.attitude, state.velocity));
+}
+
+/** Sideslip in radians, positive with the relative wind coming from the right. */
+export function sideslipOf(state: FlightState): number {
+  return sideslipAngle(rotateWorldToBody(state.attitude, state.velocity));
+}
+
+/** Climb rate in m/s, positive up. The world frame is NED, so +Z is down. */
+export function climbRateOf(state: FlightState): number {
+  return -state.velocity.z;
+}
+
+/** Horizontal ground speed in m/s. */
+export function groundSpeed(state: FlightState): number {
+  return Math.hypot(state.velocity.x, state.velocity.y);
+}
+
+/** Ground-track heading in radians: atan2(east, north) over the horizontal velocity. */
+export function headingOf(state: FlightState): number {
+  return Math.atan2(state.velocity.y, state.velocity.x);
+}
+
+/** A heading difference, wrapped into (-pi, pi], so a turn across north is continuous. */
+export function wrapAngle(radians: number): number {
+  const twoPi = 2 * Math.PI;
+  const wrapped = ((radians + Math.PI) % twoPi + twoPi) % twoPi - Math.PI;
+  return wrapped;
+}
+
+/**
+ * Bank angle in radians, positive with the right wing down.
+ *
+ * `atan2(right_z, down_z)` of the body axes rotated into the world: for a pure
+ * roll it is exactly the roll angle, and with a little pitch or yaw it stays the
+ * angle between the wings and the horizon, which is the angle a pilot reads off
+ * the wingtip. Extracted from the attitude the integrator returns, not from any
+ * internal state of the scenario.
+ */
+export function bankAngleOf(state: FlightState): number {
+  const right = rotateBodyToWorld(state.attitude, vec3(0, 1, 0));
+  const down = rotateBodyToWorld(state.attitude, vec3(0, 0, 1));
+  return Math.atan2(right.z, down.z);
+}
+
+/** Mean of a list; a helper so the scenarios read as arithmetic on samples. */
+export function mean(values: readonly number[]): number {
+  if (values.length === 0) {
+    return Number.NaN;
+  }
+  let total = 0;
+  for (const value of values) {
+    total += value;
+  }
+  return total / values.length;
+}
+
+/**
+ * The wing's angle of attack at which the lift curve reaches `CL_max`, derived
+ * from the airframe's own lift curve rather than stored. Past it the wing is
+ * stalled: this is the threshold a stall scenario watches for.
+ */
+export function ceilingAlpha(aircraft: Aircraft): number {
+  return (aircraft.lift.clMax - aircraft.lift.cl0) / aircraft.lift.clAlphaPerRad;
+}
+
+/**
+ * The 1 g stall speed in m/s, straight from the lift equation:
+ * `V = sqrt(2 W / (rho S CL_max))`. Derived here so a scenario can say whether
+ * the speed it measured is above or below the speed at which the wing can carry
+ * the aircraft's weight.
+ */
+export function derivedStallSpeedMs(aircraft: Aircraft): number {
+  const weight = aircraft.mass.allUpMass * G;
+  return Math.sqrt(
+    (2 * weight) / (SEA_LEVEL_DENSITY * aircraft.geometry.wingArea * aircraft.lift.clMax),
+  );
+}
+
+/**
+ * The radius in metres a level turn must have at a given bank and speed:
+ * `V^2 / (g tan phi)`. The geometry of a coordinated turn; a scenario compares
+ * the radius its flight path actually swept against it.
+ */
+export function coordinatedRadiusM(bankRad: number, speedMs: number): number {
+  return (speedMs * speedMs) / (G * Math.tan(bankRad));
+}
