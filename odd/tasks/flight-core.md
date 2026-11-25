@@ -484,28 +484,55 @@ en load average 25–66 sobre 12 núcleos y los dos guards midieron la presión 
   **0,68 / 0,78 / 0,84 s** de CPU en tres corridas con el host en load average 26,6, y entre
   **0,59 y 1,66 s** a lo largo de diez corridas con el host entre load average 1,6 y 66. Contra el
   presupuesto de 3 000 ms eso es un margen de **1,8x a 5x**. M1 se sigue cumpliendo: 0,35 s de
-  reloj de pared en un host quieto, y el criterio —"diez minutos en menos de un segundo"— queda
-  escrito en el test junto al número medido, que es lo que pidió T9.
+  reloj de pared en un host quieto. El comentario del test dice las dos cosas que un lector
+  necesita: el criterio, "diez minutos en menos de un segundo", y por qué el presupuesto es
+  3 000 ms y no 1 000 —la lectura es por proceso y no por replay, así que 1 660 ms de CPU ya se
+  observaron con el simulador sano y un segundo fallaría una implementación correcta—, que es lo
+  que pidió T9.
 - **Por qué la CPU es la medida honesta de M1.** M1 pide que el simulador *haga* diez minutos de
   vuelo en menos de un segundo, no que el sistema operativo le conceda un segundo seguido de CPU.
   El reloj de pared suma las dos cosas, y por eso un host con veinte procesos adelante reporta
   4,4 s de un trabajo que costó 0,8 s: ese guard estaba midiendo la cola del scheduler. El tiempo
-  de CPU cuenta lo que el proceso gastó —los 150 000 pasos más la recolección de basura que
-  provocan— y no lo que esperó, que es el cociente entre trabajo y presupuesto que el criterio
-  enuncia.
+  de CPU cuenta lo que el proceso gastó y no lo que esperó, que es el cociente entre trabajo y
+  presupuesto que el criterio enuncia. Lo que sí arrastra es el resto del trabajo del mismo
+  proceso: el colector que el replay provoca, y cualquier otro archivo que Vitest tenga corriendo
+  en ese worker, porque `process.cpuUsage()` mide el proceso entero.
 - **Los guards siguen mordiendo, con una salvedad medida.** Sonda desechable (no commiteada, ya
   revertida, sin tocar `src/`): una atmósfera cuyo `windAt` quema un bucle de senos agrega trabajo
   por paso, que es el único costo que un test puede agregar sin editar el core. Calibrada a
   **4,00x** el costo del paso en la misma corrida (589 ms → 2 416 ms, 4,10x) con el host en el
-  extremo bajo del rango, el guard **no** cruza. En el extremo alto sí: con el host en load
-  average 26, la misma sonda llevó el replay a **3 068 / 3 645 / 3 904 ms** (2,2–3,1 s de trabajo
-  agregado, ~3,5–4x el costo por paso) y el guard quedó rojo contra los 3 000 ms. O sea: la
-  regresión que el criterio nombra —devolver el trabajo derivado al paso, 5,3 s de CPU— siempre lo
-  cruza, y una de 4x lo cruza cuando el host está en la mitad alta del rango observado. Bajar el
-  umbral para que muerda siempre en un host quieto lo dejaría fallando con la carga otra vez, que
-  es el defecto que esta tarea cierra; el número queda registrado para que la decisión sea del
-  padre y no del worker.
+  extremo bajo del rango de carga, el guard **no** cruza. En el extremo alto sí: con el host en
+  load average 26, la misma sonda llevó el replay a **3 068 / 3 645 / 3 904 ms** y el guard quedó
+  rojo contra los 3 000 ms.
+  Eso no se explica por la espera: el tiempo de CPU no cuenta lo que el proceso pasó en la cola
+  del scheduler, así que la carga del host no lo infla *por esperar*. Lo que sí lo infla es el
+  trabajo que comparte el proceso —el colector y los otros archivos que Vitest tenga en el mismo
+  worker—, que entra en la misma lectura. La corrida de verificación independiente de este guard
+  midió **4 273 ms** contra el presupuesto de 3 000 y falló; desde ese número no hay forma de
+  separar el replay del resto del worker, y eso es exactamente la limitación, dicha sin
+  maquillaje: la CPU es mucho menos sensible que el reloj de pared a un host cargado, y no es
+  inmune al trabajo que se ejecuta en el mismo proceso.
+- **Qué se puede y qué no se puede concluir de la sonda.** La regresión que el criterio nombra
+  —devolver el trabajo derivado al paso, **4,1–5,5 s de CPU**— siempre cruza, con cualquier carga.
+  Una de 4x no: queda a 2 416 ms en un host tranquilo, y solo cruza cuando la lectura arrastra
+  trabajo del proceso, como en los 3 068–3 904 ms con load average 26. Bajar el umbral no
+  reinstala el defecto que esta tarea cierra —el tiempo de CPU no espera—, pero lo acercaría a esa
+  inflación por proceso, que ya llegó al presupuesto en una corrida observada; por eso los números
+  quedan registrados y la decisión es del padre, no del worker.
 - **Verificación**: `npx tsc --noEmit` limpio; `npx vitest run` **verde dos veces seguidas**
   (207 tests, 2,80 s y 3,64 s) y `npx vitest run tests/unit/replay.test.ts
   tests/unit/atmosphere.test.ts` verde (16 tests, 671 ms y 184 ms). Ningún archivo de `src/**`
   modificado y ningún número de física del documento tocado.
+- **Cierre de la revisión nativa de `6479e9a` (R2-001, R2-002, R2-003).** Las tres eran
+  correcciones de lo que las palabras afirman, no del comportamiento, y se cerraron sin tocar
+  física ni umbrales. R2-001: el comentario del test decía que la lectura era "los pasos del replay
+  más el colector que provocan"; ahora dice lo que es —tiempo de CPU del proceso entero— y su
+  límite real, que otro archivo en el mismo worker entra en el número. R2-002: se restauró en ese
+  comentario la razón por la que el presupuesto es 3 000 ms y no el segundo del criterio, que se
+  había perdido al reescribirlo; el criterio y su margen vuelven a leerse juntos. R2-003: el
+  párrafo de la salvedad ya no atribuye a "la carga" un cruce que el tiempo de CPU no puede
+  explicar por espera; el cruce de la sonda a load average 26 y el fallo de **4 273 ms** del
+  verificador quedan atribuidos al trabajo que comparte el proceso, que es la limitación real y
+  queda dicha como tal. `npx tsc --noEmit` limpio y `npx vitest run` verde (207 tests, 2,79 s y
+  2,23 s en dos corridas); el diff toca solo líneas de comentario y de prosa, ninguna línea
+  ejecutable.

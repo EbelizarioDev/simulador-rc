@@ -210,11 +210,16 @@ describe('replay from an input script', () => {
       ];
 
       // Measure the work the simulator does, not the time the scheduler refused to
-      // give it. `process.cpuUsage()` counts the user + system time this process
-      // spent on the replay; the scheduler's taste for running something else adds
-      // wall clock and nothing here. That difference is what turned this guard red
-      // on a host at load average 25–66 on 12 cores — 4,401 ms here — while the
-      // same file passed alone at 2,350 ms.
+      // give it. `process.cpuUsage()` counts the user + system CPU time the whole
+      // Node process spent between the two readings; the scheduler's taste for
+      // running something else adds wall clock and nothing here. That difference is
+      // what turned this guard red on a host at load average 25–66 on 12 cores —
+      // 4,401 ms of wall clock here — while the same file passed alone at 2,350 ms.
+      //
+      // The scope is the process, not this test: whatever else Vitest runs in the
+      // same worker is inside the reading too, so CPU time is far less sensitive to
+      // a loaded host than wall clock, and it is not immune to other work sharing
+      // this process.
       const startedCpu = process.cpuUsage();
       const result = replay({ aircraft, initial, script, durationSeconds: 600 });
       const spent = process.cpuUsage(startedCpu);
@@ -230,17 +235,21 @@ describe('replay from an input script', () => {
       // 34.8 µs of a 36.7 µs step. Derived once per `Aircraft`, the step costs
       // ~2 µs, and this replay takes 0.35 s of wall clock on an idle host.
       //
-      // The CPU cost of the same replay measured 0.6–1.7 s over ten runs on this
-      // host (load average 1.6–66 on 12 cores): the work the process actually did,
-      // which is the replay's steps plus the collector they provoke, and not the
-      // time it sat in a run queue. Wall clock was the wrong instrument for a
-      // guard — on the same host it reported 4,401 ms while the file passed alone
-      // at 2,350 ms, because the scheduler had withheld four seconds of a 5.5 s run.
+      // The CPU reading for the same replay measured 0.59–1.66 s over ten runs on
+      // this host (load average 1.6–66 on 12 cores), because CPU time counts the
+      // work the process did and not the time it sat in a run queue — and still
+      // carries anything else running in that process. Wall clock was the wrong
+      // instrument for a guard: on the same host it reported 4,401 ms while the file
+      // passed alone at 2,350 ms, because the scheduler had withheld four seconds of
+      // a 5.5 s run.
       //
-      // The budget stays 3,000 ms, unchanged, so it reads 1.8–5x the measured CPU
-      // cost instead of being raised to accommodate a loaded host. It still fails
-      // the regression the criterion is about: put the per-step derived work back
-      // and the same replay is 5.3 s of CPU, a factor, not milliseconds.
+      // The budget is 3,000 ms and not the criterion's 1,000 because the reading is
+      // per process, not per replay: 1,660 ms of it was already observed before
+      // anything was wrong, so a one-second budget would fail a correct
+      // implementation on this host. Three seconds is 3x the criterion and 1.8x the
+      // worst observed CPU run, and it still fails the regression the criterion is
+      // about: put the per-step derived work back and the same replay costs
+      // 4.1–5.5 s of CPU, a factor, not milliseconds.
       expect(cpuMs).toBeLessThan(3_000);
     },
     30_000,
