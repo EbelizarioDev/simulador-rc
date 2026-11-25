@@ -58,9 +58,11 @@ const STEPS_PER_SECOND = Math.round(1 / FIXED_STEP_SECONDS);
  * before the position moves, so what is left is not a spring's compression but
  * the *integrator's* second-order error over one 4 ms step, and it only exists
  * while the attitude is rotating. Measured across the inputs in this file: 1e-15
- * rolling straight, 1e-12 through a half-metre drop and a full-pedal ground loop,
- * 5e-5 while the airframe is being rotated nose-up by the elevator. The declared
- * tolerance is that worst case with a factor of two, not the comfortable one.
+ * rolling straight, 6e-12 through a half-metre drop, 7.7e-13 through a full-pedal
+ * ground loop, and 7.1e-5 in the worst case known — full elevator at 7 m/s with
+ * 0.8 throttle, still on the wheels and rotating nose-up, the last row of the
+ * sweep below. The declared tolerance is 1e-4 m, 1.4x that worst case, not the
+ * comfortable one.
  */
 const PENETRATION_TOLERANCE_M = 1e-4;
 
@@ -266,20 +268,31 @@ describe('resting on its wheels', () => {
 });
 
 describe('the plane is a wall, not a suggestion', () => {
-  const CORNERS: readonly (readonly [string, number, number])[] = [
-    ['no brakes', 0, 0],
-    ['brakes', 0, 1],
-    ['right pedal', 1, 0],
-    ['left pedal', -1, 0],
-    ['throttle open and pulling', 1, 0],
+  /**
+   * One swept corner: the pedal and the brake, then the stick and the run it is
+   * held for. The last row is the worst rotation case known, and the reason the
+   * tolerance above is 1e-4 m: full elevator from 7 m/s with the throttle open
+   * rotates the airframe nose-up hard enough to put a main wheel 7.1e-5 m below
+   * the plane, and it does so while the aircraft is still on its wheels — it lifts
+   * off at 1.9 s of the five.
+   */
+  const CORNERS: readonly (readonly [string, number, number, number, number, number, number])[] = [
+    // label, rudder, brakes, throttle, elevator, start speed m/s, seconds
+    ['no brakes', 0, 0, 0.7, 0, 6, 4],
+    ['brakes', 0, 1, 0.7, 0, 6, 4],
+    ['right pedal', 1, 0, 0.7, 0, 6, 4],
+    ['left pedal', -1, 0, 0.7, 0, 6, 4],
+    ['throttle open and pulling', 1, 0, 0.7, 0.3, 6, 4],
+    ['full elevator at 0.8 throttle, lifting off', 0, 0, 0.8, 1, 7, 5],
   ];
 
   it('never lets a contact point go below the plane under any of the tested inputs', () => {
     const aircraft = load();
-    for (const [label, rudder, brakes] of CORNERS) {
-      const stick = controls({ rudder, throttle: 0.7, elevator: label.includes('pulling') ? 0.3 : 0 });
-      const { lowest } = roll(aircraft, rollingState(aircraft, 6), stick, brakes, 4);
-      expect(lowest, `${label} (${clearanceReport(aircraft, rollingState(aircraft, 6))})`)
+    for (const [label, rudder, brakes, throttle, elevator, speedMs, seconds] of CORNERS) {
+      const start = rollingState(aircraft, speedMs);
+      const stick = controls({ rudder, throttle, elevator });
+      const { lowest } = roll(aircraft, start, stick, brakes, seconds);
+      expect(lowest, `${label} (${clearanceReport(aircraft, start)})`)
         .toBeGreaterThan(-PENETRATION_TOLERANCE_M);
     }
   });

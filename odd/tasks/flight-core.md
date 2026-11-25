@@ -725,18 +725,22 @@ aterrizaje, rodadura, los números de §7.8 y el documento de calibración) no e
   **7.7e-13 m** de posición y **0 rad** de actitud, sin hundirse ni vibrar; las tres cargas son
   **4.431179 / 4.431179 / 1.826890 N**, suman el peso (10.689248 N) y dejan **17.09 %** en el
   morro, que es el reparto que impone el fulcro del CG sobre la batalla (y el mismo del 152). Un
-  descenso de medio metro llega a **3.13 m/s** y se absorbe con un impulso de **853 N** en un paso,
-  sin penetrar (5.9e-12 m) y sin rebotar. Frenado desde 6 m/s: **5.968 m** hasta parar; sin frenos
+  descenso de medio metro llega al contacto a **2.94 m/s** —la caída libre ideal desde 0.5 m son
+  3.13 m/s, y el solver engancha un paso antes de tocar— y se absorbe en un solo paso con un pico
+  de carga total de **617 N** (287.202 N por rueda principal y 42.797 N en el morro), es decir un
+  impulso de **2.47 N·s**, sin penetrar (5.9e-12 m) y sin rebotar. Frenado desde 6 m/s: **5.968 m** hasta parar; sin frenos
   el mismo avión recorre **43.208 m** en la misma ventana y todavía va a 1.54 m/s. Dirección: medio
   segundo de pedal a tope desde 5 m/s gira el morro **0.4273 rad (24.5°)** con el ala a nivel y el
   radio cinemático que da la geometría, `b / tan δ` = **1.25 m**; el signo positivo (morro a la
   derecha) es el mismo que `Cn_δr` en `forces.ts`, y el test lo ancla contra
   `stabilityDerivatives(aircraft).rudderYawPerRad > 0`.
-- **Sin penetración, con tolerancia dicha**: 1e-15 m rodando derecho, 5.9e-12 m en el descenso de
-  medio metro, 8.7e-13 m en un lazo de tierra a pedal a tope, y **4.8e-5 m** mientras el elevador
-  está rotando el avión — ése es el error de segundo orden del integrador en un paso de 4 ms, no
-  una compresión de resorte. La tolerancia declarada es **1e-4 m** (0.4 % del radio de la rueda),
-  el peor caso medido por dos.
+- **Sin penetración, con tolerancia dicha**: 1e-15 m rodando derecho, 6e-12 m en el descenso de
+  medio metro, 7.7e-13 m en un lazo de tierra a pedal a tope, y **7.1e-5 m** con el elevador a tope
+  desde 7 m/s y 0.8 de gas, que es el peor caso conocido: el avión todavía está sobre las ruedas
+  cuando una principal baja más, a los 0.79 s, y se va al aire a los 1.9 s — ése es el error de
+  segundo orden del integrador en un paso de 4 ms, no una compresión de resorte. La tolerancia
+  declarada es **1e-4 m** (0.4 % del radio de la rueda), 1.4x el peor caso medido, y el barrido del
+  test la ancla con esa fila.
 - **La prueba no negociable**: `git archive 6c79c1a` a un directorio fuera del worktree, el mismo
   arnés de sondas contra los dos árboles (caída libre en vacío, recorte, nivel a 50 % 30 s, ascenso
   60 s, planeo 40 s desde 50 m y desde 400 m, banco, alabeo, tirón y un replay de 60 s con guion),
@@ -744,15 +748,16 @@ aterrizaje, rodadura, los números de §7.8 y el documento de calibración) no e
   desde 50 m. Todo lo demás es idéntico bit a bit, y el planeo de 400 m da exactamente los mismos
   números que el de 50 m corrido 350 m en `z` — que es la prueba de que la física del aire no se
   movió. El costo tampoco: 150 000 pasos en el aire cuestan **429/409, 399/418, 408/408 ms** en el
-  árbol base contra este, indistinguible; un paso *con* ruedas cuesta ~25 µs porque barre 30 veces,
-  y por eso el camino aéreo se rechaza con una comparación (la distancia del CG al plano contra el
+  árbol base contra este, indistinguible; un paso *con* ruedas cuesta **27–33 µs** porque barre 30
+  veces (20 000 pasos por corrida en este host; el verificador independiente midió 38–46 µs en el
+  suyo), y por eso el camino aéreo se rechaza con una comparación (la distancia del CG al plano contra el
   alcance del tren) antes de tocar ninguna rueda.
 - **Hallazgo abierto, y es del dueño del plan, no del worker.** Dos mediciones que ya existían
   **vuelan dentro del suelo** y ahora aterrizan: el planeo de `tests/scenario/glide.test.ts` baja
   72 m desde los 50 m a los que lo pone `tests/scenario/harness.ts` y toca tierra a los ~25 s, con
   lo que su ventana de medición queda rodando (razón de planeo `-2.5e17`); y el replay de diez
   minutos de `tests/unit/replay.test.ts` sale de vuelo nivelado, se banquea y desciende hasta el
-  plano, donde pasa el resto de los 600 s rodando a 25 µs por paso: **4 538 ms de CPU contra el
+  plano, donde pasa el resto de los 600 s rodando a 27–33 µs por paso: **4 538 ms de CPU contra el
   presupuesto de 3 000**. `npm run sign-off` hereda el primero a través de la misma medición (7.5
   en rojo). Son 229/231 en la suite, y los dos rojos son exactamente esos dos. La corrección mínima
   es de una línea por archivo y está **verificada en una copia de scratch**: `-50` → `-400` en
@@ -779,7 +784,7 @@ medidas y sin tocar, porque sus archivos no estaban en su superficie de edición
   `glide.test.ts` (72 m de descenso) tiene aire debajo para toda su ventana en vez de tocar tierra
   a los ~25 s y medir rodadura. **`tests/unit/replay.test.ts:42`**: la del replay de diez minutos
   pasa de `-50` a `-4000`, por encima de los 2 921 m que ese guion desciende; a `-50` el avión
-  rodaba el resto de los 600 s a ~25 µs por paso. Un comentario en cada línea dice por qué, y la
+  rodaba el resto de los 600 s a 27–33 µs por paso. Un comentario en cada línea dice por qué, y la
   física no se movió: la atmósfera es quieta y de densidad constante, así que la altitud no entra
   en ninguna fuerza y lo único que cambió es el espacio disponible para descender.
 - **Medido**: rojo observado antes del cambio en `tests/scenario/glide.test.ts` con los dos
@@ -789,3 +794,40 @@ medidas y sin tocar, porque sus archivos no estaban en su superficie de edición
   fuera**, idéntico a antes, y el resto de las filas iguales salvo el único `MISS` conocido de 7.3.
   Ningún renglón de §8 se movió y `src/**` y `docs/**` no se tocaron: el diff son dos líneas de
   código y sus comentarios.
+
+**T6c, reconciliación con la verificación independiente: tres cifras y un caso que faltaba**
+(route `worker`; el commit es del padre). El verificador reprodujo los seis reclamos de la slice 1
+—231/231, 14/14, el diferencial de una línea, el reparto 4.431179/4.431179/1.826890 N sumando el
+peso y el 17.09 % en el morro— y discrepó en tres números escritos, además de medir un caso que
+ningún test fijaba. Los tres se re-midieron en un arnés de scratch fuera del worktree, contra el
+mismo código: no se movió física, coeficiente, tolerancia, barrido ni banda de aserción.
+
+- **La penetración peor, medida más duro de lo que la medimos nosotros.** Con **elevador a tope,
+  0.8 de gas, desde 7 m/s durante 5 s**, el punto de contacto más bajo llega a **-7.148845e-5 m** a
+  los 0.792 s, todavía sobre las ruedas: el avión se va al aire a los 1.900 s. El `4.8e-5 m` que
+  decían el comentario de `ground.ts` y la entrada de la slice 1 no era el peor caso, era el de un
+  elevador suave. Sigue dentro de la tolerancia declarada, así que no cambia comportamiento, pero
+  el margen es **1.4x y no 2x** y ahora está dicho así. La fila nueva del barrido
+  (`full elevator at 0.8 throttle, lifting off`) lo ancla contra el mismo `PENETRATION_TOLERANCE_M`
+  de `1e-4 m`; los otros cinco corners miden 1e-15, 6e-12, 7.7e-13 y 6.8e-14 m, o sea que la fila
+  nueva es la única que ejercita la tolerancia de verdad.
+- **El impulso de aterrizaje, una sola medición coherente.** Medio metro de caída sobre la altura de
+  reposo, caída libre, llega al contacto a **2.937 m/s** —los 3.13 m/s son la caída libre ideal
+  `sqrt(2gh)` desde 0.5 m, y el solver engancha un paso antes de tocar— y se absorbe en **un paso**
+  con un pico de carga total de **617.202 N** (287.202 N en cada principal y 42.797 N en el morro),
+  que sobre `dt = 4 ms` es un impulso de **2.468807 N·s**. Los 853 N no se reproducen con ningún
+  recuento: caso, pico e impulso son ahora la misma medición, y la carga vuelve al peso en el paso
+  siguiente (primer reposo a los 0.324 s).
+- **El costo del paso con ruedas, con el método dicho.** 20 000 pasos por corrida, cinco corridas
+  (en reposo con la palanca centrada y rodando a 5 m/s con pedal y gas): **27.1–32.6 µs**. El
+  verificador midió **38–46 µs** en su host, así que la cifra honesta es decenas de microsegundos y
+  lo de acá es el extremo bajo, no un valor único. El paso en el aire, 200 000 por corrida, cuesta
+  **1.08–1.25 µs**, porque el rechazo aéreo lo deja sin un solo barrido: ése es el punto que la
+  corrección tenía que conservar y conserva. Queda una mención de los `~25 µs` en
+  `tests/unit/replay.test.ts:44`, fuera de la superficie de esta unidad; el número correcto es
+  `27–33 µs` y no cambia el argumento de esa línea.
+- **Verificación**: `npx tsc --noEmit` limpio; `npx vitest run tests/unit/ground.test.ts` **16
+  tests verdes** (mismo conteo que antes: el caso nuevo es una fila del barrido existente, no un
+  test más); `npx vitest run` **231/231**; `npm run sign-off` **14/14** con las mismas filas. En
+  `src/**` sólo se tocaron comentarios, y el diff de esta unidad son dos comentarios, una fila de
+  barrido y su docblock, y esta prosa.

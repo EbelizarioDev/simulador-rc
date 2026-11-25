@@ -125,12 +125,14 @@ const UP: Vec3 = vec3(0, 0, -1);
  * How far below the plane a wheel may be and still count as contact.
  *
  * It bounds nothing physical — the solver stops the approach before the position
- * moves, so the deepest penetration it produces is 4.8e-5 m, the integrator's
- * second-order error while the attitude rotates — it bounds *broken input*: an
- * airframe whose contact points are inside the ground is not landing, it was
- * spawned there, and the plane is not a safety net that shoots it back out. Five
- * millimetres is a hundred times that worst case and a thirty-eighth of the gear's
- * own height.
+ * moves, so the deepest penetration it produces is 7.1e-5 m, the integrator's
+ * second-order error while the attitude rotates, measured with full elevator from
+ * 7 m/s at 0.8 throttle: the airframe is still on its wheels when a main dips
+ * lowest at 0.79 s and lifts off at 1.9 s, and that case is the last row of the
+ * sweep in `ground.test.ts`. It bounds *broken input*: an airframe whose contact
+ * points are inside the ground is not landing, it was spawned there, and the
+ * plane is not a safety net that shoots it back out. Five millimetres is seventy
+ * times that worst case and a thirty-eighth of the gear's own height.
  */
 const CONTACT_ENVELOPE_M = 0.005;
 
@@ -140,7 +142,10 @@ const CONTACT_ENVELOPE_M = 0.005;
  * even sum to the weight. The residual falls by three orders per ten sweeps:
  * measured over a ten-second rest, ten sweeps drift 8.9e-6 m, twenty 2.6e-9 m and
  * thirty 7.7e-13 m, with the attitude exactly unchanged. Thirty is the last of
- * those, and a grounded step still costs ~25 us, which no scenario notices.
+ * those, and a grounded step still costs ~27-33 us over 20,000-step runs on this
+ * host (38-46 us measured independently on another), which no scenario notices:
+ * a step taken in the air is 1.1-1.3 us, because the airborne rejection below
+ * means it never runs a sweep at all.
  */
 const CONTACT_SWEEPS = 30;
 

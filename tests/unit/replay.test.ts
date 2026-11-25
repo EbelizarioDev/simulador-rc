@@ -41,7 +41,9 @@ function trimmed(aircraft: Aircraft): FlightState {
   return initialState({
     // 4,000 m up: the ten-minute script banks and descends 2,921 m, so it has to
     // start above that. Started at 50 m it touches down and spends the rest of the
-    // 600 s rolling, at ~25 µs per step — the cost this test's budget is not for.
+    // 600 s rolling, which a step pays for at 27-33 µs (20,000-step runs on this
+    // host; 38-46 µs on another) against 1.1-1.3 µs in the air — the cost this
+    // test's budget is not for.
     position: vec3(0, 0, -4000),
     velocity: vec3(trim.speedMs, 0, 0),
     attitude: quatFromAxisAngle(vec3(0, 1, 0), trim.alphaRad),
