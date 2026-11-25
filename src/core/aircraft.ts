@@ -123,6 +123,36 @@ export interface PropParams extends Sourced {
 }
 
 /**
+ * The tricycle gear as geometry and as friction. Signs follow the body frame:
+ * X forward, Y right, Z down, so "behind the CG" and "below the CG" are stored
+ * as positive magnitudes with a named direction rather than as signed offsets —
+ * the one place in this file where a sign cannot be misread.
+ *
+ * The wheelbase, the contact points, the rest height and the static load split
+ * are all derived in `src/core/ground.ts`; they are never stored.
+ */
+export interface GearParams extends Sourced {
+  /** Distance from the CG to the main axle, aft. Positive. */
+  readonly mainWheelArmBehindCg: number;
+  /** Distance from the CG to the nose axle, forward. Positive. */
+  readonly noseWheelArmAheadOfCg: number;
+  /** Centreline to a main axle. Positive. */
+  readonly halfTrack: number;
+  /** Tyre radius: the contact point sits one radius below the axle. */
+  readonly wheelRadius: number;
+  /** CG to the axle line, downward. The contact points sit one radius below it. */
+  readonly axleHeightBelowCg: number;
+  /** Tyre friction coefficient, the cap on the force a wheel can transmit. */
+  readonly tyreFrictionCoefficient: number;
+  /** Rolling resistance as a fraction of the wheel load. */
+  readonly rollingResistanceCoefficient: number;
+  /** Brake torque per braked (main) wheel. The tyre caps what reaches the strip. */
+  readonly brakeTorquePerWheelNm: number;
+  /** Stop-to-stop nose-wheel steer angle, radians. */
+  readonly steeringLimitRad: number;
+}
+
+/**
  * The estimated factors the stability and control derivatives are built from.
  * The derivatives themselves are never stored: `src/core/derivatives.ts` derives
  * them from these factors and the airframe's own geometry.
@@ -163,6 +193,7 @@ export interface Aircraft {
   readonly control: ControlParams;
   readonly thrust: ThrustParams;
   readonly prop: PropParams;
+  readonly gear: GearParams;
   readonly derivatives: DerivativeFactors;
 }
 
@@ -211,6 +242,7 @@ const GROUPS = [
   'control',
   'thrust',
   'prop',
+  'gear',
   'derivatives',
 ] as const;
 
@@ -267,6 +299,7 @@ export function validateAircraft(raw: unknown): Aircraft {
     control: group<ControlParams>(record, 'control'),
     thrust: group<ThrustParams>(record, 'thrust'),
     prop: group<PropParams>(record, 'prop'),
+    gear: group<GearParams>(record, 'gear'),
     derivatives: group<DerivativeFactors>(record, 'derivatives'),
   };
 
@@ -299,6 +332,37 @@ export function validateAircraft(raw: unknown): Aircraft {
   if (!(aircraft.prop.pitch > 0)) {
     fail('propeller pitch must be positive');
   }
+  const { gear } = aircraft;
+  // A tricycle gear is a nose wheel ahead of the CG and the mains behind it. Get
+  // that backwards and the airframe would be a taildragger wearing the wrong
+  // wheels, so the two arms are checked as signs rather than as magnitudes.
+  if (!(gear.mainWheelArmBehindCg > 0) || !(gear.noseWheelArmAheadOfCg > 0)) {
+    fail('gear wheel arms must be positive, mains behind the CG and nose ahead of it');
+  }
+  if (!(gear.halfTrack > 0)) {
+    fail('gear halfTrack must be positive');
+  }
+  if (!(gear.wheelRadius > 0)) {
+    fail('gear wheelRadius must be positive');
+  }
+  if (!(gear.axleHeightBelowCg > 0)) {
+    fail('gear axleHeightBelowCg must be positive');
+  }
+  if (!(gear.tyreFrictionCoefficient > 0) || !(gear.tyreFrictionCoefficient <= 1.5)) {
+    fail('gear tyreFrictionCoefficient must be inside 0..1.5');
+  }
+  if (
+    !(gear.rollingResistanceCoefficient >= 0) ||
+    !(gear.rollingResistanceCoefficient < gear.tyreFrictionCoefficient)
+  ) {
+    fail('gear rollingResistanceCoefficient must be non-negative and below the tyre friction');
+  }
+  if (!(gear.brakeTorquePerWheelNm >= 0)) {
+    fail('gear brakeTorquePerWheelNm must be non-negative');
+  }
+  if (!(gear.steeringLimitRad > 0) || !(gear.steeringLimitRad < Math.PI / 2)) {
+    fail('gear steeringLimitRad must be inside 0..pi/2');
+  }
   for (const channel of ['aileron', 'elevator', 'rudder'] as const) {
     if (!aircraft.control.maxDeflectionMm[channel]) {
       fail(`control throws missing for "${channel}"`);
@@ -312,6 +376,15 @@ export function validateAircraft(raw: unknown): Aircraft {
   }
 
   return deepFreeze(aircraft);
+}
+
+/**
+ * Wheelbase in metres: the distance from the nose axle to the main axle, which
+ * is the two arms the data file declares. Derived, so it cannot disagree with
+ * them, and it is the fulcrum every static load is balanced on.
+ */
+export function wheelbase(aircraft: Aircraft): number {
+  return aircraft.gear.mainWheelArmBehindCg + aircraft.gear.noseWheelArmAheadOfCg;
 }
 
 /** b^2 / S */

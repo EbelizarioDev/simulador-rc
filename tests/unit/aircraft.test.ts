@@ -6,6 +6,7 @@ import {
   pitchSpeed,
   thrustFalloffPerMetre,
   cgPercentMac,
+  wheelbase,
   deriveAll,
   flownDeflectionRad,
   inducedDragFactor,
@@ -39,6 +40,7 @@ const GROUPS = [
   'control',
   'thrust',
   'prop',
+  'gear',
   'derivatives',
 ] as const;
 
@@ -63,6 +65,10 @@ const DERIVED_KEYS = [
   'trimSpeedMs',
   'trimAlphaRad',
   'staticMarginPercent',
+  'wheelbase',
+  'restHeight',
+  'contactPoints',
+  'staticWheelLoads',
 ];
 
 describe('ranger parameters', () => {
@@ -209,6 +215,67 @@ describe('the inputs the trim solve needs', () => {
       raw.derivatives.aerodynamicCentreFraction = bad;
       expect(() => validateAircraft(raw)).toThrow(/aerodynamicCentreFraction/);
     }
+  });
+});
+
+/**
+ * The gear is geometry as data and every consequence of it derived: where the
+ * contact points are, how high the CG sits and how the weight divides between
+ * the wheels all follow from the wheel stations, so none of them is stored.
+ */
+describe('the gear', () => {
+  it('is estimated from the photographs and the airframe it copies', () => {
+    const aircraft = load();
+    const raw = JSON.parse(RAW) as { gear: { provenance: string; assumption: string } };
+
+    expect(aircraft.gear.provenance).toBe('estimated');
+    expect(raw.gear.assumption).toMatch(/Cessna 152/);
+    expect(raw.gear.assumption).toMatch(/Settled/);
+  });
+
+  it('keeps the mains behind the CG and the nose ahead of it', () => {
+    const aircraft = load();
+    expect(aircraft.gear.mainWheelArmBehindCg).toBeGreaterThan(0);
+    expect(aircraft.gear.noseWheelArmAheadOfCg).toBeGreaterThan(0);
+    // The nose wheel is the light one, which is the point of a tricycle gear:
+    // the CG sits nearer the mains than halfway between the axles.
+    expect(aircraft.gear.mainWheelArmBehindCg).toBeLessThan(
+      aircraft.gear.noseWheelArmAheadOfCg / 2,
+    );
+  });
+
+  it('derives the wheelbase from the two arms instead of storing it', () => {
+    const aircraft = load();
+    expect(wheelbase(aircraft)).toBeCloseTo(
+      aircraft.gear.mainWheelArmBehindCg + aircraft.gear.noseWheelArmAheadOfCg,
+      12,
+    );
+    // A 0.55 m wheelbase under a 0.947 m airframe: 58 %, against the Cessna 152's 63 %.
+    expect(wheelbase(aircraft)).toBeCloseTo(0.55, 6);
+    expect(wheelbase(aircraft)).toBeGreaterThan(0.5 * aircraft.geometry.overallLength);
+  });
+
+  it('rejects a gear that is not a tricycle, or a lever with no centre', () => {
+    const ahead = JSON.parse(RAW) as { gear: { mainWheelArmBehindCg: number } };
+    ahead.gear.mainWheelArmBehindCg = -0.094;
+    expect(() => validateAircraft(ahead)).toThrow(/wheel arms/);
+
+    const steers = JSON.parse(RAW) as { gear: { steeringLimitRad: number } };
+    steers.gear.steeringLimitRad = 0;
+    expect(() => validateAircraft(steers)).toThrow(/steeringLimitRad/);
+
+    const sticky = JSON.parse(RAW) as {
+      gear: { rollingResistanceCoefficient: number; tyreFrictionCoefficient: number };
+    };
+    sticky.gear.rollingResistanceCoefficient = 0.9;
+    sticky.gear.tyreFrictionCoefficient = 0.6;
+    expect(() => validateAircraft(sticky)).toThrow(/rollingResistanceCoefficient/);
+  });
+
+  it('is a required group, not an optional one', () => {
+    const raw = JSON.parse(RAW) as Record<string, unknown>;
+    delete raw.gear;
+    expect(() => validateAircraft(raw)).toThrow(/gear/);
   });
 });
 

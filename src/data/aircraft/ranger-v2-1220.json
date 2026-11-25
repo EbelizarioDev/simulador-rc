@@ -98,6 +98,19 @@
     "pitch": 0.127,
     "blades": 2
   },
+  "gear": {
+    "provenance": "estimated",
+    "assumption": "Nothing about the gear is published — the manual gives control throws, not wheel stations — so every number here is scaled from photographs and from the Cessna 152 the model copies. A 0.550 m wheelbase (the two arms below) is 58 % of the 0.947 m overall length against the 152's 63 %; the mains sit 0.094 m behind the CG and the nose 0.456 m ahead of it, which leaves 17 % of the weight on the nose wheel, the same split the 152 gets from its 0.79 m over a 4.60 m wheelbase. Half-track 0.128 m is a 0.256 m track, 21 % of the 1.22 m span, again the 152's ratio. Wheel radius 0.028 m is the stock 2.2 in foam wheel, and an axle 0.105 m below the CG puts the CG 0.133 m above the strip, ~14 % of the length. Tyre friction 0.6 sits between rubber on dry asphalt (0.7-0.9) and a mown grass strip (0.35-0.5); rolling resistance 0.03 sits between the hard-surface 0.01-0.02 and the grass 0.04-0.08. The brake makes 1.43 N at each main contact patch (0.040 N m over the 0.028 m radius), under the 2.66 N the tyre can take at rest, so the brake is what limits a stop rather than the grip; the nose wheel is unbraked, as a tricycle's is. Steering limit 0.35 rad is 20 deg, the linkage's own stop. Wheelbase, contact points, rest height and the static load split are DERIVED from these in src/core/ground.ts, never stored. Settled by measuring the owner's airframe: stations and track with a tape, CG height with a plumb line, friction and braking by timing a stop from a known taxi speed.",
+    "mainWheelArmBehindCg": 0.094,
+    "noseWheelArmAheadOfCg": 0.456,
+    "halfTrack": 0.128,
+    "wheelRadius": 0.028,
+    "axleHeightBelowCg": 0.105,
+    "tyreFrictionCoefficient": 0.6,
+    "rollingResistanceCoefficient": 0.03,
+    "brakeTorquePerWheelNm": 0.04,
+    "steeringLimitRad": 0.35
+  },
   "derivatives": {
     "provenance": "estimated",
     "assumption": "A11 and A13 in docs/calibration/ranger-v2-1220.md: tail lift slope, downwash reduction and control-surface effectiveness are textbook values for a high-wing trainer of this size, not measured. aerodynamicCentreFraction 0.25 is the classic quarter chord, unsettled until the airframe is measured, and it is what the CG is compared against for the wing's own share of pitch stiffness. Pitch stiffness and the three control powers are DERIVED from these factors plus the tail areas and arms and the wing geometry, never stored. Settled by a flight-test identification pass on the real airframe.",
