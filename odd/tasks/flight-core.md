@@ -65,8 +65,9 @@ que el trim no entra todavía.
 | T6b | Escenarios de calibración contra `docs/calibration/ranger-v2-1220.md` §3: ascenso, pérdida, viraje de 30°, planeo sin motor (el despegue pasa a T6c) | S1, S2, S9 | inline | `2f453ed` |
 | T6c | Contacto con el suelo: plano, ruedas y prueba de aterrizaje, para poder medir la rodadura y el despegue | S1, S2 | — | — |
 | T6d | Calibración lateral-direccional conjunta: `Cn_r`, `Cn_β`, `Cl_β`, `Cn_δr` y `Cl_p` como un solo juego, para que un viraje sostenido no derive en 8° de resbalamiento ni la corrección abra una espiral | S1, S2, S6 | — | — |
-| T7 | Telemetría: frame con magnitudes cerradas, ring buffer de 5 s a 100 Hz, replay desde un script de entradas | S6 | inline | — |
+| T7 | Telemetría: frame con magnitudes cerradas, ring buffer de 5 s a 100 Hz, replay desde un script de entradas | S6 | worker | — |
 | T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | inline | — |
+| T9 | Bajar el costo del paso del core lo suficiente para que diez minutos de vuelo se repliquen en menos de un segundo, que es lo que M1 pedía: hoy cuesta ~40 µs por paso y diez minutos son 150 000 pasos. No bloquea v1 | S6 | inline | — |
 
 Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → T8. T6a va antes de T6b
 porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
@@ -283,3 +284,33 @@ medir con cronómetro: ascenso a 100 m, vuelta de alerón completa y el resbalam
 Sigue sin medirse la **velocidad tope en vuelo nivelado** (~17 m/s objetivo): el escenario de
 ascenso da la velocidad de ascenso, no la máxima nivelada, y ésa necesita un barrido de elevador
 sosteniendo altura, como el de planeo. Queda como pendiente de T6b sin cerrar, anotado en §8.
+
+**T7 → telemetría + replay** (delegado a `gentle-ai-worker` para el cierre; el commit lo hace el
+padre). El frame, el ring buffer y el replay ya existían de una sesión interrumpida, con tres
+tests en rojo. 201 tests verdes, `tsc --noEmit` limpio. Decisiones y mediciones:
+
+- **`replay().frames` es la ventana retenida de 5 s, no la traza completa.** Es el mismo ring
+  buffer que entrega el recorder en vivo y lo que dice S6 (“ring buffer de 5 s a 100 Hz”), así que
+  el test que esperaba 601 frames en seis segundos contradecía al test de performance, que verifica
+  500 frames tras 600 s. El test de pureza compara ahora la ventana retenida más el
+  estado final, y sigue afirmando que dos corridas son idénticas; el comentario dice por qué el
+  contrato es la ventana. La traza completa se verifica por `onSample`, que sí recibe las 601
+  muestras.
+- **Defecto cerrado de paso**: `onSample` dejaba de llamarse cuando el ring se llenaba, porque
+  `replay` detectaba la muestra nueva comparando `size()`, que satura en 500. La doc del callback
+  promete *todas* las muestras. Ahora detecta por la marca de tiempo de la última muestra emitida.
+  Un consumidor que quería exportar la traza completa se quedaba con los primeros 5 s en silencio.
+- **Costo medido**: ~40 µs por paso fijo en este entorno (150 000 pasos de diez minutos en
+  5.2–5.6 s en solitario, 7.2–8.4 s con el resto de la suite corriendo al lado; una hora de vuelo
+  son 900 000 pasos y 36.7 s). El costo está en `step()`, no en el recorder ni en el replay: es
+  lineal en pasos y no hay defecto O(n²).
+- **Presupuesto del test de performance**: 17 000 ms, poco más de 2x el peor valor observado
+  (8 392 ms). No es una cota que el código no pueda sostener y sigue atrapando una regresión de
+  un orden de magnitud. El objetivo de M1 (“diez minutos en menos de un segundo”) queda como **T9**,
+  porque cumplirlo exige optimizar el integrador (`src/core/**`, fuera de esta unidad), no el replay.
+- **El test de una hora dejó de costar 36 s**: afirma lo mismo (la ventana sigue siendo de 5 s y
+  las marcas no derivan) observando 900 000 estados sintéticos con el reloj del core a 1/250 s por
+  la interfaz pública del recorder, sin volar la física. 36.7 s → 0.23 s. El reloj se acumula con
+  `+ FIXED_STEP_SECONDS` igual que lo hace `step()`, así que la deriva que las marcas absorben es la
+  real y no la de una multiplicación más exacta que un vuelo.
+- La suite completa baja de 41.9 s a 8.9 s con los 201 tests verdes.

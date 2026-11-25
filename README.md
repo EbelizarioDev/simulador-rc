@@ -15,7 +15,7 @@ Node 22+ and pnpm (developed on Node 26 / pnpm 12):
 
 ```
 pnpm install
-pnpm test        # 182 tests: unit + calibration scenarios
+pnpm test        # 201 tests: unit + calibration scenarios
 pnpm run typecheck
 ```
 
@@ -32,6 +32,8 @@ Nothing else is needed: the core imports no framework, reads no clock and touche
 | `src/core/simulation.ts` | the fixed 1/250 s 6DOF integrator and `FlightState` |
 | `src/core/atmosphere.ts` | still air, wind, seeded gusts as a function of simulated time |
 | `src/core/trim.ts` | the trim point the airframe holds hands-off, and `Cm0` derived from it |
+| `src/sim/telemetry.ts` | the telemetry frame and its 5 s ring buffer at 100 Hz |
+| `src/sim/replay.ts` | replay from an input script on the core's own fixed step; ten minutes of flight takes ~5.5 s here, all of it the integrator's cost (T9) |
 | `src/data/aircraft/` | the airframe parameters, each value with provenance and assumption |
 | `tests/unit/` | one module at a time, plus the conventions they pin |
 | `tests/scenario/` | calibration scenarios: each one flies the aircraft and asserts what it measures |
