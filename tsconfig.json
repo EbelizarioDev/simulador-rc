@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
     "types": [],
@@ -16,7 +16,19 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+
+    // The 3D viewer imports the airframe parameters as JSON, the way Vite does at
+    // build time. The core's own unit tests keep reading the file with `node:fs`,
+    // so this changes nothing for them.
+    "resolveJsonModule": true
   },
-  "include": ["src", "tests", "tools", "vitest.config.ts", "vitest.sign-off.config.ts"]
+  "include": [
+    "src",
+    "tests",
+    "tools",
+    "vitest.config.ts",
+    "vitest.sign-off.config.ts",
+    "vite.config.ts"
+  ]
 }
