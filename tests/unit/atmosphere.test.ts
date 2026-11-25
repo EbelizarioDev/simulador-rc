@@ -60,11 +60,23 @@ describe('gusts from a seeded generator', () => {
     const air = gustyAir(profile);
     const components = 4;
     const bound = profile.turbulence * Math.sqrt(2 * components);
+
+    // The property is about the worst sample, so keep the worst deviation per axis
+    // over the same 30,000 samples and assert three times, instead of calling
+    // `expect` on all 90,000 deviations. The assertion is what a measurement costs
+    // most of here: the property did not change, only how it is checked.
+    let worstX = 0;
+    let worstY = 0;
+    let worstZ = 0;
     for (const sample of series(air.windAt, 300, 0.01)) {
-      expect(Math.abs(sample.x - profile.mean.x)).toBeLessThanOrEqual(bound + 1e-12);
-      expect(Math.abs(sample.y - profile.mean.y)).toBeLessThanOrEqual(bound + 1e-12);
-      expect(Math.abs(sample.z - profile.mean.z)).toBeLessThanOrEqual(bound + 1e-12);
+      worstX = Math.max(worstX, Math.abs(sample.x - profile.mean.x));
+      worstY = Math.max(worstY, Math.abs(sample.y - profile.mean.y));
+      worstZ = Math.max(worstZ, Math.abs(sample.z - profile.mean.z));
     }
+
+    expect(worstX).toBeLessThanOrEqual(bound + 1e-12);
+    expect(worstY).toBeLessThanOrEqual(bound + 1e-12);
+    expect(worstZ).toBeLessThanOrEqual(bound + 1e-12);
   });
 
   it('has the requested turbulence as its RMS about the mean wind', () => {

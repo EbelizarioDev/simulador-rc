@@ -68,6 +68,7 @@ que el trim no entra todavía.
 | T7 | Telemetría: frame con magnitudes cerradas, ring buffer de 5 s a 100 Hz, replay desde un script de entradas | S6 | worker | — |
 | T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | worker | — |
 | T9 | Bajar el costo del paso del core lo suficiente para que diez minutos de vuelo se repliquen en menos de un segundo, que es lo que M1 pedía: costaba ~40 µs por paso y diez minutos son 150 000 pasos. No bloquea v1 | S6 | worker | `—` |
+| T10 | Medir el costo en **tiempo de CPU** y no en reloj de pared: los dos guards de reloj fallaron por contención del host (load average 25–66 sobre 12 núcleos), no por el costo del simulador. `replay` lee `process.cpuUsage()` y la propiedad de amplitud de ráfagas afirma una vez por eje en vez de 90 000 veces. Seguimiento de R3-002 | S2, S6 | worker | `—` |
 
 Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → T8. T6a va antes de T6b
 porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
@@ -454,3 +455,57 @@ parent's). M1's last acceptance criterion is now literally met: ten minutes of f
 - Docs corrected where they carried the old cost: the `src/sim/replay.ts` header and the
   `README.md` line that promised ~5.5 s for ten minutes. Full suite 2.37 s (8.9 s at `T7`, a
   replay this task is most of), 207 tests green, `tsc --noEmit` clean.
+
+**T10 — el guard de `replay` mide tiempo de CPU, y la cota de ráfagas se afirma tres veces**
+(route `worker`; el commit es del padre). Seguimiento de R3-002, el hallazgo de la revisión
+nativa contra `d25e659`: "the wall-clock guard can fail from CPU contention on a slower machine".
+La suite quedó 205/207 y **ninguno de los dos rojos era el costo del simulador**: el host estaba
+en load average 25–66 sobre 12 núcleos y los dos guards midieron la presión del host.
+
+- **El rojo, con sus mensajes exactos.** `tests/unit/replay.test.ts > replays ten minutes of
+  flight inside its wall-clock budget` → `AssertionError: expected 4374.682479 to be less than
+  3000` (4 401 ms). `tests/unit/atmosphere.test.ts > gusts from a seeded generator > never
+  exceeds, on any axis, the amplitude its components can sum to` → `Error: Test timed out in
+  5000ms` (7 725 ms). Los mismos dos archivos corridos solos, en el mismo host cargado, pasaban:
+  2 350 ms y 3 789 ms. Un guard que cambia de veredicto según quién más esté corriendo en la
+  máquina no está midiendo el replay ni la ráfaga.
+- **Cambio 1: `replay` se mide en CPU.** El test envuelve ahora la llamada con
+  `process.cpuUsage()` y suma `user + system`. Se conservan las tres afirmaciones que sí son del
+  simulador (`steps === 150_000`, `time ≈ 600`, `frames.length === TELEMETRY_CAPACITY`), el nombre
+  del test dice qué mide ahora, y el umbral sigue siendo **3 000 ms**, sin tocarlo: cambió la
+  unidad, no el presupuesto.
+- **Cambio 2: la propiedad de la ráfaga afirma una vez por eje.** Los mismos 30 000 samples
+  (300 s a 0,01 s) se recorren juntando la peor desviación de cada eje y se afirman tres veces en
+  vez de 90 000. El conjunto de muestras, `bound`, `components` y la tolerancia de `1e-12`
+  quedaron iguales, y no se agregó `testTimeout`. El archivo pasó de agotar los 5 000 ms a 9 tests
+  en **184 ms**, y la aserción era casi todo el costo: medir 90 000 veces una propiedad que es
+  sobre el peor caso no agrega nada que la peor desviación no diga.
+- **Costo medido y margen.** Con la medición nueva, el replay de diez minutos costó
+  **0,68 / 0,78 / 0,84 s** de CPU en tres corridas con el host en load average 26,6, y entre
+  **0,59 y 1,66 s** a lo largo de diez corridas con el host entre load average 1,6 y 66. Contra el
+  presupuesto de 3 000 ms eso es un margen de **1,8x a 5x**. M1 se sigue cumpliendo: 0,35 s de
+  reloj de pared en un host quieto, y el criterio —"diez minutos en menos de un segundo"— queda
+  escrito en el test junto al número medido, que es lo que pidió T9.
+- **Por qué la CPU es la medida honesta de M1.** M1 pide que el simulador *haga* diez minutos de
+  vuelo en menos de un segundo, no que el sistema operativo le conceda un segundo seguido de CPU.
+  El reloj de pared suma las dos cosas, y por eso un host con veinte procesos adelante reporta
+  4,4 s de un trabajo que costó 0,8 s: ese guard estaba midiendo la cola del scheduler. El tiempo
+  de CPU cuenta lo que el proceso gastó —los 150 000 pasos más la recolección de basura que
+  provocan— y no lo que esperó, que es el cociente entre trabajo y presupuesto que el criterio
+  enuncia.
+- **Los guards siguen mordiendo, con una salvedad medida.** Sonda desechable (no commiteada, ya
+  revertida, sin tocar `src/`): una atmósfera cuyo `windAt` quema un bucle de senos agrega trabajo
+  por paso, que es el único costo que un test puede agregar sin editar el core. Calibrada a
+  **4,00x** el costo del paso en la misma corrida (589 ms → 2 416 ms, 4,10x) con el host en el
+  extremo bajo del rango, el guard **no** cruza. En el extremo alto sí: con el host en load
+  average 26, la misma sonda llevó el replay a **3 068 / 3 645 / 3 904 ms** (2,2–3,1 s de trabajo
+  agregado, ~3,5–4x el costo por paso) y el guard quedó rojo contra los 3 000 ms. O sea: la
+  regresión que el criterio nombra —devolver el trabajo derivado al paso, 5,3 s de CPU— siempre lo
+  cruza, y una de 4x lo cruza cuando el host está en la mitad alta del rango observado. Bajar el
+  umbral para que muerda siempre en un host quieto lo dejaría fallando con la carga otra vez, que
+  es el defecto que esta tarea cierra; el número queda registrado para que la decisión sea del
+  padre y no del worker.
+- **Verificación**: `npx tsc --noEmit` limpio; `npx vitest run` **verde dos veces seguidas**
+  (207 tests, 2,80 s y 3,64 s) y `npx vitest run tests/unit/replay.test.ts
+  tests/unit/atmosphere.test.ts` verde (16 tests, 671 ms y 184 ms). Ningún archivo de `src/**`
+  modificado y ningún número de física del documento tocado.

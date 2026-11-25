@@ -198,7 +198,7 @@ describe('replay from an input script', () => {
   });
 
   it(
-    'replays ten minutes of flight inside its wall-clock budget',
+    'replays ten minutes of flight in the CPU time its 150,000 steps cost',
     () => {
       const aircraft = load();
       const initial = trimmed(aircraft);
@@ -209,9 +209,16 @@ describe('replay from an input script', () => {
         { atSeconds: 300, controls: { ...stick, aileron: 0.2 } },
       ];
 
-      const started = performance.now();
+      // Measure the work the simulator does, not the time the scheduler refused to
+      // give it. `process.cpuUsage()` counts the user + system time this process
+      // spent on the replay; the scheduler's taste for running something else adds
+      // wall clock and nothing here. That difference is what turned this guard red
+      // on a host at load average 25–66 on 12 cores — 4,401 ms here — while the
+      // same file passed alone at 2,350 ms.
+      const startedCpu = process.cpuUsage();
       const result = replay({ aircraft, initial, script, durationSeconds: 600 });
-      const elapsedMs = performance.now() - started;
+      const spent = process.cpuUsage(startedCpu);
+      const cpuMs = (spent.user + spent.system) / 1_000;
 
       expect(result.steps).toBe(150_000);
       expect(result.finalState.time).toBeCloseTo(600, 6);
@@ -221,15 +228,20 @@ describe('replay from an input script', () => {
       // second. Ten minutes is 150,000 fixed steps, and the cost that used to sit
       // in each one was the trim solve recomputed inside `aerodynamicMoment` —
       // 34.8 µs of a 36.7 µs step. Derived once per `Aircraft`, the step costs
-      // ~1.9 µs and this replay measures 0.35–0.37 s alone, so the criterion holds
-      // with a 2.9x margin. The budget is 3,000 ms, not 1,000, because the suite
-      // runs its files in parallel: the same replay measures 1.02–1.74 s beside the
-      // other sixteen over ten runs, and a one-second budget would test the
-      // machine's load instead of the integrator. Three seconds is 3x the criterion
-      // and 1.7x the worst loaded run observed, and it still fails the regression
-      // the criterion is about — derived work back in the step costs 5.3 s solo and
-      // well over ten seconds loaded, a factor, not milliseconds.
-      expect(elapsedMs).toBeLessThan(3_000);
+      // ~2 µs, and this replay takes 0.35 s of wall clock on an idle host.
+      //
+      // The CPU cost of the same replay measured 0.6–1.7 s over ten runs on this
+      // host (load average 1.6–66 on 12 cores): the work the process actually did,
+      // which is the replay's steps plus the collector they provoke, and not the
+      // time it sat in a run queue. Wall clock was the wrong instrument for a
+      // guard — on the same host it reported 4,401 ms while the file passed alone
+      // at 2,350 ms, because the scheduler had withheld four seconds of a 5.5 s run.
+      //
+      // The budget stays 3,000 ms, unchanged, so it reads 1.8–5x the measured CPU
+      // cost instead of being raised to accommodate a loaded host. It still fails
+      // the regression the criterion is about: put the per-step derived work back
+      // and the same replay is 5.3 s of CPU, a factor, not milliseconds.
+      expect(cpuMs).toBeLessThan(3_000);
     },
     30_000,
   );
