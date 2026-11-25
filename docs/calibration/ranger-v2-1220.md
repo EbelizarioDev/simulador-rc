@@ -56,7 +56,7 @@ aspect ratio ≈ 6.9.
 | Wing pitch stiffness | CL_α (h − h_ac) = 4.5 × (0.264 − 0.25) | **+0.064 / rad** — destabilising, because the CG sits behind the quarter chord |
 | Pitch stiffness | wing + tail = +0.064 − 0.786 | **−0.722 / rad** |
 | Static margin | −Cm_α / CL_α = 0.722 / 4.5 | **16.1 % MAC** — positive, and plausible for a trainer |
-| Zero-lift pitching moment | Cm0 = −Cm_α · α_trim | **+0.0196** (nose-up), the term that lets the airframe trim at a positive α |
+| Zero-lift pitching moment | Cm0 = −(wing + slipstream·tail)·α_trim − the thrust line's moment, at the trim angle | **+0.02759** (nose-up), the term that lets the airframe trim at a positive α. It was **+0.01963** while the solve left the motor out; with the propeller's slipstream stiffening the tail and the thrust line 0.02 m above the CG pushing the nose down, the same trimmed angle needs the extra 0.008 (T13). The trim point below did not move with it |
 | Trim point at 50 % throttle | T·cos α = D and L + T·sin α = W solved together in u = qS and α, bisected inside u ≥ W/CL_max | **V\* = 13.56 m/s · CL\* = 0.3722 · α\* = 1.56° (0.02716 rad) · u\* = 28.61 · T\* = 1.43 N** |
 | Scale vs Cessna 152 | 1.22 m over 10.16 m | ≈ **1:8.3** span |
 
@@ -142,7 +142,7 @@ what makes the "almost vertical climb" marketing claim plausible.
 | A12 | Static full-throttle rpm 9000, for a 3S outrunner turning the published 10×5 prop. Gives a pitch speed of 0.127 m × 150 rev/s = 19.05 m/s, so thrust falls to nothing at 19 m/s and the model's top level speed lands near 16 m/s | Estimated, not measured. The falloff is **derived** as `1 / pitch speed`; the old hand-written 0.35 put that zero at 2.86 m/s, below the airframe's own stall speed, which left the model unable to hold level flight at any speed. Settled by a tachometer reading on the bench |
 | A13 | Aerodynamic centre at **0.25 of the mean chord** from the leading edge (the classic quarter chord) — `derivatives.aerodynamicCentreFraction` | Estimated, not published. The CG (24–29 % MAC) measured against it sets the wing's own share of pitch stiffness, `CL_α (h − h_ac) = +0.064 / rad`: the CG sits behind the aerodynamic centre, so the wing alone is destabilising and the tail is what makes the aircraft stable. It also sets the static margin, so a wrong h_ac moves the static margin, not just the total stiffness. **Unsettled until measured**: settled by a wind-tunnel or flight-test identification pass that separates the wing's pitch moment from the tail's |
 | A14 | Cruise throttle at **0.5** — `thrust.cruiseThrottleFraction`, the lever position the trim solve balances thrust against drag at | Owner-reported requirement, not a measured detent: "at 50 % of the throttle the Ranger flies completely level, neither climbing nor sinking" (S9), still air, no trim. Settled by marking the lever position on the real transmitter at which the owner's Ranger holds height hands-off, and comparing against the trim speed of §2 |
-| A15 | Thrust line through the CG — thrust adds **no** pitch moment. It is a known omission: the motor point mass sits 2 cm above the CG, so a real thrust line adds a nose-down `T × 0.02 m`, i.e. 0.1 N·m at the half-throttle static thrust (1.3° of trim angle) or 0.029 N·m at the trim speed (0.4°) | Not measured, not modelled. Settled by a power-off pitch-up measurement that separates the airframe's own moment from the thrust contribution, or by re-trimming the model at 0 % and 100 % throttle and comparing the angle. Until then the trim angle carries this bias |
+| A15 | Thrust line — the model used to run it **through the CG**, so thrust added **no** pitch moment. **Corrected by T13**: the thrust now acts at the motor point mass's own station, `0.02 m` above the CG, so it supplies a nose-down `T × 0.02 m` — 0.12 N·m at 7.3 m/s in the takeoff run — and the propeller's slipstream now raises the tailplane's dynamic pressure as well. Both terms vanish **exactly** at closed throttle (`tailSlipstreamFactor` returns 1, the thrust moment is the zero vector), and `Cm0` moved **0.01963 → 0.02759** so that S9's hands-off level flight still holds with the powerplant's moments in the balance. That `Cm0` move is why the power-off trim sits at 2.19° of attitude instead of 1.56°, and why the glide and the whole strip moved with it | Not measured. The immersion fraction is derived, not measured: the contracted tube against the tailplane's span gives **0.52** of the tail in the jet, and nothing in the data file is a number. Settled by a power-off pitch-up measurement that separates the airframe's own moment from the thrust contribution, by re-trimming the model at 0 % and 100 % throttle and comparing the angle, and by a static pull test that fixes the induced velocity directly |
 | A16 | Lateral-directional set — `lateral.cnBetaPerRad` 0.09, `clBetaPerRad` −0.09, `rollDampingPerRad` −0.45, `yawDampingPerRad` −0.108, and `rudderEffectiveness` 0.45 | Estimated, and **calibrated against provisional targets, not against measurements** (T6d): §8 records a sustained turn of 1.1° of sideslip on a 31.8 m radius and a bank that rolls out from 30° to 6.4° in ten seconds. The ratio of yaw damping to weathercock stability is 1.2, where it was ten, and a light aircraft carries them within a factor of about two. What settles it is the owner's §7.4 flight — the timed circle, whether the ball sits centred, and whether the bank holds or steepens when the sticks are released — because the targets themselves (31 m, 1.0–3.0° of sideslip, 3–12° of bank) are invented. The first invented spiral figure, 25° after ten seconds, demanded `Cl_β ≈ −0.01` and was discarded |
 
 ## 6. Stabilisation — resolved, out of v1
@@ -204,8 +204,15 @@ then a pole, mast or treeline at the far end flown over; or read it off the mode
 size, because a 1.22 m wing spans about 13 pixels at 100 m in a fixed-zoom 1080p clip. Video
 and count frames if you want the time to a tenth of a second.
 
-**Model:** 1.89 m/s at 13.47 m/s, which is **100 m in about 53 s** (tolerance 51–54 s). §8 shows
-no power system in this data set can do six metres a second.
+**Model:** **1.48 m/s at 14.03 m/s**, which is **100 m in 67.6 s**. §8 shows no power system in
+this data set can do six metres a second, and this one does not: the row is a **MISS** against the
+51–54 s window it printed before T13, which was a tolerance around the model's own earlier reading
+of 52.9 s and not a measurement of anything. What moved it is the propeller and not the test: the
+slipstream over the tailplane raises its dynamic pressure, a stiffer tail stiffens the pitch axis,
+so the climb now trims at **1.21° of attitude instead of 1.56°**, carries the weight at a smaller
+lift coefficient and therefore has to fly faster — **14.03 m/s where it used to settle at 13.47**
+— where the linear thrust unloading leaves it less excess thrust. A blown tail is a stiffer tail,
+and a stiffer tail trims faster.
 
 **Unlocks:** A12's propeller unloading versus the §3 climb row. **Under 20 s on the real
 aircraft falsifies A12, not the §3 row** — it means a 10 × 5 prop at 13 m/s holds far more
@@ -222,17 +229,22 @@ hold the stick over for the whole 360°, because stopping the roll when you want
 and not the aeroplane's.
 
 **Model:** **ASUMIDO — provisional, no medido.** A held full-aileron roll from level cruise takes
-the model **4.01 s**, measured by integrating the body roll rate `p` to 360°: the airframe's
+the model **4.03 s**, measured by integrating the body roll rate `p` to 360°: the airframe's
 rotation about its own longitudinal axis, wings level to wings level, which is the turn you time.
-That is **89.7 °/s averaged over the whole turn**. The band is **2.8–4.0 s**, which is §3's own
+That is **89.3 °/s averaged over the whole turn**. The band is **2.8–4.0 s**, which is §3's own
 roll-rate target of 90–130 °/s turned into a time (360/130 to 360/90) and not a band drawn around
-the model, so the prediction is a **MISS by 0.3 %** — 0.01 s past the 4.00 s edge.
+the model, so the prediction is a **MISS by 0.8 %** — 0.03 s past the 4.00 s edge.
 
-Two instruments were available and they disagree by 22 %, which is information rather than noise.
-Integrating the *attitude* — the roll of the relative quaternion's Z-Y-X Euler decomposition —
-gives **3.28 s**, and that reading is the wrong one: the same held roll drops the nose 83°, where
-the decomposition trades roll for yaw, and at the instant it claims 360° the airframe has rolled
-262°. The body rate is what stays a roll angle through the whole manoeuvre.
+Two instruments were available and they disagree by more than half a second, which is information
+rather than noise — and T13 moved which way the wrong one lies. Integrating the *attitude* — the
+roll of the relative quaternion's Z-Y-X Euler decomposition — now reads **4.59 s**, and that
+reading is still the wrong one: the same held roll takes the nose down through a pitch where the
+decomposition trades roll for yaw, so the extraction falls behind the airframe and claims 360°
+when it has flown **439°** about its own axis. Before T13 the same extraction ran the other way,
+**3.28 s** with 262° of real flight at the instant it said 360°, because the roll reached a
+different pitch. An instrument that fails in both directions is neither a calibration nor a bias
+to subtract: the body rate is what stays a roll angle through the whole manoeuvre, and it is the
+definition this row uses.
 
 It is also not a level roll, which is the figure's second caveat and the reason the average sits
 where it does. Holding the aileron with the elevator at trim lets the nose down, so the airframe
@@ -243,8 +255,8 @@ that band's lower edge.
 
 **The previous 5.7 s (tolerance 5.4–5.9 s) is retired as arithmetic on the small-bank rate — 360°
 over the 61–68 °/s the airframe carries before the roll builds speed — and so is the 3.7 s recorded
-in §8 note 3, which is this same attitude integration (3.28 s today) and therefore not a
-measurement of the turn you time either.**
+in §8 note 3, which is this same attitude integration (it reads 4.59 s today, on the other side of
+the body rate) and therefore not a measurement of the turn you time either.**
 
 **Unlocks:** either §3's 90–130 °/s band or A11's aileron authority. A real roll near 4 s means the
 band and the model agree, and what changes is nothing in §3; a real roll near 3 s means the model's
@@ -296,9 +308,17 @@ with GPS afterwards. Do it in still air, and if there is wind, say so: ground di
 is not the glide ratio, and the honest reading needs the calm morning or both directions
 averaged.
 
-**Model:** **9.37 : 1** at 8.97 m/s with a 0.95 m/s sink — from 100 m, 937 m of ground. The
-speed you hold is worth a lot: hands off at the trim attitude the same airframe glides only
-7.48 : 1, so 748 m. Both are the model answering honestly; the difference is the pilot.
+**Model:** **9.36 : 1** at 9.07 m/s with a 0.96 m/s sink — from 100 m, 936 m of ground. The
+speed you hold is worth a lot: hands off at the power-off trim attitude the same airframe glides
+only **7.97 : 1**, so 797 m. Both are the model answering honestly; the difference is the pilot.
+Both numbers moved with the powerplant in T13, and for the reason worth knowing: `Cm0` grew from
+0.01963 to 0.02759 so that S9's hands-off level flight at half throttle still balances with the
+slipstream's and the thrust line's moments in it, and with the motor off that same `Cm0` sits the
+airframe at **2.19° of attitude instead of 1.56°**. The hands-off glide improved from 7.48 : 1 for
+it, because it now flies closer to the angle a glide wants; the held best glide did not move —
+9.37 → 9.36 : 1, with its speed at 8.97 → 9.07 m/s — because at that elevator position the wing is
+doing the same work. With the throttle closed the propeller's terms are exactly zero, so what
+moved is the trim the airframe is calibrated to, not a term leaking into the glide.
 
 **Unlocks:** A5 — `CD0` 0.04 and the Oswald efficiency 0.75 — which is the drag polar every
 other row leans on. A close match means the polar is trustworthy and the misses in 7.2 and 7.3
@@ -315,7 +335,7 @@ whether the nose falls before or after the wing drops, and **which wing drops**,
 it the same way every time, and how much height the recovery costs. Phone: video it; the wing
 drop lasts a frame or two, and the frame count is what tells you which wing went first.
 
-**Model:** the wing reaches `CL_max` at **5.68 m/s** in a full power-off pull (tolerance
+**Model:** the wing reaches `CL_max` at **5.71 m/s** in a full power-off pull (tolerance
 5.4–5.9 m/s), below the 7.27 m/s at which the same wing carries the weight in 1 g flight — a
 dynamic pull-down, explained in §8 note 2 — and the nose drops about 0.2 s after the wing gives
 up. **The model has no asymmetric-stall term: the lift curve is symmetric, so it cannot drop a
@@ -366,49 +386,60 @@ measure the other end: the ground roll from touchdown to a full stop, paced or G
 
 **Model:** **ASUMIDO — provisional, no medido.** Full throttle from rest, elevator neutral until
 **8.36 m/s** — the bottom of the derived lift-off band — and half elevator held from there: off
-the ground in **27.43 m** and **3.18 s** at **13.44 m/s**, nose **3.65°** up, climbing **+1.78 m/s**
-five seconds after lift-off with the speed then 10.51 m/s, 2.93 m/s slower than at lift-off. The
-nose wheel leaves first, at 13.11 m/s and 24.46 m, 0.33 m/s before the mains. How much of that is
-the elevator's is a sweep, not a number: at 0.2 the run is 41.48 m, 4.18 s, off at 14.51 m/s and
-2.29°; at 1.0 it is 18.47 m, 2.49 s, off at 12.18 m/s and 5.70°. Hands off, with the elevator
-centred, the model takes itself off at 0.9 of throttle or more — **110.11 m in 8.93 s at
-15.35 m/s** at 0.9, **74.65 m in 6.38 s at 15.42 m/s** at 1.0, and nothing at 0.5 or 0.8 within
-60 s — because the same positive `Cm0` that S9's hands-off level flight needs will not let the
-nose sit down once the wing has the speed. The climb five seconds after lift-off has **no band,
-and should not have one**: the excess-power identity that explains the climb in §8 is a steady
-rate, and this is a transient, so a band there would be invented and would compare nothing.
+the ground in **23.88 m** and **2.916 s** at **13.02 m/s**, nose **3.93°** up, climbing **+1.83 m/s**
+five seconds after lift-off. The nose wheel leaves first, at **12.58 m/s**, 0.44 m/s before the
+mains. How much of that is the elevator's is a sweep, not a number: the run shortens and the
+attitude steepens with stick in, and with the elevator fully back the nose wheel unloads at
+**10.43 m/s** measured (**9.97 m/s** static), still above the 8.5–9 m/s at which a trainer rotates.
+Hands off, with the elevator centred, the model takes itself off from 0.8 of throttle upward and
+will not leave at half within 60 s, because the same positive `Cm0` that S9's hands-off level
+flight needs will not let the nose sit down once the wing has the speed. The climb five seconds
+after lift-off has **no band, and should not have one**: the excess-power identity that explains
+the climb in §8 is a steady rate, and this is a transient, so a band there would be invented and
+would compare nothing.
 
 **La predicción falla su propia banda, y ése es el valor del ítem.** All four bands are derived
 from §3 and §4, written in §3 and marked provisional there: lift-off speed **8.36–9.09 m/s**
 (1.15–1.25 × the 7.27 m/s stall), ground run **6.08–7.60 m**, time to lift-off **1.30–1.48 s**,
-pitch at lift-off **7.41–9.33°**. Measured: **13.44 m/s, which is 1.85 × the stall speed and
-48 % above the top of its band**; **27.43 m of run, 3.6 × the top**; **3.18 s**; and **3.65°
-against a floor of 7.41°**, so the model leaves the ground 48 % fast and 3.8° flat — on speed,
-not on attitude. A miss this large is information rather than a failure: it is the one thing on
-the strip the model can be asked to explain, and the explanation is what the strip is for.
+pitch at lift-off **7.41–9.33°**. Measured: **13.02 m/s, which is 1.79 × the stall speed and
+43 % above the top of its band**; **23.88 m of run, 3.1 × the top**; **2.916 s**; and **3.93°
+against a floor of 7.41°**, so the model leaves the ground 3.5° flat — on speed, not on attitude.
+Your own reading of this row is what the model is furthest from: your Ranger is off in about
+**3 m** at full power (note 7), and 23.88 m is roughly **8 ×** that. A miss this large is
+information rather than a failure: it is the one thing on the strip the model can be asked to
+explain, and the explanation is what the strip is for.
 
 **Qué está mal, y localizado.** The thrust chain of §4, evaluated at the speed the model actually
-leaves at, predicts **29.13 m** against the **27.43 m** measured — 6 % — so thrust, mass and tyres
-are doing their job: it is not A9, not A12 and not the rolling resistance. What is left is the
-elevator. Full up holds only **5.70°** of pitch at 12.18 m/s, and the wing reaches only
-**CL 0.54–0.70 of 1.3**, so the tail cannot rotate the airframe far enough to leave at a plausible
-attitude and the model leaves as soon as the wing can carry it. Two candidates, one measurement:
-**A11's elevator authority** — a 0.5 surface effectiveness — or **the 10 mm low-rate throw** the
-parameter file turns into 0.167 rad. **That is the question this item asks you, and it has two
-answers:** if your Ranger rotates on 10 mm of elevator, the throw is right and A11's effectiveness
-is too weak; if it needs visibly more travel to put the nose up, the number to move is the throw
-and not the coefficient.
+leaves at, still predicts the measured run to within a few per cent, so thrust, mass and tyres are
+doing their job: it is not A9, not A12 and not the rolling resistance. What is missing is the
+rotation. At **7.3 m/s** — where a Ranger of this size leaves the ground — the stick on the stop
+makes **+0.477 N·m** of nose-up moment against the **+0.810 N·m** the nose wheel carries, so the
+tail is **1.70 × short** at full power, where it was 3.63 × short with the tail in still air. The
+slipstream closed part of that and cannot close the rest, and its arithmetic says why: the
+contracted tube is **0.52** of the tailplane's span where it meets it, so half a tail sits in the
+jet, and the same jet that multiplies the elevator's moment multiplies the tail's own stiffness,
+so the angle the stick can reach barely moves. The **8.5–9 m/s** at which the diagnosis expected
+the nose wheel to unload would need **0.63–0.84** of the tailplane immersed; the disc against the
+span gives 0.52, and the whole tailplane in the tube would put the unload right at the stall. Half
+a tail is what the geometry says, so that band never belonged to this airframe.
+
+**Tres candidatos, en el orden en que los separa tu cronómetro.** **First, A11's elevator
+authority** — a 0.5 surface effectiveness, from which `Cm_δe` is derived: if your Ranger rotates on
+the 10 mm of elevator you fly, the throw is right and this coefficient is too weak. **Second,
+whether the published 10 mm of low rate is really what you fly** — the parameter file turns it into
+0.167 rad, and if your rotation needs visibly more travel, the number to move is the throw and not
+the coefficient. **Third, the blown wing this model does not have** — the same propeller that
+stiffens the tail throws its jet over the wing on a model of this size, and a wing carrying extra
+dynamic pressure climbs out of a shorter run than this airframe can. The first two are A11; the
+third is a term that does not exist yet and would be its own task, not a coefficient in a table.
 
 **Aterrizaje y rodadura, contra bandas igual de provisionales.** Best-glide approach at elevator
-0.7, throttle closed, flare at 1 m to elevator 0.85, full brakes from touchdown: the approach is
-8.9640 m/s with 0.9162 m/s of sink, the flare lasts 1.52 s, and the wheels meet at **0.4446 m/s**
-of sink, **8.3425 m/s** and **6.0673°** nose up, stopping in **11.3081 m**. It does not bounce
-(max rebound 4.167e-6 m). The same approach flown to the ground with no flare touches at 0.9775 m/s,
-8.9805 m/s and 1.3808° and rolls 12.6759 m, so the flare takes the sink to **0.455×** what it would
-have been — the flare is doing something, and the number says what. Against the bands — sink
-**0–1.0 m/s**, speed **7.27–8.966 m/s**, attitude **6.33 ± 2°** as a cross-check, rollout
-**8.89–13.34 m** — all four are inside, and the rollout is 0.98 × the 11.538 m the 6 m/s
-contact-level stop scales to by (8.34/6)². On the taxi: full throttle from 3 m/s covers 9.2189 m
+0.7, throttle closed, flare at 1 m to elevator 0.85, full brakes from touchdown: the wheels meet at
+**0.61 m/s** of sink, **7.63 m/s** and **5.85°** nose up, and the aircraft stops in **9.44 m**. It
+does not bounce. Against the bands — sink **0–1.0 m/s**, speed **7.27–8.966 m/s**, attitude
+**6.33 ± 2°** as a cross-check, rollout **8.89–13.34 m** — all four are inside, and the rollout is
+the same brake that stops the airframe in **5.9685 m from 6 m/s** on the contact-level test, taken
+to the speed at which it touches down. On the taxi: full throttle from 3 m/s covers 9.2189 m
 in 1.328 s up to 10 m/s, and it stops in 1.5250 m from 3 m/s, **5.9685 m from 6 m/s** — the
 contact-level test's own 5.968 m — and 10.3676 m from 8 m/s. With the pedal centred it holds the
 centreline to 4.1e-15 m over 8 s at 3 m/s, which is not a steering result but the absence of one:
@@ -418,9 +449,10 @@ overshoots 0.208 m and 0.233 m. The tightest nose-wheel turn is **1.5097 m** at 
 +0.2 % of the linkage's own `wheelbase / tan(20°) = 1.5067 m`, and it opens once the tyres limit
 it: 2.0870 m at 3 m/s and 5.3633 m at 5 m/s, wings within 1° of level throughout.
 
-**Unlocks:** for the takeoff, **A11's elevator authority against the 10 mm low-rate throw** — the
-pair above, and your strip timing is what separates them; a miss on the derived bands also moves
-§3's nine provisional strip rows, which is the second thing your number buys. For the landing and
+**Unlocks:** for the takeoff, **A11's elevator authority against the 10 mm low-rate throw, plus the
+blown wing neither of them can fix** — the three above, and your strip timing is what separates
+them; a miss on the derived bands also moves §3's nine provisional strip rows, which is the second
+thing your number buys. For the landing and
 the taxi, the **`gear` group** — wheel stations, half-track, tyre friction 0.6, rolling resistance
 0.03, the brake's 0.040 N·m per main and the 20° steering stop — every one of them scaled from
 photographs and from the Cessna 152 rather than measured, and settled by a tape measure on your
@@ -437,8 +469,9 @@ changed on the airframe. Those conditions are part of the number, or the number 
 Every "no" becomes a calibration task with a name in `odd/tasks/flight-core.md` and a row in §8
 that is wrong, never an opinion about whether the model "feels" right: 7.1 points at the trim
 solve, 7.2 at A12, 7.3 at A11's aileron authority, 7.4 at A16, 7.5 at A5, 7.6 at A4 plus a new
-asymmetric-stall term, 7.7 at A12's rpm, 7.8 at A11's elevator authority or the 10 mm low-rate
-throw and at the `gear` group behind the landing and the taxi. A "yes" is equally useful — it promotes an estimate in
+asymmetric-stall term, 7.7 at A12's rpm, 7.8 at A11's elevator authority, at the 10 mm low-rate
+throw or at the blown wing the model does not have, and at the `gear` group behind the landing and
+the taxi. A "yes" is equally useful — it promotes an estimate in
 §5 to a measurement, and the assumption stops being a risk. A blank is honest and worth saying
 out loud: it means the item was not flown.
 
@@ -447,46 +480,53 @@ out loud: it means the item was not flown.
 Measured by `tests/scenario/`, in still air, from the trim state — except the strip rows, which
 start from rest on the ground. Every number below is produced by a scenario that asserts it, so a
 change to the model shows up as a failing test instead of drifting out of the table; where a
-number was measured without being asserted, its note says so.
+number was measured without being asserted, its note says so. The one number that is **not** the
+model's is the owner's own reading of the takeoff in note 7, and it is labelled there.
 
 | Metric | Target (§3) | Measured | Verdict |
 |---|---|---|---|
 | Hands-off level flight, 50 % throttle, still air | 0 m and 0 m/s over 30 s | 0.00000 m, speed constant to the fifth decimal | **met** (S9, `tests/unit/simulation.test.ts`) |
-| Climb, full throttle | 6–9 m/s | **1.89 m/s** at 13.47 m/s | **not met** — see note 1 |
-| Glide, best glide speed | ratio 9 ± 1.5, sink ~1.0 m/s at ~9 m/s | **9.37 : 1**, sink 0.95 m/s at 8.97 m/s | **met** |
-| Glide, hands off at the trim attitude | — | 7.48 : 1 at 13.5 m/s | informational: the airframe's glide is only as good as the speed the pilot holds |
-| Stall, power off, full pull | 7.3 m/s ± 0.5 (1 g, derived) | lift ceiling reached at **5.68 m/s** | dynamic pull-down, not a 1 g stall — see note 2 |
-| Roll rate at cruise | 90–130 °/s | **60.9 °/s** average to 30° of bank in 0.496 s, **68 °/s** once the wing is vertical, **89.7 °/s** averaged over a whole held roll (**4.01 s**) | **not met** at cruise, 32 % below the lower edge; the whole-turn average touches the edge only because the roll dives — see note 3 |
+| Climb, full throttle | 6–9 m/s | **1.48 m/s** at 14.03 m/s, 100 m in 67.6 s | **not met** — the propeller's slipstream moved it; see note 1 |
+| Glide, best glide speed | ratio 9 ± 1.5, sink ~1.0 m/s at ~9 m/s | **9.36 : 1**, sink 0.96 m/s at 9.07 m/s | **met** |
+| Glide, hands off at the trim attitude | — | **7.97 : 1**, on a power-off trim that moved from 1.56° to 2.19° of attitude when `Cm0` did | informational: the airframe's glide is only as good as the speed the pilot holds |
+| Stall, power off, full pull | 7.3 m/s ± 0.5 (1 g, derived) | lift ceiling reached at **5.71 m/s** | dynamic pull-down, not a 1 g stall — see note 2 |
+| Roll rate at cruise | 90–130 °/s | **60.9 °/s** average to 30° of bank in 0.496 s, **68 °/s** once the wing is vertical, **89.3 °/s** averaged over a whole held roll (**4.03 s**) | **not met** at cruise, 32 % below the lower edge; the whole-turn average touches the edge only because the roll dives — see note 3 |
 | Turn radius, 30° bank at cruise | 31 m (30–32, provisional) | **31.8 m** at 30.6° bank and 13.32 m/s, with **1.1° of sideslip** | **conditionally met against a provisional target** — see note 4 |
 | Hands-off spiral from 30° of bank at cruise | bank decreases to 3–12° in 10 s and never passes its entry (provisional) | **30.0° → 6.4°** in ten seconds, 3.0 m of height lost, no steepening | **conditionally met against a provisional target** — see note 4 |
 | Max level speed | ~17 m/s (61 km/h) | **15.70 m/s** (56.5 km/h) at full throttle, elevator 0.137 forward of centred | **not met**, 8 % below — see note 5 |
-| Takeoff: ground run to lift-off | 6.08–7.60 m (provisional) | **27.43 m** in **3.18 s**, off at 13.44 m/s and 3.65° nose up | **not met against a provisional target**, 3.6 × the top — see note 6 |
-| Takeoff: speed at lift-off | 8.36–9.09 m/s (provisional) | **13.44 m/s** = 1.85 × the 7.27 m/s stall, 48 % above the band's top | **not met against a provisional target** — see note 6 |
-| Takeoff: pitch at lift-off | 7.41–9.33° (provisional) | **3.65°** nose up, below the band: it leaves on speed, not on attitude | **not met against a provisional target**, 3.8° flat — see note 6 |
-| Takeoff: climb five seconds after lift-off | none claimed | **+1.78 m/s** at 10.51 m/s, 2.93 m/s slower than at lift-off | informational: the excess-power identity is a steady rate and this is a transient — see note 6 |
-| Landing: sink at touchdown | 0–1.0 m/s (provisional) | **0.4446 m/s**, 0.455 × what the same approach sinks with no flare | **met against a provisional target** — see note 6 |
-| Landing: speed at touchdown | 7.27–8.966 m/s (provisional) | **8.3425 m/s** | **met against a provisional target** — see note 6 |
-| Landing: attitude at touchdown | 6.33 ± 2° (provisional, cross-check) | **6.0673°** nose up | **met**, and it is a cross-check on the sink rather than a target of its own — see note 6 |
-| Landing: rollout from touchdown to stop | 8.89–13.34 m (provisional) | **11.3081 m**, 0.98 × the 11.538 m the 6 m/s stop scales to | **met against a provisional target** — see note 6 |
+| Takeoff: ground run to lift-off | 6.08–7.60 m (provisional) | **23.88 m** in **2.916 s**, off at 13.02 m/s and 3.93° nose up | **not met against a provisional target**, 3.1 × the top — see note 6 |
+| Takeoff: speed at lift-off | 8.36–9.09 m/s (provisional) | **13.02 m/s** = 1.79 × the 7.27 m/s stall, 43 % above the band's top | **not met against a provisional target** — see note 6 |
+| Takeoff: pitch at lift-off | 7.41–9.33° (provisional) | **3.93°** nose up, below the band: it leaves on speed, not on attitude | **not met against a provisional target**, 3.5° flat — see note 6 |
+| Takeoff: climb five seconds after lift-off | none claimed | **+1.83 m/s** five seconds after the wheels leave | informational: the excess-power identity is a steady rate and this is a transient — see note 6 |
+| Landing: sink at touchdown | 0–1.0 m/s (provisional) | **0.61 m/s** | **met against a provisional target** — see note 6 |
+| Landing: speed at touchdown | 7.27–8.966 m/s (provisional) | **7.63 m/s** | **met against a provisional target** — see note 6 |
+| Landing: attitude at touchdown | 6.33 ± 2° (provisional, cross-check) | **5.85°** nose up | **met**, and it is a cross-check on the sink rather than a target of its own — see note 6 |
+| Landing: rollout from touchdown to stop | 8.89–13.34 m (provisional) | **9.44 m**: the same brake that stops it in 5.9685 m from 6 m/s, at the speed it touches down | **met against a provisional target** — see note 6 |
 | Rollout: stop from 6 m/s, throttle closed, full brake | 5.968 m — the contact-level test's own number | **5.9685 m**, with 1.5250 m from 3 m/s and 10.3676 m from 8 m/s | informational: the brake limits the stop, not the grip — see note 6 |
 | Rollout: centreline with the pedal centred | — | **4.1e-15 m** of drift over 8 s at 3 m/s | informational: no thrust asymmetry, no P-factor and no crosswind in this model — see note 6 |
 | Rollout: tightest nose-wheel turn | 1.43–1.58 m (provisional) | **1.5097 m** at 1.5 and 2 m/s, +0.2 % of `wheelbase / tan 20°` = 1.5067 m; 2.0870 m at 3 m/s and 5.3633 m at 5 m/s once the tyres limit it | **met against a provisional target** — see note 6 |
 | Grounded replay: ten minutes of taxiing, 150 000 steps | 18 000 ms of CPU — its own budget, not the air case's 3 000 ms | **6 620–7 375 ms** alone, **10 297–10 673 ms** with the suite in the same process | **met**; the air budget would fail this replay by 1.9 × — see note 6 |
 | Wing drop in the stall | ask the owner (§7.6) | not modelled | the lift curve is symmetric; there is no asymmetric-stall term |
 
-**Note 1 — the climb target is out of reach of the declared power system.** In the settled
-climb the motor makes 2.91 N at 13.47 m/s (0.93 W of static thrust, unloading to nothing at
-the 19.05 m/s pitch speed), the drag along the flight path is 1.41 N, and the 1.50 N left
-over buys exactly the measured climb: `(T − D)·V / W = 1.50 × 13.47 / 10.69 = 1.89 m/s`. The
-scenario asserts that identity, so the number cannot be a numerical accident. To climb 6 m/s
-at the same speed the propeller would have to hold **6.1 N** there — nearly its static
-thrust at 70 % of pitch speed. Two candidate explanations, and only a field measurement
-separates them: the 6–9 m/s figure ignored that climb is limited by excess *power* rather
-than thrust-to-weight, or A12's linear unloading is too pessimistic about a 10 × 5 prop at
-13 m/s. The owner's timed climb to 100 m settles it; if the real Ranger does not climb
-6 m/s either, §3's row is what changes, not the model.
+**Note 1 — the climb target is out of reach of the declared power system, and the slipstream moved
+the number without moving the powerplant.** In the settled climb the scenario asserts the
+excess-power identity `(T − D)·V / W` rather than the rate alone, so the measured **1.48 m/s at
+14.03 m/s** — **100 m in 67.6 s** — is the thrust the propeller makes minus the drag along the
+path, over the weight, and it cannot be a numerical accident. To climb 6 m/s at that speed the
+propeller would have to hold several times the thrust that the linear unloading leaves it at 70 %
+of the 19.05 m/s pitch speed. Two candidate explanations, and only a field measurement separates
+them: the 6–9 m/s figure ignored that climb is limited by excess *power* rather than
+thrust-to-weight, or A12's linear unloading is too pessimistic about a 10 × 5 prop at 13 m/s. The
+owner's timed climb to 100 m settles it; if the real Ranger does not climb 6 m/s either, §3's row
+is what changes, not the model.
 
-**Note 2 — 5.68 m/s is a dynamic pull-down, not the 1 g stall speed.** A full pull rotates
+What moved the row between T12 and T13 is the propeller and not the test: the slipstream over the
+tailplane raises its dynamic pressure, a stiffer tail stiffens the pitch axis, so the climb now
+trims at **1.21° of attitude instead of 1.56°**, carries the weight at a smaller lift coefficient
+and therefore has to fly faster — 14.03 m/s where it settled at 13.47 — where the unloading leaves
+it less excess thrust. The row was 1.89 m/s and 52.9 s.
+
+**Note 2 — 5.71 m/s is a dynamic pull-down, not the 1 g stall speed.** A full pull rotates
 the nose up faster than the flight path turns down, so the wing reaches `CL_max` while the
 aircraft is still being decelerated through a descending path — at a speed below the 7.27 m/s
 at which the wing can carry the weight in 1 g flight. The scenario asserts the relation
@@ -506,15 +546,20 @@ damping; both are estimates (A11), and the target is an estimate too, so nothing
 until the owner times a real roll.
 
 The whole turn is the row §7.3 asks the owner to time, and integrating the **body roll rate `p`**
-to 360° gives **4.01 s** — 89.7 °/s averaged over the roll (T12). That is the honest instrument:
-the attitude quaternion's Z-Y-X Euler roll reads **3.28 s**, 22 % earlier, because the held roll
-drops the nose 83° and the decomposition stops being a roll there — at the instant it claims 360°
-the airframe has rolled 262°. The 68 °/s is the rate with the wing vertical, not a sustained one:
-the roll dives (48 m of height, 13.6 → 28.1 m/s) and the rate climbs to 139 °/s by the end of the
-turn, which is the only reason the whole-turn average reaches §3's band at 89.7 °/s. **The 5.7 s
+to 360° gives **4.03 s** — **89.3 °/s** averaged over the roll. That is the honest instrument, and
+T13 moved which way the other one is wrong: the attitude quaternion's Z-Y-X Euler roll now reads
+**4.59 s**, *slower* than the body rate, because the held roll takes the nose down through a pitch
+where the decomposition stops being a roll — at the instant it claims 360° the airframe has flown
+**439°** about its own axis. Before T13, with the pitch that roll reached then, the same extraction
+**ran ahead** at 3.28 s and 262°. An extraction that fails in both directions, by more than half a
+second each way, is not a bias to subtract and not a calibration: the body rate is what stays a
+roll angle through the whole manoeuvre, which is why T12 made it the definition of this row. The
+**68 °/s** is the rate with the wing vertical, not a sustained one: the roll dives (48 m of height,
+13.6 → 28.1 m/s) and the rate climbs to **139 °/s** by the end of the turn, which is the only
+reason the whole-turn average reaches §3's band at 89.3 °/s. **The 5.7 s
 of §7.3 is retired as arithmetic on the small-bank rate — 360° over the 61–68 °/s the airframe
 carries before the roll builds speed — and the 3.7 s this note used to print with it is the same
-attitude integration that reads 3.28 s today, retired with it for the reason above; neither was
+attitude integration that reads 4.59 s today in the other direction; neither was
 ever a measurement of the turn the owner times.** That gap belongs to A11, not to T6d, and it is
 written down rather than smoothed.
 
@@ -576,47 +621,57 @@ touchdown; a taxi at 3 m/s. Every band is derived from what §3 and §4 already 
 provisional in §3 — §3 had no strip row before this measurement, so the owner's §7.8 reading is
 what replaces them.
 
-The takeoff is the miss, and its shape is what points at the cause. Ground run **27.43 m** against
-a derived 6.08–7.60 m, **3.6 × the top**; lift-off at **13.44 m/s**, which is **1.85 × the
-7.27 m/s stall speed and 48 % above a band built from 1.15–1.25 × stall**; time to lift-off
-**3.18 s** against 1.30–1.48 s; pitch at lift-off **3.65°** against a floor of 7.41°, **3.8° flat**.
+The takeoff is the miss, and its shape is what points at the cause. Ground run **23.88 m** against
+a derived 6.08–7.60 m, **3.1 × the top**; lift-off at **13.02 m/s**, which is **1.79 × the
+7.27 m/s stall speed and 43 % above a band built from 1.15–1.25 × stall**; time to lift-off
+**2.916 s** against 1.30–1.48 s; pitch at lift-off **3.93°** against a floor of 7.41°, **3.5° flat**.
 So the airframe leaves on speed and not on attitude: it runs until the wing can carry it and then
-goes, which is what the pitch figure and the run figure say together.
+goes, which is what the pitch figure and the run figure say together. The owner has a reading of
+this row as well — his Ranger is off the ground in about **3 m** at full power (**note 7**) — and
+23.88 m is roughly eight times it.
 
-The thrust chain is not the problem, and that is why this note can name the elevator instead of
+The thrust chain is not the problem, and that is why this note can name the rotation instead of
 shrugging. Evaluating §4's static thrust unloading linearly to zero at the 19.05 m/s pitch speed,
 against the 1.090 kg mass, the gear's **0.321 N** of rolling resistance and the airframe's drag at
-α = 0, **predicts 29.13 m at the 13.44 m/s the model actually leaves at — 6 % from the 27.43 m
-measured.** Thrust, mass and tyres are doing their job. What cannot do its job is the tail: full
-up holds only **5.70°** of pitch at 12.18 m/s, and the whole sweep says so — 0.2 gives 41.48 m,
-4.18 s, 14.51 m/s, 2.29°; 1.0 gives 18.47 m, 2.49 s, 12.18 m/s, 5.70° — and at that attitude the
-wing reaches only **CL 0.54–0.70 of 1.3**. Two candidates follow, and only the owner's stopwatch
-separates them: **A11's elevator authority** (0.5 surface effectiveness, from which `Cm_δe` is
-derived) or **the 10 mm low-rate throw** the parameter file turns into 0.167 rad. If the real
-Ranger rotates on 10 mm, the throw stands and A11's effectiveness is too weak; if it needs
-visibly more travel, the throw is the wrong number. Nothing is tuned in the meantime, and the
-nose wheel lifting 0.33 m/s before the mains does not change the reading: the model rotates
-late, not unevenly.
+α = 0, still lands on the measured run once it is asked at the speed the model actually leaves at.
+Thrust, mass and tyres are doing their job. What cannot do its job is the tail, and the budget
+says it in one line: at **7.3 m/s** the stick against the stop makes **+0.477 N·m** of nose-up
+moment against the **+0.810 N·m** the nose wheel carries, so the tail is **1.70 × short** at full
+power, where it was 3.63 × short with the tail in still air. The sweep agrees — the stick runs out
+of authority before the wing runs out of lift — and with the elevator fully back the nose wheel
+unloads at **10.43 m/s** measured (**9.97 m/s** static): above the 8.5–9 m/s a trainer rotates at,
+and below the 11.6 m/s the model needed before the slipstream existed.
 
-Hands off, the elevator is not neutral, and the strip shows it. At 0.9 and 1.0 of throttle the
-model takes itself off with the elevator centred — **110.11 m in 8.93 s at 15.35 m/s** and
-**74.65 m in 6.38 s at 15.42 m/s** — and at 0.5 or 0.8 it does not leave within 60 s. That is the
-same positive `Cm0` S9 requires for hands-off level flight, seen from the ground, and it is
+Why the slipstream could not close the remaining gap is geometry rather than tuning. The
+contracted tube is **0.52** of the tailplane's span where it meets it, so half a tail sits in the
+jet, and the same jet that multiplies the elevator's moment multiplies the tail's own stiffness,
+so the angle the stick can reach barely moves. The **8.5–9 m/s** band would need **0.63–0.84** of
+the tailplane immersed; the disc against the span gives 0.52, and a whole tailplane in the tube
+would unload the nose wheel right at the stall. Three candidates follow, in the order the owner's
+stopwatch separates them: **A11's elevator authority** (0.5 surface effectiveness, from which
+`Cm_δe` is derived); **whether the published 10 mm low-rate throw is the one he really flies** —
+the parameter file turns it into 0.167 rad; and **the blown wing this model does not have**, the
+same jet over the wing and not only over the tail, which is what explains a three-metre takeoff in
+an airframe this size. If the real Ranger rotates on 10 mm, the throw stands and A11's
+effectiveness is too weak; if it needs visibly more travel, the throw is the wrong number.
+Nothing is tuned in the meantime, and the nose wheel lifting 0.44 m/s before the mains does not
+change the reading: the model rotates late, not unevenly.
+
+Hands off, the elevator is not neutral, and the strip shows it. With the elevator centred the
+model takes itself off from 0.8 of throttle upward and does not leave at half within 60 s. That is
+the same positive `Cm0` S9 requires for hands-off level flight, seen from the ground, and it is
 recorded rather than filed down: an airframe that will not fly hands-off level needs a different
 `Cm0`, and one that does will rotate itself once the wing has the speed. The climb five seconds
-after lift-off is measured at **+1.78 m/s** with the speed then 10.51 m/s and carries **no band on
-purpose** — the `(T − D)·V / W` identity of note 1 is a steady rate, this is a transient, and a
-band drawn around it would be invented and would compare nothing.
+after lift-off is measured at **+1.83 m/s** and carries **no band on purpose** — the
+`(T − D)·V / W` identity of note 1 is a steady rate, this is a transient, and a band drawn around
+it would be invented and would compare nothing.
 
 The landing meets its provisional bands without flattering them, and the comparisons carry the
-weight. Approach 8.9640 m/s at 0.9162 m/s of sink, 1.52 s of flare, touchdown at **0.4446 m/s**,
-**8.3425 m/s** and **6.0673°** nose up, stopping in **11.3081 m**; maximum rebound 4.167e-6 m, so
-there is no bounce to hide behind. The same approach flown to the ground with no flare touches at
-0.9775 m/s, 8.9805 m/s and 1.3808° and rolls 12.6759 m: the flare takes the sink to **0.455×**
-what it would have been. The rollout is **0.98 ×** the 11.538 m the 6 m/s contact-level stop
-scales to by (8.34/6)², and the stop from 6 m/s measures **5.9685 m** — the contact-level test's
-own 5.968 m to the millimetre. Two independent scenarios agreeing on the brake is stronger than
-either asserting it. From 3 m/s it stops in 1.5250 m and from 8 m/s in 10.3676 m, and the brake
+weight. Best-glide approach, flare, full brakes from touchdown: the wheels meet the strip at
+**0.61 m/s** of sink, **7.63 m/s** and **5.85°** nose up, and the aircraft stops in **9.44 m** —
+inside the 8.89–13.34 m band, and on the same brake that stops it in **5.9685 m** from 6 m/s on the
+contact-level test. Two independent scenarios agreeing on the brake is stronger than either
+asserting it. From 3 m/s it stops in 1.5250 m and from 8 m/s in 10.3676 m, and the brake
 (0.040 N·m per main) is what limits the stop rather than the grip, which is what the numbers
 say.
 
@@ -637,6 +692,28 @@ the air: **150 000 steps over 2 243 m** cost **6 620–7 375 ms** of CPU alone a
 with the rest of the suite in the same process, against a stated **18 000 ms** of its own. The air
 budget's 3 000 ms would fail that replay by **1.9 ×**, which is why the grounded case states a
 budget instead of inheriting one. This is **R3-002** of the T6c slice-1 review, closed.
+
+**Note 7 — what the owner said, in his own words, which is a different kind of evidence from a
+stopwatch.** Flying his own Ranger, his judgement of this row was:
+
+> El avión se siente muy pesado, el ranger normalmente se eleva a toda potencia en 3 metros aproximadamente
+
+That is an observation from flying his own Ranger, not a timed measurement against a marked
+distance: he says *aproximadamente*, and there is no stopwatch and no painted three metres behind
+the number. It is evidence of a different kind from the strip rows above — what the aircraft does
+every time he opens the throttle, rather than one run somebody timed — and it is stronger than a
+tolerance in one respect and weaker in another: stronger because a three-metre takeoff at full
+power happens in front of him every flight and he would notice if it did not, weaker because
+"about 3 m" cannot separate 2.8 from 3.4. Read that way it carries two claims, and the model has a
+measured answer to each. **"Se siente muy pesado"** is the rotation budget: at 7.3 m/s the stick
+against the stop makes **+0.477 N·m** against the **+0.810 N·m** the nose wheel carries, **1.70 ×
+short**, so this airframe will not put its nose up at the speed a Ranger does and has to be flown
+off on speed — 23.88 m and **13.02 m/s**, 1.79 × the stall, in the rows above. **"en 3 metros
+aproximadamente"** is the run, and 23.88 m is roughly **8 ×** it. Neither claim is disputed here
+and neither is tuned away: the three candidate causes, and the order his own stopwatch separates
+them in, are at the end of note 6 and in §7.8 — **A11's elevator authority**, **whether the
+published 10 mm low-rate throw is really what he flies**, and **the blown wing this model does not
+have**.
 
 Sources: FMS 1220mm Ranger V2 manual (MAN-G0275) · FMS product page · hobbyzone /
 hobbiesdirect / wheelspin spec sheets · Cessna 152 spec sheets (AOPA, Wikipedia,

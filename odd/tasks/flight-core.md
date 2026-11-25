@@ -993,26 +993,33 @@ modelo y lo dijo así:
   manos fuera **7.97:1**, PASS contra la banda impresa. **7.6** 5.68 → **5.71 m/s**, PASS. **7.7**
   **15.70 m/s** sin cambio, porque la velocidad máxima nivelada es un balance de fuerzas y no de
   momentos: lo que se movió es la posición del elevador que la sostiene. **7.8** despegue 23.88 m,
-  aterrizaje **0.49 m/s a 8.12 m/s** (era 0.44 a 8.34), actitud 6.32° (era 6.07), calle 10.73 m (era
-  11.31), giro de la rueda de nariz 1.51 m sin cambio. Sigue en MISS contra su banda provisional.
-- **Fuera de la superficie de esta unidad, y hay que decirlo.** Cinco archivos que no se pueden tocar
-  desde acá quedan en rojo porque afirman los números viejos, y cada uno con el número nuevo al lado:
-  `tests/scenario/climb.test.ts` (1.48 m/s contra la banda 1.85–1.95, y 14.03 m/s contra 13.3–13.7),
-  `tests/scenario/glide.test.ts` (planeo manos fuera **7.97 : 1** contra la banda 7.2–7.8, y el
-  cociente mejor/manos fuera **1.174** contra > 1.2), `tests/scenario/landing.test.ts` (hundimiento
-  **0.607 m/s** contra < 0.5, actitud derivada a la velocidad de toque **7.29°** contra < 7, y el
-  cociente con flare **0.609** contra < 0.6), `tests/demo.test.ts` (`alt=0.02` en el segundo en que
-  las ruedas se van contra > 0.05) y `tests/unit/ground.test.ts` (la premisa `samples > 300` de un
-  barrido que ahora se va al aire antes: **71**). `tools/sign-off/report.test.ts` repite esas bandas
-  y cae con ellas, más el 7.3 por la lectura por actitud que dejó de adelantarse. `docs/calibration`
-  no se tocó: §7.2, §7.5, §7.8, §8 y la nota A15 —que decía que la línea de empuje pasa por el CG y
-  ya no— necesitan su pasada.
-- **Verificación**: `npx tsc --noEmit` limpio; `npx vitest run` **351/358** con **7 tests rojos en
-  los cinco archivos** enumerados arriba y su causa medida (ninguno es un defecto del modelo: los
-  siete afirman números que esta unidad movió a propósito); `npm run sign-off` imprime la tabla con
-  las filas nuevas y **12/17** en sus duplicados por las mismas bandas viejas; `npm run demo --
+  aterrizaje **0.61 m/s a 7.63 m/s** (era 0.44 a 8.34), actitud 5.85° (era 6.07), calle de
+  aterrizaje **9.44 m** (era 11.31), giro de la rueda de nariz 1.51 m sin cambio. Sigue en MISS
+  contra su banda provisional.
+- **Los seis archivos fuera de la superficie de esta unidad, en una segunda pasada, y qué tenían.**
+  Ninguno estaba en rojo por un defecto del modelo: afirmaban números de antes de T13, y lo que
+  había que mover eran sus **bandas**, que codificaban la física vieja. `tests/scenario/climb.test.ts`
+  (1.48 m/s contra 1.85–1.95, y 14.03 m/s contra 13.3–13.7), `tests/scenario/glide.test.ts` (planeo
+  manos fuera **7.97 : 1** contra 7.2–7.8, y el cociente mejor/manos fuera **1.174** contra > 1.2),
+  `tests/scenario/landing.test.ts` (hundimiento **0.607 m/s** contra < 0.5, actitud derivada a la
+  velocidad de toque **7.29°** contra < 7, y el cociente con flare **0.609** contra < 0.6),
+  `tests/demo.test.ts` (`alt=0.02` en el segundo en que las ruedas se van contra > 0.05),
+  `tests/unit/ground.test.ts` (la premisa `samples > 300` de un barrido que ahora se va al aire
+  antes: **71**) y `tools/sign-off/report.test.ts`, que repite esas bandas y caía con ellas más el
+  7.3 por la lectura por actitud que dejó de adelantarse. Un caso de esa pasada merece decirse: **el
+  duplicado del aterrizaje en el informe tenía escrito a mano el elevador del mejor planeo viejo**,
+  así que habría seguido midiendo una aproximación que el avión ya no vuela; ahora sigue
+  `GLIDE.best.elevator` y no puede separarse de la suite. Con las seis bandas al día la suite queda
+  **358/358** y el informe **17/17**. `docs/calibration` no se tocó en esta unidad —al cerrarla
+  todavía decía que la línea de empuje pasa por el CG— y esa pasada es la unidad del documento:
+  §7.2, §7.5, §7.8, §8 y la nota A15.
+- **Verificación**: `npx tsc --noEmit` limpio; `npx vitest run` **358/358 verdes**, porque el rojo
+  de los seis archivos se cerró en la segunda pasada de arriba sin tocar física (ninguno de los
+  siete tests era un defecto del modelo); `npm run sign-off` imprime la tabla con las filas nuevas y
+  sale **17/17**, con 7.2 y 7.8 en `MISS`; `npm run demo --
   --smoke=20` pasa de `4s wheels=air ias=13.8 alt=0.80` a `3s wheels=air ias=13.1 alt=0.02`, o sea
   se va del piso **un segundo antes**, y termina 33.22 m arriba en vez de 40.49 m porque el ascenso
-  sostenido a fondo bajó de 1.89 a 1.48 m/s. `src/render/**`, `src/app/**`, `tools/**` y `docs/**`
-  sin tocar; el diff son cinco archivos de `src/core`, el `slipstream` del data file, cuatro tests de
-  unidad, el escenario de despegue y este documento.
+  sostenido a fondo bajó de 1.89 a 1.48 m/s. `src/render/**` y `src/app/**` sin tocar; el diff son
+  cuatro archivos de `src/core` (`aircraft`, `forces`, `simulation`, `trim`), el `slipstream` del
+  data file, cinco tests de unidad, cuatro escenarios (`takeoff`, `climb`, `glide`, `landing`),
+  `tests/demo.test.ts`, el informe de sign-off y este documento.
