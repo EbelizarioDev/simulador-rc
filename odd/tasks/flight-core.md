@@ -62,14 +62,17 @@ que el trim no entra todavía.
 | T4 | Integrador 6DOF a paso fijo 1/250 s, determinista, sin reloj de pared en el core | S6 | inline | `e5ad42c` |
 | T5 | Atmósfera: viento constante + ráfagas desde generador sembrado (reproducible) | S7 | inline | `4541c7c` |
 | T6a | Balance de cabeceo completo y punto de recorte: `Cm_α` con la contribución del ala desde el CG publicado contra un centro aerodinámico al 25 % de la MAC, `Cm0` derivado del requisito S9, y `trimPoint(aircraft)` | S9, S6 | worker | `842f5fe` |
-| T6b | Escenarios de calibración contra `docs/calibration/ranger-v2-1220.md` §3: ascenso, pérdida, viraje de 30°, planeo sin motor (el despegue pasa a T6c) | S1, S2, S9 | worker | — |
+| T6b | Escenarios de calibración contra `docs/calibration/ranger-v2-1220.md` §3: ascenso, pérdida, viraje de 30°, planeo sin motor (el despegue pasa a T6c) | S1, S2, S9 | inline | `2f453ed` |
 | T6c | Contacto con el suelo: plano, ruedas y prueba de aterrizaje, para poder medir la rodadura y el despegue | S1, S2 | — | — |
+| T6d | Calibración lateral-direccional conjunta: `Cn_r`, `Cn_β`, `Cl_β`, `Cn_δr` y `Cl_p` como un solo juego, para que un viraje sostenido no derive en 8° de resbalamiento ni la corrección abra una espiral | S1, S2, S6 | — | — |
 | T7 | Telemetría: frame con magnitudes cerradas, ring buffer de 5 s a 100 Hz, replay desde un script de entradas | S6 | inline | — |
 | T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | inline | — |
 
 Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → T8. T6a va antes de T6b
 porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
-modelo. All inline: each task depends on
+modelo. T6c y T6d no bloquean la cadena: T6c espera el modelo de suelo y T6d espera las
+mediciones del dueño (§7 del documento de calibración) para no calibrar contra una
+tolerancia inventada. All inline: each task depends on
 the previous one, so there are no independent units to delegate.
 
 T3b was not in the original plan: assembling the moments for T4 needs the derivative set, and
@@ -233,3 +236,50 @@ corren en vacío (`density: 0`), que es la forma de aislar el esquema numérico 
   hover" ⇒ T/W < 1). Derivados actualizados: carga alar 4,29 kg/m², pérdida 7,27 m/s,
   empuje estático 9,9 N. Los milímetros se guardan como publicados y el ángulo de
   deflexión se **deriva** de una cuerda de superficie estimada.
+
+**T6b → `2f453ed`**: cuatro escenarios en `tests/scenario/`, en aire quieto desde el estado de
+recorte. La sesión anterior los había dejado como *probes* que sólo imprimían números (12 tests
+verdes pero sin comparar nada); ahora cada uno afirma lo que mide, y el documento de calibración
+gana §8 con la tabla logrado-contra-objetivo. 182 tests verdes, `tsc --noEmit` limpio.
+
+Medido, contra los objetivos de §3:
+
+- **Recorte manos fuera (S9)**: 0.00000 m y velocidad constante al quinto decimal en 30 s al
+  50 %. Cumple.
+- **Ascenso a fondo**: 1.89 m/s a 13.47 m/s contra un objetivo de 6–9 m/s. El test no afirma el
+  número solo: afirma la identidad de potencia excedente `(T − D)·V/W`, que da 1.89. En el
+  ascenso estabilizado el motor entrega 2.91 N, el arrastre a lo largo de la trayectoria es
+  1.41 N y el sobrante son 1.50 N. Para subir 6 m/s haría falta que la hélice sostuviera 6.1 N a
+  13.5 m/s, casi su empuje estático al 70 % de la velocidad de paso. O el objetivo se calculó
+  desde T/W sin contabilidad de potencia, o A12 es demasiado pesimista con la descarga lineal.
+  Lo separa el cronómetro del dueño, no otra corrida del simulador.
+- **Planeo**: 9.37 : 1 con 0.95 m/s de descenso a 8.97 m/s, contra 9 ± 1.5 y ~1.0 m/s a ~9 m/s.
+  Cumple. **La medición honesta exige barrer el elevador**: manos fuera en la actitud de recorte
+  el avión planea 7.48 : 1 a 13.5 m/s, que es peor que el ala que tiene. El escenario barre siete
+  posiciones y se queda con la mejor, y además verifica que empeora para los dos lados.
+- **Pérdida a motor corto**: el ala llega al techo de sustentación a 5.68 m/s, **por debajo** de
+  los 7.27 m/s derivados para 1 g. No es un defecto: un tirón a fondo rota el morro más rápido de
+  lo que la trayectoria se hunde, así que el ala llega a `CL_max` mientras el avión todavía se
+  desacelera en descenso. El test afirma la relación (cruce por debajo del 1 g, α en el techo,
+  morro abajo 0.2 s después) en vez de la igualdad, porque un tirón brusco y una desaceleración
+  lenta llegan al mismo `CL_max` a velocidades distintas y los dos están bien.
+- **Alabeo a crucero**: 61.5 °/s medios hasta 30° de banco, 67 °/s sostenidos, contra 90–130 °/s.
+  No cumple, 30 % abajo. La cadena es visible: `Cl_δa` 0.166/rad con el alerón de 8 mm que el
+  dueño vuela, `Cl_p` −0.45, 1.20 rad/s de régimen estable en la velocidad de recorte.
+- **Viraje de 30° a crucero**: 39.4 m de radio donde el banco implica 30.3 m, con **7.9° de
+  resbalamiento**. No cumple. La causa está medida, no supuesta: `yawDampingPerRad` −0.6 es diez
+  veces `cnBetaPerRad` 0.06, así que un viraje sostenido necesita resbalar para equilibrar el
+  amortiguamiento de guiñada, y la autoridad del timón (0.45 de efectividad sobre 15 mm) no
+  alcanza para reemplazar ese equilibrio. Bajando Cn_r a −0.12 el resbalamiento desaparece (0.7°
+  medidos) **pero el avión entra en espiral**: de 30° a 75° de banco con 115 m perdidos en diez
+  segundos, porque `clBetaPerRad` −0.05 es demasiado débil para el efecto diédrico de un ala alta.
+
+De ahí sale **T6d**, no un cambio de dato de una línea: la corrección que quita el resbalamiento es
+la que abre la espiral, así que `Cn_r`, `Cn_β`, `Cl_β`, `Cn_δr` y `Cl_p` se calibran como un solo
+juego, contra tres cosas a la vez — velocidad de alabeo, radio de viraje y ausencia de espiral.
+Queda anotado como A16, y §7 del documento de calibración pide los tres números que el dueño puede
+medir con cronómetro: ascenso a 100 m, vuelta de alerón completa y el resbalamiento en un viraje.
+
+Sigue sin medirse la **velocidad tope en vuelo nivelado** (~17 m/s objetivo): el escenario de
+ascenso da la velocidad de ascenso, no la máxima nivelada, y ésa necesita un barrido de elevador
+sosteniendo altura, como el de planeo. Queda como pendiente de T6b sin cerrar, anotado en §8.
