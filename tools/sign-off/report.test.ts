@@ -29,9 +29,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { dragForce, liftForce } from '../../src/core/aero';
-import { pitchSpeed } from '../../src/core/aircraft';
+import { pitchSpeed, wheelbase } from '../../src/core/aircraft';
 import { thrustForce } from '../../src/core/forces';
-import { quatConjugate, quatMultiply, type Quat } from '../../src/core/frames';
+import { quatConjugate, quatMultiply, vec3, type Quat } from '../../src/core/frames';
 import { G, SEA_LEVEL_DENSITY } from '../../src/core/units';
 import {
   STEPS_PER_SECOND,
@@ -45,9 +45,12 @@ import {
   coordinatedRadiusM,
   derivedStallSpeedMs,
   fly,
+  groundedState,
   headingOf,
   loadAircraft,
+  lowestClearance,
   mean,
+  pitchOf,
   sideslipOf,
   trimmedState,
   trimOf,
@@ -590,6 +593,229 @@ const CEILING_ALPHA = ceilingAlpha(aircraft);
 const STALL_G_SPEED = derivedStallSpeedMs(aircraft);
 
 // ---------------------------------------------------------------------------
+// 7.8 Takeoff run, rotation, nosewheel authority, and the landing
+// ---------------------------------------------------------------------------
+
+/**
+ * The strip rows, repeated here the way every other row is: the same airframe,
+ * the same sticks and the same readings as `tests/scenario/takeoff.test.ts`,
+ * `landing.test.ts` and `rollout.test.ts`, flown again so the table prints what
+ * the model does now. The agreement tests at the bottom check each number against
+ * the window the real scenario asserts.
+ *
+ * Bands: §3 has no target for anything on the strip, so all of them are derived
+ * here from the parts §3 and §4 do state — the lift-off speed from the stall speed
+ * and a stated multiple, the run from §4's thrust against mass, rolling
+ * resistance and drag, the attitude from the lift curve, the touchdown sink from
+ * §3's own best-glide sink, and the turn radius from the gear's geometry. They are
+ * provisional, invented to calibrate against, and the table marks them `prov.`
+ * for exactly that reason: the owner's §7.8 measurement replaces them.
+ */
+
+/** Degrees per radian, for the attitudes the strip is read in. */
+const DEG = 180 / Math.PI;
+/** The multiple of the 1 g stall speed a trainer rotates out at: see takeoff.test.ts. */
+const LIFTOFF_MULTIPLE_MIN = 1.15;
+const LIFTOFF_MULTIPLE_MAX = 1.25;
+const LIFTOFF_SPEED_MIN_MS = LIFTOFF_MULTIPLE_MIN * STALL_G_SPEED;
+const LIFTOFF_SPEED_MAX_MS = LIFTOFF_MULTIPLE_MAX * STALL_G_SPEED;
+/** The pilot's rotation: pull at the bottom of the band and hold half the elevator. */
+const ROTATION_ELEVATOR = 0.5;
+const LIFTOFF_CLEARANCE_M = 0.001;
+/** The flare: elevator to 0.85 at one metre above the strip. */
+const FLARE_HEIGHT_M = 1;
+const FLARE_ELEVATOR = 0.85;
+
+/** The weight and the rolling resistance, from the gear's own data, newtons. */
+const WEIGHT_N = aircraft.mass.allUpMass * G;
+const ROLLING_RESISTANCE_N = aircraft.gear.rollingResistanceCoefficient * WEIGHT_N;
+
+/** Acceleration along the strip at `speedMs`, m/s^2: §4's thrust less resistance and drag. */
+function groundAcceleration(speedMs: number): number {
+  return (
+    (thrustForce(aircraft, 1, speedMs) - ROLLING_RESISTANCE_N - dragForce(aircraft, 0, speedMs)) /
+    aircraft.mass.allUpMass
+  );
+}
+
+/** `∫ v dv / a(v)`: the ground run §4's thrust against mass predicts, metres. */
+function derivedGroundRunM(speedMs: number): number {
+  const intervals = 2000;
+  let distance = 0;
+  for (let index = 0; index < intervals; index += 1) {
+    const low = (speedMs * index) / intervals;
+    const high = (speedMs * (index + 1)) / intervals;
+    const middle = (low + high) / 2;
+    distance += (middle / groundAcceleration(middle)) * (high - low);
+  }
+  return distance;
+}
+
+/** The attitude at which the wing carries the weight at `speedMs`, degrees. */
+function attitudeCarryingWeightDeg(speedMs: number): number {
+  const liftCoef =
+    WEIGHT_N / (0.5 * SEA_LEVEL_DENSITY * aircraft.geometry.wingArea * speedMs * speedMs);
+  return ((liftCoef - aircraft.lift.cl0) / aircraft.lift.clAlphaPerRad) * DEG;
+}
+
+interface Takeoff {
+  readonly distanceM: number;
+  readonly timeS: number;
+  readonly speedMs: number;
+  readonly pitchDeg: number;
+  readonly climbRate5sMs: number;
+}
+
+/** Full throttle from rest, elevator neutral until rotation, then half up, held five seconds. */
+function measureTakeoff(): Takeoff {
+  let liftOffIndex = -1;
+  let distanceM = 0;
+  let speedMs = 0;
+  let pitchDeg = 0;
+  let climbRate5sMs = Number.NaN;
+
+  fly(
+    aircraft,
+    groundedState(aircraft),
+    (_index, current) =>
+      controls({
+        throttle: 1,
+        elevator: airspeed(current) >= LIFTOFF_SPEED_MIN_MS ? ROTATION_ELEVATOR : 0,
+      }),
+    30,
+    (index, current) => {
+      if (liftOffIndex < 0 && lowestClearance(aircraft, current) > LIFTOFF_CLEARANCE_M) {
+        liftOffIndex = index;
+        distanceM = current.position.x;
+        speedMs = airspeed(current);
+        pitchDeg = pitchOf(current) * DEG;
+      }
+      if (liftOffIndex > 0 && index === liftOffIndex + 5 * STEPS_PER_SECOND) {
+        climbRate5sMs = climbRateOf(current);
+      }
+    },
+  );
+
+  return {
+    distanceM,
+    timeS: liftOffIndex / STEPS_PER_SECOND,
+    speedMs,
+    pitchDeg,
+    climbRate5sMs,
+  };
+}
+
+interface Landing {
+  readonly sinkMs: number;
+  readonly speedMs: number;
+  readonly pitchDeg: number;
+  readonly rolloutM: number;
+}
+
+/** Best-glide approach with the throttle cut, flare at one metre, brakes at touchdown. */
+function measureLanding(): Landing {
+  const approachStick = controls({ throttle: 0, elevator: 0.7 });
+  let state = { ...trimmedState(aircraft), position: vec3(0, 0, -55) };
+  state = fly(aircraft, state, () => approachStick, 25);
+  while (-state.position.z - 0.133 > FLARE_HEIGHT_M) {
+    state = fly(aircraft, state, () => approachStick, 0.2);
+  }
+
+  let touchdown = state;
+  for (let index = 1; index <= 200 * STEPS_PER_SECOND; index += 1) {
+    touchdown = state;
+    state = fly(
+      aircraft,
+      state,
+      () => controls({ throttle: 0, elevator: FLARE_ELEVATOR }),
+      1 / STEPS_PER_SECOND,
+    );
+    if (lowestClearance(aircraft, state) < 1e-4) {
+      break;
+    }
+  }
+
+  const touchdownX = state.position.x;
+  for (let slice = 0; slice < 60 && airspeed(state) >= 0.02; slice += 1) {
+    state = fly(aircraft, state, () => controls(), 0.5, undefined, 1);
+  }
+
+  return {
+    sinkMs: -climbRateOf(touchdown),
+    speedMs: airspeed(touchdown),
+    pitchDeg: pitchOf(touchdown) * DEG,
+    rolloutM: state.position.x - touchdownX,
+  };
+}
+
+interface Nosewheel {
+  /** Radius of the CG path at walking pace with full pedal, metres. */
+  readonly radiusM: number;
+  /** The pedal that corrects a stated 0.2 m / 3 degree entry at taxi speed. */
+  readonly pedalAtTaxi: number;
+  /** The same at 8 m/s. */
+  readonly pedalAtSpeed: number;
+}
+
+/** The pedal loop and the full-pedal turn, exactly as `tests/scenario/rollout.test.ts` flies them. */
+function measureNosewheel(): Nosewheel {
+  const clampTo = (value: number, limit: number): number =>
+    Math.min(limit, Math.max(-limit, value));
+  const correction = (speedMs: number): number => {
+    const entry = (3 * Math.PI) / 180;
+    let state = groundedState(aircraft, speedMs);
+    state = {
+      ...state,
+      position: vec3(0, 0.2, state.position.z),
+      velocity: vec3(speedMs * Math.cos(entry), speedMs * Math.sin(entry), 0),
+      attitude: { w: Math.cos(entry / 2), x: 0, y: 0, z: Math.sin(entry / 2) },
+    };
+    let peak = 0;
+    for (let index = 0; index < 8 * STEPS_PER_SECOND; index += 1) {
+      const offset = state.position.y;
+      const heading = wrapAngle(headingOf(state));
+      const pedal = clampTo(-(2 * offset + 1.5 * heading + 0.3 * state.rates.z), 1);
+      peak = Math.max(peak, Math.abs(pedal));
+      state = fly(
+        aircraft,
+        state,
+        () => controls({ throttle: 0, rudder: pedal }),
+        1 / STEPS_PER_SECOND,
+      );
+    }
+    return peak;
+  };
+
+  const speedMs = 1.5;
+  let state = groundedState(aircraft, speedMs);
+  const hold = (): number => clampTo(0.4 + 1.2 * (speedMs - airspeed(state)), 1);
+  for (let index = 0; index < 2 * STEPS_PER_SECOND; index += 1) {
+    state = fly(aircraft, state, () => controls({ throttle: hold(), rudder: 1 }), 1 / STEPS_PER_SECOND);
+  }
+  let yaw = 0;
+  let speed = 0;
+  let previous = headingOf(state);
+  const measureSteps = 2 * STEPS_PER_SECOND;
+  for (let index = 0; index < measureSteps; index += 1) {
+    state = fly(aircraft, state, () => controls({ throttle: hold(), rudder: 1 }), 1 / STEPS_PER_SECOND);
+    const heading = headingOf(state);
+    yaw += wrapAngle(heading - previous);
+    speed += airspeed(state);
+    previous = heading;
+  }
+  const yawRate = yaw / measureSteps / (1 / STEPS_PER_SECOND);
+
+  return {
+    radiusM: speed / measureSteps / Math.abs(yawRate),
+    pedalAtTaxi: correction(3),
+    pedalAtSpeed: correction(8),
+  };
+}
+
+/** The linkage's own radius: `wheelbase / tan(steer limit)`, metres. */
+const KINEMATIC_TURN_RADIUS_M = wheelbase(aircraft) / Math.tan(aircraft.gear.steeringLimitRad);
+
+// ---------------------------------------------------------------------------
 // The measurements, flown once on load: every table row reads these.
 // ---------------------------------------------------------------------------
 
@@ -602,6 +828,27 @@ const GLIDE = measureGlide();
 const STALL = measureStall(1);
 const GLIDE_CENTRED = measureStall(0);
 const MAX_SPEED = measureMaxLevelSpeed();
+const TAKEOFF = measureTakeoff();
+const LANDING = measureLanding();
+const NOSEWHEEL = measureNosewheel();
+
+/** The ground-run band §4 predicts for the derived lift-off band, metres. */
+const DERIVED_RUN_MIN_M = derivedGroundRunM(LIFTOFF_SPEED_MIN_MS);
+const DERIVED_RUN_MAX_M = derivedGroundRunM(LIFTOFF_SPEED_MAX_MS);
+/** The attitude the same band implies, degrees: higher at the slow end. */
+const DERIVED_ATTITUDE_MIN_DEG = attitudeCarryingWeightDeg(LIFTOFF_SPEED_MAX_MS);
+const DERIVED_ATTITUDE_MAX_DEG = attitudeCarryingWeightDeg(LIFTOFF_SPEED_MIN_MS);
+/** The linkage's radius band: the geometry plus or minus five per cent. */
+const DERIVED_TURN_MIN_M = 0.95 * KINEMATIC_TURN_RADIUS_M;
+const DERIVED_TURN_MAX_M = 1.05 * KINEMATIC_TURN_RADIUS_M;
+/** The touchdown sink band: no more than §3's own sink at best glide. */
+const DERIVED_SINK_MAX_MS = 1;
+
+/** A band as the table reads it: two rounded ends and the unit, no space before a degree sign. */
+function bandOf(low: number, high: number, unit: string, digits = 1): string {
+  const gap = unit.startsWith('°') ? '' : ' ';
+  return `${fixed(low, digits)}–${fixed(high, digits)}${gap}${unit}`;
+}
 
 
 // ---------------------------------------------------------------------------
@@ -709,10 +956,21 @@ const ROWS: readonly Row[] = [
   },
   {
     id: '7.8',
-    manoeuvre: 'Despegue, rotación, rueda de nariz',
-    model: 'NOT MEASURABLE YET — takeoff needs the ground model (T6c)',
-    band: '—',
-    verdict: '—',
+    manoeuvre: 'Despegue, rotación, rueda de nariz, aterrizaje',
+    model:
+      `despegue ${fixed(TAKEOFF.distanceM, 1)} m, ${fixed(TAKEOFF.timeS, 2)} s, ${fixed(TAKEOFF.speedMs, 2)} m/s, ${fixed(TAKEOFF.pitchDeg, 2)}°, +${fixed(TAKEOFF.climbRate5sMs, 2)} m/s a 5 s` +
+      ` · aterrizaje ${fixed(LANDING.sinkMs, 2)} m/s a ${fixed(LANDING.speedMs, 2)} m/s, ${fixed(LANDING.pitchDeg, 2)}°, ${fixed(LANDING.rolloutM, 2)} m` +
+      ` · giro ${fixed(NOSEWHEEL.radiusM, 2)} m, pedal ${fixed(NOSEWHEEL.pedalAtTaxi, 2)} / ${fixed(NOSEWHEEL.pedalAtSpeed, 2)}`,
+    band:
+      `despegue ${bandOf(DERIVED_RUN_MIN_M, DERIVED_RUN_MAX_M, 'm')}, ${bandOf(LIFTOFF_SPEED_MIN_MS, LIFTOFF_SPEED_MAX_MS, 'm/s', 2)}, ${bandOf(DERIVED_ATTITUDE_MIN_DEG, DERIVED_ATTITUDE_MAX_DEG, '°')}` +
+      ` · aterrizaje 0–${fixed(DERIVED_SINK_MAX_MS, 1)} m/s · giro ${bandOf(DERIVED_TURN_MIN_M, DERIVED_TURN_MAX_M, 'm', 2)} ${PROVISIONAL}`,
+    verdict: verdictOf(
+      inside(TAKEOFF.distanceM, DERIVED_RUN_MIN_M, DERIVED_RUN_MAX_M) &&
+        inside(TAKEOFF.speedMs, LIFTOFF_SPEED_MIN_MS, LIFTOFF_SPEED_MAX_MS) &&
+        inside(TAKEOFF.pitchDeg, DERIVED_ATTITUDE_MIN_DEG, DERIVED_ATTITUDE_MAX_DEG) &&
+        inside(LANDING.sinkMs, 0, DERIVED_SINK_MAX_MS) &&
+        inside(NOSEWHEEL.radiusM, DERIVED_TURN_MIN_M, DERIVED_TURN_MAX_M),
+    ),
   },
 ];
 
@@ -789,7 +1047,14 @@ function reportText(): string {
     `y ahí la extracción de Euler deja de medir un alabeo —dice 360° con ${fixed(ROLL.bodyRollAtAttitude360Deg, 0)}° de vuelo real—.`,
     'PASS/MISS compara el número medido con la banda que §7 declara, no con el avión: contra el',
     'avión compara el dueño, con las mediciones de §7.',
-    '7.8 no se mide: v1 no tiene contacto con el suelo ni ruedas, y eso es T6c.',
+    'ASUMIDO — provisional, no medido: como §3 no tiene objetivo de pista, la banda de 7.8 se deriva y',
+    'se marca. Carrera 6.1–7.6 m: §4, empuje estático 0.93 W descargando lineal hasta la velocidad de',
+    'paso, contra masa, resistencia a la rodadura 0.03 W y arrastre a alfa cero, integrado hasta la',
+    'velocidad de despegue derivada. Esa velocidad 8.4–9.1 m/s es 1.15–1.25 × la pérdida de §3 (CL 0.98–0.83',
+    'de CL_max), y la actitud 7.4–9.3° es la curva de sustentación a esas velocidades. Aterrizaje 0–1.0 m/s:',
+    'el hundimiento máximo es el de §3 en mejor planeo, porque un flare que hunde más no frenó nada.',
+    'Giro 1.43–1.58 m: batalla / tan(20°) de la geometría del tren, ±5 %. Ninguna de estas bandas es una',
+    'medición del Ranger del dueño, y por eso 7.8 va con prov.: su §7.8 es el que las reemplaza.',
     'Un MISS no es un fallo del comando: esto es un informe, sale con 0, y el MISS es la',
     'información que el dueño lleva al campo.',
   ];
@@ -806,7 +1071,7 @@ describe('sign-off report', () => {
     expect(ROWS).toHaveLength(8);
   });
 
-  it('covers 7.1 to 7.8 in order, with 7.8 unmeasurable and the provisional rows marked', () => {
+  it('covers 7.1 to 7.8 in order, with 7.8 measured from the strip and the provisional rows marked', () => {
     expect(ROWS.map((row) => row.id)).toEqual([
       '7.1',
       '7.2',
@@ -817,15 +1082,19 @@ describe('sign-off report', () => {
       '7.7',
       '7.8',
     ]);
-    expect(ROWS[7]?.model).toBe(
-      'NOT MEASURABLE YET — takeoff needs the ground model (T6c)',
-    );
-    expect(ROWS[7]?.verdict).toBe('—');
-    for (const id of ['7.3', '7.4']) {
+    // 7.8 is no longer a placeholder: it prints numbers this run produced, from
+    // the same harness, and it carries its derived-band marker.
+    expect(ROWS[7]?.model).not.toContain('NOT MEASURABLE');
+    expect(ROWS[7]?.model).toContain('despegue');
+    expect(ROWS[7]?.model).toContain('aterrizaje');
+    expect(ROWS[7]?.model).toContain(fixed(TAKEOFF.distanceM, 1));
+    expect(ROWS[7]?.band).toContain('prov.');
+    expect(ROWS[7]?.verdict).not.toBe('—');
+    for (const id of ['7.3', '7.4', '7.8']) {
       expect(ROWS.find((row) => row.id === id)?.band).toContain('prov.');
     }
-    // Every other row carries a number this run produced, not prose from §7.
-    for (const row of ROWS.slice(0, 7)) {
+    // Every row carries a number this run produced, not prose from §7.
+    for (const row of ROWS) {
       expect(row.verdict).not.toBe('—');
     }
   });
@@ -955,6 +1224,58 @@ describe('sign-off report', () => {
     expect(MAX_SPEED.pushed.climbRateMs).toBeLessThan(-0.5);
     expect(MAX_SPEED.level.airspeedMs).toBeLessThan(pitchSpeed(aircraft));
     expect(thrustForce(aircraft, 1, 17)).toBeLessThan(0.6 * levelDragAt(17));
+  });
+
+  it('agrees with the suite: 7.8 the takeoff run and rotation `tests/scenario/takeoff.test.ts` measures', () => {
+    expect(TAKEOFF.distanceM).toBeGreaterThan(25);
+    expect(TAKEOFF.distanceM).toBeLessThan(30);
+    expect(TAKEOFF.timeS).toBeGreaterThan(3);
+    expect(TAKEOFF.timeS).toBeLessThan(3.4);
+    expect(TAKEOFF.speedMs).toBeGreaterThan(13.2);
+    expect(TAKEOFF.speedMs).toBeLessThan(13.7);
+    expect(TAKEOFF.pitchDeg).toBeGreaterThan(3.4);
+    expect(TAKEOFF.pitchDeg).toBeLessThan(3.9);
+    expect(TAKEOFF.climbRate5sMs).toBeGreaterThan(0);
+    expect(TAKEOFF.climbRate5sMs).toBeLessThan(TAKEOFF.speedMs);
+    // The row's MISS: the airframe leaves the strip above the derived band, so
+    // the verdict is MISS while the landing and the nosewheel row are inside
+    // theirs.— the row is one verdict over five numbers, and one MISS is enough.
+    expect(TAKEOFF.speedMs).toBeGreaterThan(LIFTOFF_SPEED_MAX_MS);
+    expect(ROWS[7]?.verdict).toBe('MISS');
+    expect(ROWS[7]?.band).toBe(
+      `despegue ${bandOf(DERIVED_RUN_MIN_M, DERIVED_RUN_MAX_M, 'm')}, ${bandOf(LIFTOFF_SPEED_MIN_MS, LIFTOFF_SPEED_MAX_MS, 'm/s', 2)}, ${bandOf(DERIVED_ATTITUDE_MIN_DEG, DERIVED_ATTITUDE_MAX_DEG, '°')}` +
+        ` · aterrizaje 0–${fixed(DERIVED_SINK_MAX_MS, 1)} m/s · giro ${bandOf(DERIVED_TURN_MIN_M, DERIVED_TURN_MAX_M, 'm', 2)} ${PROVISIONAL}`,
+    );
+  });
+
+  it('agrees with the suite: 7.8 the landing `tests/scenario/landing.test.ts` measures', () => {
+    expect(LANDING.sinkMs).toBeGreaterThan(0.4);
+    expect(LANDING.sinkMs).toBeLessThan(0.5);
+    expect(LANDING.sinkMs).toBeLessThan(DERIVED_SINK_MAX_MS);
+    expect(LANDING.speedMs).toBeGreaterThan(8.2);
+    expect(LANDING.speedMs).toBeLessThan(8.4);
+    expect(LANDING.speedMs).toBeGreaterThan(STALL_G_SPEED);
+    expect(LANDING.pitchDeg).toBeGreaterThan(5);
+    expect(LANDING.pitchDeg).toBeLessThan(7);
+    // The rollout scales with the square of the touchdown speed from the
+    // contact-level 5.968 m stop, which the landing scenario asserts against.
+    const scaled = 5.968 * (LANDING.speedMs / 6) ** 2;
+    expect(LANDING.rolloutM / scaled).toBeGreaterThan(0.95);
+    expect(LANDING.rolloutM / scaled).toBeLessThan(1.05);
+  });
+
+  it('agrees with the suite: 7.8 the nosewheel authority `tests/scenario/rollout.test.ts` measures', () => {
+    // The linkage's own radius, within a per cent: the geometry is the limit at
+    // walking pace, not the rubber.
+    expect(NOSEWHEEL.radiusM / KINEMATIC_TURN_RADIUS_M).toBeGreaterThan(0.99);
+    expect(NOSEWHEEL.radiusM / KINEMATIC_TURN_RADIUS_M).toBeLessThan(1.05);
+    // The pedal that corrects the same 0.2 m / 3° entry: half the travel at taxi
+    // speed, a little more at 8 m/s, less than the linkage's stop either way.
+    for (const pedal of [NOSEWHEEL.pedalAtTaxi, NOSEWHEEL.pedalAtSpeed]) {
+      expect(pedal).toBeGreaterThan(0.4);
+      expect(pedal).toBeLessThan(0.6);
+      expect(pedal).toBeLessThan(1);
+    }
   });
 });
 

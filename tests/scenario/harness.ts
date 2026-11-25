@@ -1,14 +1,17 @@
 /**
  * Shared scaffolding for the calibration scenarios in this directory.
  *
- * Measurement helpers only: the airframe, the trim state every scenario starts
- * from, and kinematic readings of a `FlightState`. Nothing here steers the
- * aircraft — a scenario scripts the sticks itself, and nothing here reaches into
- * the core beyond its public functions and the state it returns.
+ * Measurement helpers only: the airframe, the trim state every flight scenario
+ * starts from, the rest state every strip scenario starts from, and kinematic
+ * readings of a `FlightState`. Nothing here steers the aircraft — a scenario
+ * scripts the sticks itself, and nothing here reaches into the core beyond its
+ * public functions and the state it returns.
  *
  * Every scenario flies the same way: `fly` steps the core at its own fixed step
  * in still air, `STILL_AIR`, so a number belongs to the airframe and to the
- * sticks and to nothing else. The targets these numbers are compared against
+ * sticks and to nothing else. The strip scenarios start from `groundedState`
+ * instead of `trimmedState`, because a takeoff begins at rest on the wheels with
+ * no flight path to be trimmed to. The targets these numbers are compared against
  * live in `docs/calibration/ranger-v2-1220.md` §3, and the achieved-versus-target
  * table is §8 of the same document: a scenario that changes its numbers must
  * change that table or explain why not.
@@ -24,6 +27,7 @@ import {
   type ControlInputs,
 } from '../../src/core/forces';
 import {
+  FORWARD,
   angleOfAttack,
   magnitude,
   quatFromAxisAngle,
@@ -33,6 +37,12 @@ import {
   sideslipAngle,
   vec3,
 } from '../../src/core/frames';
+import {
+  WHEEL_IDS,
+  clearances,
+  restHeight,
+  type WheelId,
+} from '../../src/core/ground';
 import { FIXED_STEP_SECONDS, initialState, step, type FlightState } from '../../src/core/simulation';
 import { trimPoint, type TrimPoint } from '../../src/core/trim';
 import { G, SEA_LEVEL_DENSITY } from '../../src/core/units';
@@ -58,6 +68,49 @@ export function trimOf(aircraft: Aircraft): TrimPoint {
 /** A control state, with the sticks centred and the throttle closed by default. */
 export function controls(overrides: Partial<ControlInputs> = {}): ControlInputs {
   return { ...NEUTRAL_CONTROLS, ...overrides };
+}
+
+/**
+ * Sitting on its wheels, level and pointing down the strip, at `speedMs` forward.
+ *
+ * The ground scenarios start here and not from the trim state: a takeoff begins
+ * at rest on the strip and a rollout at taxi speed, and neither has a flight
+ * path to be trimmed to. The CG sits at the gear's own rest height, so all three
+ * wheels are on the plane at step zero — the state a real ramp leaves the
+ * airframe in.
+ *
+ * The thrust the motor is already making is the one its own model gives at this
+ * speed and throttle, so a taxi is not a step change followed by a lag unless
+ * the scenario commands one.
+ */
+export function groundedState(
+  aircraft: Aircraft,
+  speedMs = 0,
+  throttle = 0,
+): FlightState {
+  return initialState({
+    position: vec3(0, 0, -restHeight(aircraft)),
+    velocity: vec3(speedMs, 0, 0),
+    thrust: thrustForce(aircraft, throttle, speedMs),
+  });
+}
+
+/** Height of each contact point above the plane, metres; negative means below it. */
+export function wheelClearances(
+  aircraft: Aircraft,
+  state: FlightState,
+): Record<WheelId, number> {
+  return clearances(aircraft, state);
+}
+
+/**
+ * Height of the nearest wheel above the plane, metres. Zero means touching and
+ * anything above it means flying: the one observable that says whether the
+ * airframe is on the wheels, rather than an assumption about the model.
+ */
+export function lowestClearance(aircraft: Aircraft, state: FlightState): number {
+  const heights = clearances(aircraft, state);
+  return Math.min(...WHEEL_IDS.map((id) => heights[id]));
 }
 
 /**
@@ -120,6 +173,11 @@ export function bankedCruiseState(
  * calling `onStep` after every integration step so a scenario can sample the
  * flight. The stick is a function of the step index and the state, so a scenario
  * can hold a surface still or change it when the flight reaches a condition.
+ *
+ * `brakes` is the wheel brake the ground scenarios hold, 0 = rolling free and 1
+ * = full pedal. It sits after `onStep` because it is not on the pilot's stick —
+ * an RC transmitter has no brake channel — so a flight passes nothing and a
+ * rollout passes both.
  */
 export function fly(
   aircraft: Aircraft,
@@ -127,11 +185,12 @@ export function fly(
   stick: (index: number, state: FlightState) => ControlInputs,
   seconds: number,
   onStep?: (index: number, state: FlightState) => void,
+  brakes = 0,
 ): FlightState {
   let current = state;
   const steps = Math.round(seconds * STEPS_PER_SECOND);
   for (let index = 1; index <= steps; index += 1) {
-    current = step(aircraft, current, stick(index, current), STILL_AIR);
+    current = step(aircraft, current, stick(index, current), STILL_AIR, brakes);
     onStep?.(index, current);
   }
   return current;
@@ -155,6 +214,27 @@ export function sideslipOf(state: FlightState): number {
 /** Climb rate in m/s, positive up. The world frame is NED, so +Z is down. */
 export function climbRateOf(state: FlightState): number {
   return -state.velocity.z;
+}
+
+/**
+ * Pitch attitude in radians, nose up positive.
+ *
+ * Read off the nose direction in world axes — `asin` of its downward component —
+ * so it is the angle a pilot sees between the nose and the horizon. It stays
+ * well-behaved through the attitudes a takeoff and a landing pass through, which
+ * the Z-Y-X Euler extraction does not far past 45°.
+ */
+export function pitchOf(state: FlightState): number {
+  const nose = rotateBodyToWorld(state.attitude, FORWARD);
+  return Math.asin(Math.min(1, Math.max(-1, -nose.z)));
+}
+
+/**
+ * Height of the CG above the plane with the airframe on its wheels, metres: the
+ * zero a landing is judged from, and the same reference the gear is built on.
+ */
+export function restHeightOf(aircraft: Aircraft): number {
+  return restHeight(aircraft);
 }
 
 /** Horizontal ground speed in m/s. */

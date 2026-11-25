@@ -9,6 +9,7 @@ import {
   type ControlInputs,
 } from '../../src/core/forces';
 import { quatFromAxisAngle, vec3 } from '../../src/core/frames';
+import { WHEEL_IDS, clearances } from '../../src/core/ground';
 import { initialState, type FlightState } from '../../src/core/simulation';
 import { trimPoint, type TrimPoint } from '../../src/core/trim';
 import {
@@ -22,6 +23,31 @@ import {
   type InputScript,
   type InputScriptEntry,
 } from '../../src/sim/replay';
+
+/**
+ * The CPU budget for a ten-minute replay spent on the wheels, milliseconds.
+ *
+ * R3-002 from the T6c slice-1 review: nothing proved that a replay which spends
+ * its time grounded stays inside a budget, and the air budget of 3,000 ms cannot
+ * cover it — a step with wheels costs 27-33 us against 1.1-1.3 us in the air,
+ * because the contact solver sweeps three coupled contacts thirty times. This
+ * budget is measured and then stated, not inherited from the air case.
+ *
+ * Measured on this host, three runs of the test below **alone**: **6,620 / 7,375 /
+ * 7,270 ms** of CPU — 44-49 us per grounded step, against 0.35 s for the same
+ * 150,000 steps in the air. With the whole suite running beside it in the same
+ * process the same replay read **10,305 ms**, which is the number the budget has
+ * to survive, because `process.cpuUsage()` counts the work the process did and
+ * not the work this replay did (T10's documented limit).
+ *
+ * The budget is **18,000 ms**: 1.7x the worst reading observed and 2.4x the
+ * solo cost. It is not the air case's 3,000 ms, which would fail a correct
+ * implementation every time. What it catches is the regression this task is
+ * about: a step that loses the airborne rejection, or that puts per-step derived
+ * work back, costs 2-3x more and crosses it — and it fails outright at the T7
+ * cost, which was 36.7 us of *air* work per step on top of the wheels.
+ */
+const GROUNDED_BUDGET_MS = 18_000;
 
 const RAW = readFileSync(
   new URL('../../src/data/aircraft/ranger-v2-1220.json', import.meta.url),
@@ -259,6 +285,98 @@ describe('replay from an input script', () => {
     },
     30_000,
   );
+});
+
+/**
+ * A ten-minute taxi, as an input script: throttle pulses that keep the airframe
+ * rolling at a few metres per second, and the pedal weaving it down the strip.
+ *
+ * Nothing brakes — a replay has no brake channel — so the pulse has to be short
+ * enough that the airframe never reaches the speed at which the wing lifts it
+ * off the strip: accelerate for a second and a half, coast for eight and a half,
+ * and the same cycle for ten minutes. The test proves the airframe stayed
+ * grounded instead of trusting the cycle: every sample's wheels are at the
+ * plane.
+ */
+function taxiScript(aircraft: Aircraft): InputScript {
+  const entries: InputScriptEntry[] = [];
+  for (let start = 0; start < 600; start += 10) {
+    entries.push({
+      atSeconds: start,
+      controls: { ...NEUTRAL_CONTROLS, throttle: 0.35, rudder: 0.2 },
+    });
+    entries.push({
+      atSeconds: start + 1.5,
+      controls: { ...NEUTRAL_CONTROLS, throttle: 0, rudder: 0.2 },
+    });
+    entries.push({
+      atSeconds: start + 5,
+      controls: { ...NEUTRAL_CONTROLS, throttle: 0, rudder: -0.2 },
+    });
+  }
+  void aircraft;
+  return entries;
+}
+
+/** The airframe sitting on the strip at rest, level, pointing down it. */
+function onTheStrip(aircraft: Aircraft): FlightState {
+  return initialState({
+    position: vec3(0, 0, -(aircraft.gear.axleHeightBelowCg + aircraft.gear.wheelRadius)),
+  });
+}
+
+describe('replay on the wheels', () => {
+  it('keeps a ten-minute taxi on its wheels, and replays it inside the grounded budget', () => {
+    const aircraft = load();
+    const initial = onTheStrip(aircraft);
+    const script = taxiScript(aircraft);
+
+    let lowest = Number.POSITIVE_INFINITY;
+    let highest = Number.NEGATIVE_INFINITY;
+    let fastest = 0;
+    let travelled = 0;
+    let previous = initial;
+    const startedCpu = process.cpuUsage();
+    const result = replay({
+      aircraft,
+      initial,
+      script,
+      durationSeconds: 600,
+      onSample: (frame) => {
+        // The lowest wheel's height above the plane, from the frame's own
+        // attitude and position and the gear's own geometry: a grounded sample
+        // has it at the plane, and an airborne one has it above.
+        const heights = clearances(aircraft, frame);
+        const lowestWheel = Math.min(...WHEEL_IDS.map((id) => heights[id]));
+        lowest = Math.min(lowest, lowestWheel);
+        highest = Math.max(highest, lowestWheel);
+        fastest = Math.max(fastest, Math.hypot(frame.velocity.x, frame.velocity.y));
+        travelled += Math.hypot(
+          frame.position.x - previous.position.x,
+          frame.position.y - previous.position.y,
+        );
+        previous = frame;
+      },
+    });
+    const spent = process.cpuUsage(startedCpu);
+    const cpuMs = (spent.user + spent.system) / 1_000;
+
+    expect(result.steps).toBe(150_000);
+    expect(result.finalState.time).toBeCloseTo(600, 6);
+    expect(result.frames.length).toBe(TELEMETRY_CAPACITY);
+    // It really taxied: it moved, it never left the strip, and it never got near
+    // the speed at which this airframe lifts off hands off.
+    // It really taxied: it covered more than a kilometre, it never left the
+    // strip, and it never got near the speed at which this airframe lifts off
+    // hands off.
+    expect(travelled).toBeGreaterThan(1000);
+    expect(fastest).toBeGreaterThan(1);
+    expect(fastest).toBeLessThan(12);
+    expect(lowest).toBeGreaterThan(-1e-3);
+    expect(highest).toBeLessThan(1e-3);
+    expect(cpuMs).toBeLessThan(GROUNDED_BUDGET_MS);
+
+  }, 200_000);
 });
 
 describe('the input script shape', () => {
