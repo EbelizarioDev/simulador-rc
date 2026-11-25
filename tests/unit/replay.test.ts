@@ -39,7 +39,10 @@ function trimOf(aircraft: Aircraft): TrimPoint {
 function trimmed(aircraft: Aircraft): FlightState {
   const trim = trimOf(aircraft);
   return initialState({
-    position: vec3(0, 0, -50),
+    // 4,000 m up: the ten-minute script banks and descends 2,921 m, so it has to
+    // start above that. Started at 50 m it touches down and spends the rest of the
+    // 600 s rolling, at ~25 µs per step — the cost this test's budget is not for.
+    position: vec3(0, 0, -4000),
     velocity: vec3(trim.speedMs, 0, 0),
     attitude: quatFromAxisAngle(vec3(0, 1, 0), trim.alphaRad),
     thrust: thrustForce(aircraft, trim.throttle, trim.speedMs),

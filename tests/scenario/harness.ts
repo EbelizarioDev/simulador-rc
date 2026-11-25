@@ -70,7 +70,11 @@ export function trimmedState(
   trim: TrimPoint = trimPoint(aircraft),
 ): FlightState {
   return initialState({
-    position: vec3(0, 0, -50),
+    // 400 m up, not 50: a scenario measures a descent, and at 50 m the real
+    // ground plane (T6c) ends the glide test's 72 m of sink at ~25 s, leaving it
+    // to measure ground roll. Altitude does not enter the flight physics — the
+    // air is still and constant-density — so only the room to descend changes.
+    position: vec3(0, 0, -400),
     velocity: vec3(trim.speedMs, 0, 0),
     attitude: quatFromAxisAngle(vec3(0, 1, 0), trim.alphaRad),
     thrust: thrustForce(aircraft, trim.throttle, trim.speedMs),

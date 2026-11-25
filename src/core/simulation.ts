@@ -22,6 +22,13 @@
  *   moment from `forces.ts`.
  * - Attitude: `dq/dt = 0.5 * q (x) Omega`, normalised after every step so a long
  *   flight cannot drift off the unit sphere.
+ * - Ground: `ground.ts` resolves the three wheels against the plane `z = 0` at
+ *   the velocity level, between the rate integration and the step that carries
+ *   the velocity into a position. That ordering is what makes a wheel rigid
+ *   rather than springy: the contact stops the approach, so there is no
+ *   penetration to repair afterwards. It is inert while the wheels are clear of
+ *   the plane — the motion comes back untouched — which is why nothing that
+ *   flies is affected by it.
  *
  * Integration is semi-implicit Euler, as `docs/plan.md` §2 asks: forces and
  * moments are evaluated once at the current state, then the *new* velocity moves
@@ -53,6 +60,7 @@ import {
   type Quat,
   type Vec3,
 } from './frames';
+import { resolveGround } from './ground';
 import { angularAcceleration } from './rigid-body';
 import { G } from './units';
 
@@ -103,12 +111,19 @@ export function initialState(conditions: InitialConditions = {}): FlightState {
 /**
  * Advance the state by one physics step. Pure: the input state is never mutated,
  * and the same arguments always return the same state.
+ *
+ * `brakes` is the wheel brake, 0 = rolling free and 1 = full pedal. It is not on
+ * the pilot's stick — an RC transmitter has no brake channel — so it stays off
+ * unless a caller asks for it, which is exactly what a rollout, a landing and a
+ * test of the ground model need. The nose wheel steers with `controls.rudder`,
+ * because that is the same pedal a pilot uses on the strip.
  */
 export function step(
   aircraft: Aircraft,
   state: FlightState,
   controls: ControlInputs,
   atmosphere: Atmosphere = STILL_AIR,
+  brakes = 0,
 ): FlightState {
   const dt = FIXED_STEP_SECONDS;
   const mass = aircraft.mass.allUpMass;
@@ -155,8 +170,20 @@ export function step(
   );
 
   // Semi-implicit: update the rates and the velocity first, then carry them.
-  const velocity = add(state.velocity, scale(accelerationWorld, dt));
-  const rates = add(state.rates, scale(angularAccelerationBody, dt));
+  const movedVelocity = add(state.velocity, scale(accelerationWorld, dt));
+  const movedRates = add(state.rates, scale(angularAccelerationBody, dt));
+
+  // Ground contact, at the velocity level and before the step carries it into a
+  // position. Airborne it returns exactly what it was handed; on the wheels it
+  // returns the velocities and rates the contacts leave behind.
+  const contact = resolveGround(
+    aircraft,
+    { position: state.position, velocity: movedVelocity, attitude, rates: movedRates },
+    { rudder: controls.rudder, brakes },
+    dt,
+  );
+  const velocity = contact.velocity;
+  const rates = contact.rates;
   const position = add(state.position, scale(velocity, dt));
 
   const spin = quatMultiply(attitude, { w: 0, x: rates.x, y: rates.y, z: rates.z });
@@ -188,10 +215,11 @@ export function advance(
   controls: ControlInputs,
   steps: number,
   atmosphere: Atmosphere = STILL_AIR,
+  brakes = 0,
 ): FlightState {
   let current = state;
   for (let index = 0; index < steps; index += 1) {
-    current = step(aircraft, current, controls, atmosphere);
+    current = step(aircraft, current, controls, atmosphere, brakes);
   }
   return current;
 }

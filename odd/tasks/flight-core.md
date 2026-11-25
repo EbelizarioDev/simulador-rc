@@ -691,3 +691,101 @@ imprimió tres cifras distintas para la misma vuelta y no las reconcilió: la pr
 - **Verificación**: `npm run sign-off` imprime la tabla y sale con 0; `npx tsc --noEmit` limpio y
   cubriendo `tools/`; `npm test` 210 tests verdes (18 archivos, igual que en T11: la suite normal
   no levanta el informe). Ningún archivo de `src/**` tocado.
+
+**T6c, slice 1 de 2 — el plano, las tres ruedas y la prueba de que nada en el aire se movió**
+(route `worker`; el commit es del padre, por eso la columna Commit de la fila T6c queda en `—`).
+El dueño eligió el modelo mínimo honesto: un plano infinito, tres ruedas rígidas con fricción de
+rodadura, frenos en las principales y la rueda de morro mandada por el timón. Sin suspensión, sin
+compliance de neumático, sin daño y sin modelo de vuelco: si una entrada mal dada lo da vuelta, se
+da vuelta y nada se rompe. Esta slice entrega el contacto y sus pruebas; la slice 2 (despegue,
+aterrizaje, rodadura, los números de §7.8 y el documento de calibración) no entra.
+
+- **Contacto por impulso, no por resorte.** Un resorte rígido es como un juego consigue una rueda;
+  también es como consigue una rueda que se hunde y vibra, y nada de eso se puede comparar contra
+  la pista del dueño. Cada paso resuelve el contacto en **velocidad**, antes de que el paso
+  semi-implícito la lleve a una posición: el impulso normal es **unilateral** (sólo empuja, nunca
+  tira, y una rueda sin carga no tiene fricción porque el tope es `μ · N`), la restitución es
+  cero, y la tasa de aproximación permitida es `altura / dt`, así que el punto termina *sobre* el
+  plano y nunca debajo. No hay penetración que reparar después, que es lo que significa "rígida".
+  Los tres contactos coplanares acoplan cabeceo y alabeo, así que los impulsos se barren 30 veces
+  (Gauss-Seidel) con el impulso *acumulado* recortado a ≥ 0 — recortar sólo el incremento deja que
+  cada rueda se quede con lo que otra ya se llevó y las pasadas bombean momento a un avión en
+  reposo; se midió, y era el primer defecto: 15.7 N de carga total sobre un peso de 10.7 N.
+- **Geometría y parámetros** (grupo `gear`, `estimated`, con la `assumption` que dice de dónde
+  sale cada rango): ejes principales **0.094 m detrás del CG**, morro **0.456 m adelante**
+  (batalla 0.550 m, 58 % de los 0.947 m de largo contra el 63 % del Cessna 152), semi-vía
+  **0.128 m** (trocha 0.256 m = 21 % de la envergadura, la razón del 152), radio de rueda
+  **0.028 m**, eje **0.105 m bajo el CG** (CG a 0.133 m del piso), `μ` **0.6**, resistencia a la
+  rodadura **0.03**, freno **0.040 N·m** por rueda principal (1.43 N en el parche, bajo los 2.66 N
+  que la goma aguanta en reposo: frena el freno, no el agarre; el morro no lleva freno, como en
+  cualquier triciclo) y tope de dirección **0.35 rad = 20°**. Lo derivable no se escribe: `wheelbase`
+  sale de los dos brazos en `aircraft.ts`, y los puntos de contacto, la altura de reposo y el
+  reparto estático salen en `ground.ts`.
+- **Medido, con las tolerancias declaradas en el test**: en reposo diez segundos derivan
+  **7.7e-13 m** de posición y **0 rad** de actitud, sin hundirse ni vibrar; las tres cargas son
+  **4.431179 / 4.431179 / 1.826890 N**, suman el peso (10.689248 N) y dejan **17.09 %** en el
+  morro, que es el reparto que impone el fulcro del CG sobre la batalla (y el mismo del 152). Un
+  descenso de medio metro llega a **3.13 m/s** y se absorbe con un impulso de **853 N** en un paso,
+  sin penetrar (5.9e-12 m) y sin rebotar. Frenado desde 6 m/s: **5.968 m** hasta parar; sin frenos
+  el mismo avión recorre **43.208 m** en la misma ventana y todavía va a 1.54 m/s. Dirección: medio
+  segundo de pedal a tope desde 5 m/s gira el morro **0.4273 rad (24.5°)** con el ala a nivel y el
+  radio cinemático que da la geometría, `b / tan δ` = **1.25 m**; el signo positivo (morro a la
+  derecha) es el mismo que `Cn_δr` en `forces.ts`, y el test lo ancla contra
+  `stabilityDerivatives(aircraft).rudderYawPerRad > 0`.
+- **Sin penetración, con tolerancia dicha**: 1e-15 m rodando derecho, 5.9e-12 m en el descenso de
+  medio metro, 8.7e-13 m en un lazo de tierra a pedal a tope, y **4.8e-5 m** mientras el elevador
+  está rotando el avión — ése es el error de segundo orden del integrador en un paso de 4 ms, no
+  una compresión de resorte. La tolerancia declarada es **1e-4 m** (0.4 % del radio de la rueda),
+  el peor caso medido por dos.
+- **La prueba no negociable**: `git archive 6c79c1a` a un directorio fuera del worktree, el mismo
+  arnés de sondas contra los dos árboles (caída libre en vacío, recorte, nivel a 50 % 30 s, ascenso
+  60 s, planeo 40 s desde 50 m y desde 400 m, banco, alabeo, tirón y un replay de 60 s con guion),
+  y `diff` sobre los estados finales a 17 dígitos. **Una sola línea difiere**: el planeo de 40 s
+  desde 50 m. Todo lo demás es idéntico bit a bit, y el planeo de 400 m da exactamente los mismos
+  números que el de 50 m corrido 350 m en `z` — que es la prueba de que la física del aire no se
+  movió. El costo tampoco: 150 000 pasos en el aire cuestan **429/409, 399/418, 408/408 ms** en el
+  árbol base contra este, indistinguible; un paso *con* ruedas cuesta ~25 µs porque barre 30 veces,
+  y por eso el camino aéreo se rechaza con una comparación (la distancia del CG al plano contra el
+  alcance del tren) antes de tocar ninguna rueda.
+- **Hallazgo abierto, y es del dueño del plan, no del worker.** Dos mediciones que ya existían
+  **vuelan dentro del suelo** y ahora aterrizan: el planeo de `tests/scenario/glide.test.ts` baja
+  72 m desde los 50 m a los que lo pone `tests/scenario/harness.ts` y toca tierra a los ~25 s, con
+  lo que su ventana de medición queda rodando (razón de planeo `-2.5e17`); y el replay de diez
+  minutos de `tests/unit/replay.test.ts` sale de vuelo nivelado, se banquea y desciende hasta el
+  plano, donde pasa el resto de los 600 s rodando a 25 µs por paso: **4 538 ms de CPU contra el
+  presupuesto de 3 000**. `npm run sign-off` hereda el primero a través de la misma medición (7.5
+  en rojo). Son 229/231 en la suite, y los dos rojos son exactamente esos dos. La corrección mínima
+  es de una línea por archivo y está **verificada en una copia de scratch**: `-50` → `-400` en
+  `tests/scenario/harness.ts` (arregla el planeo y el informe) y `-50` → `-4000` en
+  `tests/unit/replay.test.ts` (el descenso real medido en 600 s es 2 921 m), con lo que la suite
+  queda **231/231** y el informe **14/14** imprimiendo los mismos números de 7.5. No se aplicó
+  porque esos tres archivos no están en la superficie de edición de esta unidad.
+- **Aprendizaje que costó un defecto**: el primer solver cruzaba las tasas del cuerpo con los
+  offsets en el mundo. Invisible mientras el avión va derecho —todo lo que se probaba era
+  identidad— y roto en cuanto gira: el impulso normal dejaba de satisfacer la restricción y un
+  lazo de tierra metía una rueda 12 cm bajo el plano. El tensor de inercia y los offsets viven en
+  el cuerpo, así que el solver entero trabaja ahí y sólo la altura contra el plano es una pregunta
+  del mundo: se rota "arriba" al cuerpo para la normal y el resultado se rota de vuelta.
+- **Verificación**: `npx tsc --noEmit` limpio; `npx vitest run tests/unit/ground.test.ts` 16
+  tests verdes; `npm test` 229/231, con los dos rojos de arriba y su causa medida;
+  `npm run sign-off` 13/14 por el mismo motivo, 7.5 heredando el planeo que aterriza.
+
+**T6c, cierre del hallazgo de suelo: las dos líneas de altitud inicial** (route `worker`; el
+commit es del padre). Se aplicaron las dos correcciones de una línea que la slice 1 había dejado
+medidas y sin tocar, porque sus archivos no estaban en su superficie de edición:
+
+- **`tests/scenario/harness.ts:73`**: la altitud inicial de `trimmedState` pasa de `-50` a `-400`.
+  Es el estado de arranque de todos los escenarios y del informe, así que ahora el planeo de
+  `glide.test.ts` (72 m de descenso) tiene aire debajo para toda su ventana en vez de tocar tierra
+  a los ~25 s y medir rodadura. **`tests/unit/replay.test.ts:42`**: la del replay de diez minutos
+  pasa de `-50` a `-4000`, por encima de los 2 921 m que ese guion desciende; a `-50` el avión
+  rodaba el resto de los 600 s a ~25 µs por paso. Un comentario en cada línea dice por qué, y la
+  física no se movió: la atmósfera es quieta y de densidad constante, así que la altitud no entra
+  en ninguna fuerza y lo único que cambió es el espacio disponible para descender.
+- **Medido**: rojo observado antes del cambio en `tests/scenario/glide.test.ts` con los dos
+  archivos solos — `expected -251300715115769300 to be greater than 7.2` —; verde después.
+  `npx tsc --noEmit` limpio; `npx vitest run` **231/231 en 19 archivos**; `npm run sign-off`
+  **14/14** con 7.5 imprimiendo **9.37 : 1 a 8.97 m/s, 0.95 m/s de descenso y 7.48 : 1 manos
+  fuera**, idéntico a antes, y el resto de las filas iguales salvo el único `MISS` conocido de 7.3.
+  Ningún renglón de §8 se movió y `src/**` y `docs/**` no se tocaron: el diff son dos líneas de
+  código y sus comentarios.
