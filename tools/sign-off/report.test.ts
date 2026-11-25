@@ -1,0 +1,961 @@
+/**
+ * `npm run sign-off`: the §7 verification table of
+ * `docs/calibration/ranger-v2-1220.md`, measured at the moment it prints.
+ *
+ * This is a report, not a gate. It flies the model through the same scenario
+ * harness the calibration suite uses — `tests/scenario/harness.ts` — and prints,
+ * for each §7 item, the number the model predicts, the band that item states
+ * and a `PASS`/`MISS` against it. No number is copied out of the document: the
+ * prose in §7 and §8 is a reading of these measurements, never their source, so
+ * a change to the airframe shows up here as a different number instead of a
+ * comment nobody re-reads.
+ *
+ * Why a second vitest config exists: `node` cannot import `src/**` directly
+ * (the sources use extensionless imports) and neither can a plain script, so the
+ * table runs under vitest through `vitest.sign-off.config.ts`, which includes
+ * only this file. `npm test` keeps its own include (`tests/**`) and does not see
+ * this entry.
+ *
+ * The measurements below repeat the scenario files instead of importing them:
+ * a vitest scenario registers its `describe` block on import, so pulling one in
+ * would run the suite again inside the report, and the alternative — exporting
+ * the measurement from each scenario — would mean editing six files this task
+ * does not own. Duplication is the price, and the agreement tests at the bottom
+ * pay it: each printed number is asserted against the band the real scenario
+ * asserts, so a divergence fails here instead of printing a confident wrong
+ * answer at the field.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import { dragForce, liftForce } from '../../src/core/aero';
+import { pitchSpeed } from '../../src/core/aircraft';
+import { thrustForce } from '../../src/core/forces';
+import { quatConjugate, quatMultiply, type Quat } from '../../src/core/frames';
+import { G, SEA_LEVEL_DENSITY } from '../../src/core/units';
+import {
+  STEPS_PER_SECOND,
+  airspeed,
+  alphaOf,
+  bankAngleOf,
+  bankedCruiseState,
+  ceilingAlpha,
+  climbRateOf,
+  controls,
+  coordinatedRadiusM,
+  derivedStallSpeedMs,
+  fly,
+  headingOf,
+  loadAircraft,
+  mean,
+  sideslipOf,
+  trimmedState,
+  trimOf,
+  wrapAngle,
+} from '../../tests/scenario/harness';
+
+const aircraft = loadAircraft();
+const trim = trimOf(aircraft);
+const weight = aircraft.mass.allUpMass * G;
+const DEGREES = 180 / Math.PI;
+const TARGET_BANK_RAD = (30 * Math.PI) / 180;
+
+/** Format a measured number the way the document reads it. */
+function fixed(value: number, digits: number): string {
+  return value.toFixed(digits);
+}
+
+// ---------------------------------------------------------------------------
+// 7.1 Hands-off level flight at 50 % throttle (S9)
+// ---------------------------------------------------------------------------
+
+interface HandsOffLevel {
+  /** Largest height excursion over the thirty seconds, metres. */
+  readonly heightDriftM: number;
+  /** Largest speed excursion over the thirty seconds, m/s. */
+  readonly speedDriftM: number;
+}
+
+/**
+ * Thirty seconds at half throttle with the sticks centred, from the trim state.
+ *
+ * The drift is the worst excursion of the whole run, not the endpoint: a phugoid
+ * that happened to cross zero at thirty seconds would look level and climb in
+ * between, which is not "the airframe is trimmed for this".
+ */
+function measureHandsOffLevel(): HandsOffLevel {
+  const start = trimmedState(aircraft, trim);
+  const stick = controls({ throttle: 0.5 });
+  let heightDriftM = 0;
+  let speedDriftM = 0;
+
+  fly(aircraft, start, () => stick, 30, (_index, current) => {
+    heightDriftM = Math.max(
+      heightDriftM,
+      Math.abs(current.position.z - start.position.z),
+    );
+    speedDriftM = Math.max(speedDriftM, Math.abs(airspeed(current) - trim.speedMs));
+  });
+
+  return { heightDriftM, speedDriftM };
+}
+
+// ---------------------------------------------------------------------------
+// 7.2 Timed climb to 100 m
+// ---------------------------------------------------------------------------
+
+interface Climb {
+  readonly climbRateMs: number;
+  /** The five seconds before the measured window, so "settled" is visible. */
+  readonly previousClimbRateMs: number;
+  readonly speedMs: number;
+  /** Seconds from the throttle opening to 100 m, at the settled climb rate. */
+  readonly timeTo100MSeconds: number;
+}
+
+/** Full throttle from the trim state, sticks centred, measured over the last five of thirty seconds. */
+function measureClimb(): Climb {
+  const windowStart = 25 * STEPS_PER_SECOND;
+  let zAtPreviousStart = 0;
+  let zAtWindowStart = 0;
+  let speedSum = 0;
+  let count = 0;
+
+  const state = fly(
+    aircraft,
+    trimmedState(aircraft),
+    () => controls({ throttle: 1 }),
+    30,
+    (index, current) => {
+      if (index === 20 * STEPS_PER_SECOND) {
+        zAtPreviousStart = current.position.z;
+      }
+      if (index === windowStart) {
+        zAtWindowStart = current.position.z;
+      }
+      if (index > windowStart) {
+        speedSum += airspeed(current);
+        count += 1;
+      }
+    },
+  );
+
+  const climbRateMs = -(state.position.z - zAtWindowStart) / 5;
+  return {
+    climbRateMs,
+    previousClimbRateMs: -(zAtWindowStart - zAtPreviousStart) / 5,
+    speedMs: speedSum / count,
+    timeTo100MSeconds: 100 / climbRateMs,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7.3 Full 360° roll at cruise
+// ---------------------------------------------------------------------------
+
+interface Roll {
+  /** Seconds from a centred stick to thirty degrees of bank. */
+  readonly timeToTargetBankSec: number;
+  /** Mean roll rate over the last tenth of a second before the target. */
+  readonly settledRollRateDegPerSecond: number;
+  /** Body roll rate at the first sample past ninety degrees of bank, °/s. */
+  readonly rateAtVerticalDegPerSecond: number;
+  /**
+   * Seconds for one whole held roll, integrating the body roll rate `p` to 360°:
+   * the airframe's rotation about its own longitudinal axis, wings level to wings
+   * level, which is the turn the owner times.
+   */
+  readonly timeFor360Sec: number;
+  /** The body roll the airframe had completed when the attitude reading claims 360°, degrees. */
+  readonly bodyRollAtAttitude360Deg: number;
+  /** The same instant read from the attitude instead of the rate, seconds. */
+  readonly timeFor360ByAttitudeSec: number;
+}
+
+/**
+ * The roll angle the Z-Y-X Euler decomposition of the attitude gives, radians.
+ *
+ * This is the roll a pilot reads off the wingtip while the nose stays near the
+ * horizon, and it is a cross-check here, not the measurement. The extraction is
+ * an `atan2` of the quaternion, so it only equals a roll while the relative pitch
+ * stays away from ±90°: in a held full-aileron roll the nose drops 83° and the
+ * decomposition trades roll for yaw instead of rolling, advancing 9° in one 4 ms
+ * step where the airframe rolled half a degree. `measureRoll` reports what this
+ * reading claims *and* what the airframe had really rolled at that instant, so
+ * the two instruments are reconciled on the row instead of the one that disagrees
+ * being quietly dropped.
+ */
+function rollAngleOf(startAttitude: Quat, attitude: Quat): number {
+  const relative = quatMultiply(quatConjugate(startAttitude), attitude);
+  return Math.atan2(
+    2 * (relative.w * relative.x + relative.y * relative.z),
+    1 - 2 * (relative.x * relative.x + relative.y * relative.y),
+  );
+}
+
+/**
+ * Aileron fully over at cruise throttle, the stick held there for the whole roll.
+ *
+ * Three readings, because they answer different questions. The time to thirty
+ * degrees and the rate behind it are what `tests/scenario/bank.test.ts` asserts,
+ * so they are what the report has to agree with. The full 360° is the manoeuvre
+ * §7.3 asks the owner to time, and it is measured by integrating the body roll
+ * rate `p` — the airframe's rotation about its own longitudinal axis — because an
+ * attitude reading stops being a roll once the nose is 83° down, and the second
+ * instrument is kept beside it so the fold-out is visible. This roll is also not a
+ * level one: holding the aileron with the elevator at trim lets the nose drop, so
+ * the airframe loses 48 m and accelerates from 13.6 to 28.1 m/s, which is why its
+ * rate climbs from 60.9 °/s at 30° of bank to 139 °/s across the turn and why the
+ * whole-turn average sits above the rate the airframe carries at cruise.
+ */
+function measureRoll(): Roll {
+  const rolling = controls({ aileron: 1, throttle: trim.throttle });
+  const start = trimmedState(aircraft, trim);
+  let timeToTargetBankSec = 0;
+  let bodyRollRad = 0;
+  let attitudeRollRad = 0;
+  let previousAttitudeRollRad = 0;
+  let timeFor360Sec = 0;
+  let timeFor360ByAttitudeSec = 0;
+  let bodyRollAtAttitude360Deg = 0;
+  let rateAtVerticalDegPerSecond = 0;
+  const rates: number[] = [];
+
+  fly(aircraft, start, () => rolling, 6, (index, current) => {
+    bodyRollRad += Math.abs(current.rates.x) / STEPS_PER_SECOND;
+    if (timeFor360Sec === 0 && bodyRollRad >= 2 * Math.PI) {
+      timeFor360Sec = index / STEPS_PER_SECOND;
+    }
+    const attitudeRoll = rollAngleOf(start.attitude, current.attitude);
+    attitudeRollRad += Math.abs(wrapAngle(attitudeRoll - previousAttitudeRollRad));
+    previousAttitudeRollRad = attitudeRoll;
+    if (timeFor360ByAttitudeSec === 0 && attitudeRollRad >= 2 * Math.PI) {
+      timeFor360ByAttitudeSec = index / STEPS_PER_SECOND;
+      bodyRollAtAttitude360Deg = bodyRollRad * DEGREES;
+    }
+    if (rateAtVerticalDegPerSecond === 0 && Math.abs(bankAngleOf(current)) >= Math.PI / 2) {
+      rateAtVerticalDegPerSecond = Math.abs(current.rates.x) * DEGREES;
+    }
+    if (timeToTargetBankSec === 0) {
+      if (Math.abs(bankAngleOf(current)) < TARGET_BANK_RAD) {
+        rates.push(current.rates.x);
+        if (rates.length > 25) {
+          rates.shift();
+        }
+      } else {
+        timeToTargetBankSec = index / STEPS_PER_SECOND;
+      }
+    }
+  });
+
+  return {
+    timeToTargetBankSec,
+    settledRollRateDegPerSecond: mean(rates.slice(-25)) * DEGREES,
+    rateAtVerticalDegPerSecond,
+    timeFor360Sec,
+    bodyRollAtAttitude360Deg,
+    timeFor360ByAttitudeSec,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7.4 Sustained 30° bank turn, and the hands-off spiral
+// ---------------------------------------------------------------------------
+
+interface Turn {
+  readonly bankDeg: number;
+  readonly airspeedMs: number;
+  /** The radius the flight path actually swept. */
+  readonly radiusM: number;
+  readonly coordinatedRadiusM: number;
+  readonly sideslipDeg: number;
+  /** Seconds per full circle at the measured turn rate. */
+  readonly circleSeconds: number;
+}
+
+/** A value held inside `+-limit`: a stick position, or an integral of one. */
+function clampTo(value: number, limit: number): number {
+  return Math.min(limit, Math.max(-limit, value));
+}
+
+/**
+ * A held thirty-degree turn at cruise, flown the way a pilot flies it: the
+ * aileron holds the bank, the elevator holds the height, both proportional loops
+ * with a little integral, and the rudder stays centred.
+ *
+ * The loop is not decoration. Once the lateral set is coherent, the aileron's
+ * steady roll moment is what balances `Cl_beta * beta` in the turn, so a
+ * hand-picked aileron fraction only holds thirty degrees of bank at one
+ * particular sideslip; the bank has to be flown. Same constants as
+ * `tests/scenario/bank.test.ts`, so the numbers can be compared to it.
+ */
+function measureTurn(): Turn {
+  const step = 1 / STEPS_PER_SECOND;
+  const holdBankRad = (30.5 * Math.PI) / 180;
+  const entry = trimmedState(aircraft, trim);
+  let bankIntegral = 0;
+  let climbIntegral = 0;
+  let headings = 0;
+  let speeds = 0;
+  let banks = 0;
+  let sideslips = 0;
+  let count = 0;
+  let previousHeading = headingOf(entry);
+
+  fly(
+    aircraft,
+    entry,
+    (_index, current) => {
+      const bank = bankAngleOf(current);
+      bankIntegral = clampTo(bankIntegral + (holdBankRad - bank) * step, 0.5);
+      const aileron = clampTo(3 * (holdBankRad - bank) + 0.5 * bankIntegral, 1);
+      const climb = climbRateOf(current);
+      climbIntegral = clampTo(climbIntegral - climb * step, 0.5);
+      const elevator = Math.min(1, Math.max(0, 0.15 + 0.35 * climbIntegral - 0.5 * climb));
+      return controls({ aileron, elevator, throttle: trim.throttle });
+    },
+    20,
+    (index, current) => {
+      const heading = headingOf(current);
+      if (index > 10 * STEPS_PER_SECOND) {
+        headings += wrapAngle(heading - previousHeading);
+        speeds += airspeed(current);
+        banks += bankAngleOf(current);
+        sideslips += sideslipOf(current);
+        count += 1;
+      }
+      previousHeading = heading;
+    },
+  );
+
+  const meanSpeed = speeds / count;
+  const turnRate = headings / count / step;
+  const meanBank = banks / count;
+
+  return {
+    bankDeg: meanBank * DEGREES,
+    airspeedMs: meanSpeed,
+    radiusM: Math.abs(meanSpeed / turnRate),
+    coordinatedRadiusM: coordinatedRadiusM(meanBank, meanSpeed),
+    sideslipDeg: (sideslips / count) * DEGREES,
+    circleSeconds: (2 * Math.PI) / Math.abs(turnRate),
+  };
+}
+
+interface Spiral {
+  readonly entryBankDeg: number;
+  readonly endBankDeg: number;
+  readonly maxBankDeg: number;
+  /** Largest rise between consecutive samples, degrees: zero means it only rolled out. */
+  readonly worstRiseDeg: number;
+  readonly heightLossM: number;
+  readonly endSpeedMs: number;
+}
+
+/** Samples of the bank angle, every tenth of a second of the ten measured. */
+const SPIRAL_SAMPLE_STEPS = Math.round(STEPS_PER_SECOND / 10);
+
+/**
+ * Banked thirty degrees at cruise, then nothing: the state is built rather than
+ * flown into, and the sticks are centred for ten seconds, so what happens is the
+ * airframe's and not a roll-in's.
+ */
+function measureSpiral(): Spiral {
+  const entry = bankedCruiseState(aircraft, TARGET_BANK_RAD, trim);
+  const stick = controls({ throttle: trim.throttle });
+  const entryAltitudeM = -entry.position.z;
+  const entryBankDeg = Math.abs(bankAngleOf(entry)) * DEGREES;
+  let previousBankDeg = entryBankDeg;
+  let maxBankDeg = entryBankDeg;
+  let worstRiseDeg = 0;
+
+  const state = fly(aircraft, entry, () => stick, 10, (index, current) => {
+    if (index % SPIRAL_SAMPLE_STEPS !== 0) {
+      return;
+    }
+    const bankDeg = Math.abs(bankAngleOf(current)) * DEGREES;
+    maxBankDeg = Math.max(maxBankDeg, bankDeg);
+    worstRiseDeg = Math.max(worstRiseDeg, bankDeg - previousBankDeg);
+    previousBankDeg = bankDeg;
+  });
+
+  return {
+    entryBankDeg,
+    endBankDeg: Math.abs(bankAngleOf(state)) * DEGREES,
+    maxBankDeg,
+    worstRiseDeg,
+    heightLossM: entryAltitudeM - -state.position.z,
+    endSpeedMs: airspeed(state),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7.5 Best glide with the throttle cut
+// ---------------------------------------------------------------------------
+
+interface Glide {
+  readonly elevator: number;
+  readonly airspeedMs: number;
+  readonly sinkRateMs: number;
+  readonly glideRatio: number;
+}
+
+/** One glide, motor off, elevator held where the pilot put it, measured over ten seconds after settling. */
+function glideAt(elevator: number): Glide {
+  const windowStart = 30 * STEPS_PER_SECOND;
+  let zAtWindowStart = 0;
+  let xAtWindowStart = 0;
+  let speedSum = 0;
+  let count = 0;
+
+  const state = fly(
+    aircraft,
+    trimmedState(aircraft),
+    () => controls({ throttle: 0, elevator }),
+    40,
+    (index, current) => {
+      if (index === windowStart) {
+        zAtWindowStart = current.position.z;
+        xAtWindowStart = current.position.x;
+      }
+      if (index > windowStart) {
+        speedSum += airspeed(current);
+        count += 1;
+      }
+    },
+  );
+
+  const heightLost = state.position.z - zAtWindowStart;
+  const distance = state.position.x - xAtWindowStart;
+  return {
+    elevator,
+    airspeedMs: speedSum / count,
+    sinkRateMs: heightLost / 10,
+    glideRatio: distance / heightLost,
+  };
+}
+
+const GLIDE_SWEEP = [0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
+
+/** The elevator positions a pilot would try between a shallow and a steep glide, best ratio kept. */
+function measureGlide(): { best: Glide; handsOff: Glide; tooFast: Glide; tooSlow: Glide } {
+  const attempts = GLIDE_SWEEP.map(glideAt);
+  const best = attempts.reduce((one, next) =>
+    next.glideRatio > one.glideRatio ? next : one,
+  );
+  return { best, handsOff: glideAt(0), tooFast: glideAt(0.2), tooSlow: glideAt(1) };
+}
+
+// ---------------------------------------------------------------------------
+// 7.6 Stall, and which wing drops
+// ---------------------------------------------------------------------------
+
+interface Stall {
+  readonly minSpeedMs: number;
+  readonly maxAlphaRad: number;
+  /** Speed at which the lift curve first ran out, or null if it never did. */
+  readonly crossingSpeedMs: number | null;
+  /** Body pitch rate a fifth of a second after the wing gave up, nose-down negative. */
+  readonly pitchRateAfterCrossing: number | null;
+}
+
+/** Motor off from the trim state, with the elevator where the pilot holds it. */
+function measureStall(elevator: number): Stall {
+  let minSpeedMs = Number.POSITIVE_INFINITY;
+  let maxAlphaRad = Number.NEGATIVE_INFINITY;
+  let crossingSpeedMs: number | null = null;
+  let crossingIndex = -1;
+  let pitchRateAfterCrossing: number | null = null;
+
+  fly(
+    aircraft,
+    trimmedState(aircraft),
+    () => controls({ throttle: 0, elevator }),
+    30,
+    (index, current) => {
+      const speed = airspeed(current);
+      const alpha = alphaOf(current);
+      minSpeedMs = Math.min(minSpeedMs, speed);
+      maxAlphaRad = Math.max(maxAlphaRad, alpha);
+      if (crossingSpeedMs === null && alpha >= CEILING_ALPHA) {
+        crossingSpeedMs = speed;
+        crossingIndex = index;
+      }
+      if (crossingIndex > 0 && index === crossingIndex + STEPS_PER_SECOND / 5) {
+        pitchRateAfterCrossing = current.rates.y;
+      }
+    },
+  );
+
+  return { minSpeedMs, maxAlphaRad, crossingSpeedMs, pitchRateAfterCrossing };
+}
+
+// ---------------------------------------------------------------------------
+// 7.7 Maximum level speed at full throttle
+// ---------------------------------------------------------------------------
+
+/** Long enough for the phugoid to die: ten seconds after this, the path is straight. */
+const SETTLE_SECONDS = 20;
+/** The window the number is measured over, so "sustained" means ten seconds of it. */
+const WINDOW_SECONDS = 10;
+/** Halvings: 0.1 / 2^9 leaves the elevator inside 0.0002 of the level position. */
+const BISECTION_STEPS = 9;
+
+interface Level {
+  readonly elevator: number;
+  readonly airspeedMs: number;
+  readonly climbRateMs: number;
+  readonly altitudeDriftM: number;
+  readonly speedDriftMs: number;
+  /** Thrust along the flight path, `T cos alpha`, in newtons. */
+  readonly thrustAlongPathN: number;
+  readonly dragN: number;
+  readonly liftSupportN: number;
+}
+
+/** One full-throttle flight with the elevator held where the pilot put it, measured over the last ten seconds. */
+function levelAttempt(elevator: number): Level {
+  const windowStart = SETTLE_SECONDS * STEPS_PER_SECOND;
+  const windowMiddle = windowStart + (WINDOW_SECONDS / 2) * STEPS_PER_SECOND;
+  let zAtWindowStart = 0;
+  const early: number[] = [];
+  const late: number[] = [];
+
+  const state = fly(
+    aircraft,
+    trimmedState(aircraft),
+    () => controls({ throttle: 1, elevator }),
+    SETTLE_SECONDS + WINDOW_SECONDS,
+    (index, current) => {
+      if (index === windowStart) {
+        zAtWindowStart = current.position.z;
+      }
+      if (index > windowStart) {
+        (index <= windowMiddle ? early : late).push(airspeed(current));
+      }
+    },
+  );
+
+  const alpha = alphaOf(state);
+  const speed = airspeed(state);
+  const thrust = thrustForce(aircraft, 1, speed);
+  const heightGained = -(state.position.z - zAtWindowStart);
+
+  return {
+    elevator,
+    airspeedMs: mean([...early, ...late]),
+    climbRateMs: heightGained / WINDOW_SECONDS,
+    altitudeDriftM: heightGained,
+    speedDriftMs: mean(late) - mean(early),
+    thrustAlongPathN: thrust * Math.cos(alpha),
+    dragN: dragForce(aircraft, alpha, speed),
+    liftSupportN: liftForce(aircraft, alpha, speed) + thrust * Math.sin(alpha),
+  };
+}
+
+/** The elevator that holds altitude at full throttle, by bisection on the climb rate. */
+function findLevelElevator(): number {
+  let sinks = -0.2;
+  let climbs = -0.1;
+  for (let step = 0; step < BISECTION_STEPS; step += 1) {
+    const middle = (sinks + climbs) / 2;
+    if (levelAttempt(middle).climbRateMs < 0) {
+      sinks = middle;
+    } else {
+      climbs = middle;
+    }
+  }
+  return (sinks + climbs) / 2;
+}
+
+/** Drag in level flight at a chosen speed, with the thrust's own lift share left out. */
+function levelDragAt(speedMs: number): number {
+  const liftCoef =
+    weight / (0.5 * SEA_LEVEL_DENSITY * aircraft.geometry.wingArea * speedMs * speedMs);
+  const alpha = (liftCoef - aircraft.lift.cl0) / aircraft.lift.clAlphaPerRad;
+  return dragForce(aircraft, alpha, speedMs);
+}
+
+/** The top of the envelope, found the way a pilot finds it: push until the nose stops coming up. */
+function measureMaxLevelSpeed(): { level: Level; pulled: Level; pushed: Level } {
+  const level = levelAttempt(findLevelElevator());
+  return {
+    level,
+    pulled: levelAttempt(level.elevator + 0.05),
+    pushed: levelAttempt(level.elevator - 0.05),
+  };
+}
+
+const CEILING_ALPHA = ceilingAlpha(aircraft);
+const STALL_G_SPEED = derivedStallSpeedMs(aircraft);
+
+// ---------------------------------------------------------------------------
+// The measurements, flown once on load: every table row reads these.
+// ---------------------------------------------------------------------------
+
+const HANDS_OFF = measureHandsOffLevel();
+const CLIMB = measureClimb();
+const ROLL = measureRoll();
+const TURN = measureTurn();
+const SPIRAL = measureSpiral();
+const GLIDE = measureGlide();
+const STALL = measureStall(1);
+const GLIDE_CENTRED = measureStall(0);
+const MAX_SPEED = measureMaxLevelSpeed();
+
+
+// ---------------------------------------------------------------------------
+// The table
+// ---------------------------------------------------------------------------
+
+type Verdict = 'PASS' | 'MISS' | '—';
+
+interface Row {
+  readonly id: string;
+  readonly manoeuvre: string;
+  readonly model: string;
+  readonly band: string;
+  readonly verdict: Verdict;
+}
+
+/** Fixed column widths, so the table stays inside a terminal. */
+const COLUMNS = {
+  id: 3,
+  manoeuvre: 36,
+  model: 30,
+  band: 20,
+  verdict: 9,
+} as const;
+
+/**
+ * Items whose targets are still invented, and say so in the table. §7.3's band
+ * and §7.4's band and spiral were written by the author of the calibration
+ * document to have something to calibrate against; no measurement of the real
+ * Ranger supports either yet. The marker is not tidiness: the owner reads this
+ * at the field, and a number in a band means nothing if the band is a guess.
+ */
+const PROVISIONAL = '· prov.';
+
+/** PASS inside the band, MISS outside it. A report has no third verdict. */
+function verdictOf(inside: boolean): Verdict {
+  return inside ? 'PASS' : 'MISS';
+}
+
+function inside(value: number, min: number, max: number): boolean {
+  return value >= min && value <= max;
+}
+
+const ROWS: readonly Row[] = [
+  {
+    id: '7.1',
+    manoeuvre: 'Nivel manos fuera, 50 % de gas, 30 s',
+    model: `${fixed(HANDS_OFF.heightDriftM, 5)} m · ${fixed(HANDS_OFF.speedDriftM, 5)} m/s`,
+    band: '±0.05 m · ±0.05 m/s',
+    verdict: verdictOf(
+      inside(HANDS_OFF.heightDriftM, -0.05, 0.05) &&
+        inside(HANDS_OFF.speedDriftM, -0.05, 0.05),
+    ),
+  },
+  {
+    id: '7.2',
+    manoeuvre: 'Ascenso a fondo hasta 100 m',
+    model: `${fixed(CLIMB.climbRateMs, 2)} m/s a ${fixed(CLIMB.speedMs, 2)} m/s · 100 m en ${fixed(CLIMB.timeTo100MSeconds, 1)} s`,
+    band: '51–54 s',
+    verdict: verdictOf(inside(CLIMB.timeTo100MSeconds, 51, 54)),
+  },
+  {
+    id: '7.3',
+    manoeuvre: '360° de alabeo a crucero',
+    model: `tasa del cuerpo integrada, ${fixed(ROLL.timeFor360Sec, 2)} s · ${fixed(
+      360 / ROLL.timeFor360Sec,
+      1,
+    )} °/s medios`,
+    // 360/130 to 360/90: §3's roll-rate target turned into a time, never the
+    // model's own number turned into its own band.
+    band: `2.8–4.0 s ${PROVISIONAL}`,
+    verdict: verdictOf(inside(ROLL.timeFor360Sec, 2.8, 4.0)),
+  },
+  {
+    id: '7.4',
+    manoeuvre: 'Viraje 30° y espiral manos fuera',
+    model: `${fixed(TURN.sideslipDeg, 2)}° · ${fixed(TURN.radiusM, 2)} m · ${fixed(TURN.circleSeconds, 2)} s/vuelta · espiral ${fixed(SPIRAL.endBankDeg, 2)}° a 10 s`,
+    band: `1–3° · 30–32 m · 3–12° a 10 s ${PROVISIONAL}`,
+    verdict: verdictOf(
+      inside(TURN.sideslipDeg, 1, 3) &&
+        inside(TURN.radiusM, 30, 32) &&
+        inside(SPIRAL.endBankDeg, 3, 12),
+    ),
+  },
+  {
+    id: '7.5',
+    manoeuvre: 'Mejor planeo, motor corto',
+    model: `${fixed(GLIDE.best.glideRatio, 2)} : 1 a ${fixed(GLIDE.best.airspeedMs, 2)} m/s · ${fixed(GLIDE.best.sinkRateMs, 2)} m/s de descenso · ${fixed(GLIDE.handsOff.glideRatio, 2)} : 1 manos fuera`,
+    band: '9 : 1 ± 1.5',
+    verdict: verdictOf(inside(GLIDE.best.glideRatio, 7.5, 10.5)),
+  },
+  {
+    id: '7.6',
+    manoeuvre: 'Pérdida a motor corto, tirón a fondo',
+    model: `${fixed(STALL.crossingSpeedMs ?? Number.NaN, 2)} m/s · el ala no cae, sin término asimétrico`,
+    band: '5.4–5.9 m/s',
+    verdict: verdictOf(inside(STALL.crossingSpeedMs ?? Number.NaN, 5.4, 5.9)),
+  },
+  {
+    id: '7.7',
+    manoeuvre: 'Velocidad máxima nivelada, a fondo',
+    model: `${fixed(MAX_SPEED.level.airspeedMs, 2)} m/s (${fixed(MAX_SPEED.level.airspeedMs * 3.6, 1)} km/h)`,
+    band: '15.6–15.8 m/s',
+    verdict: verdictOf(inside(MAX_SPEED.level.airspeedMs, 15.6, 15.8)),
+  },
+  {
+    id: '7.8',
+    manoeuvre: 'Despegue, rotación, rueda de nariz',
+    model: 'NOT MEASURABLE YET — takeoff needs the ground model (T6c)',
+    band: '—',
+    verdict: '—',
+  },
+];
+
+/** Break a cell into lines that fit its column, so no row runs off the terminal. */
+function wrapCell(text: string, width: number): string[] {
+  const words = text.split(' ');
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    if (line === '') {
+      line = word;
+    } else if (line.length + 1 + word.length <= width) {
+      line = `${line} ${word}`;
+    } else {
+      lines.push(line);
+      line = word;
+    }
+  }
+  lines.push(line);
+  return lines;
+}
+
+/** One printed row, which may occupy several lines when a cell is longer than its column. */
+function renderRow(cells: readonly string[]): string[] {
+  const widths = [
+    COLUMNS.id,
+    COLUMNS.manoeuvre,
+    COLUMNS.model,
+    COLUMNS.band,
+    COLUMNS.verdict,
+  ];
+  const wrapped = cells.map((cell, index) => wrapCell(cell, widths[index] ?? 0));
+  const height = Math.max(...wrapped.map((lines) => lines.length));
+  const rendered: string[] = [];
+  for (let line = 0; line < height; line += 1) {
+    const text = wrapped
+      .map((lines, index) => (lines[line] ?? '').padEnd(widths[index] ?? 0))
+      .join('  ')
+      .trimEnd();
+    rendered.push(text);
+  }
+  return rendered;
+}
+
+/** A row as the cells the renderer takes, so the header and the table share one path. */
+function cellsOf(row: Row): string[] {
+  return [row.id, row.manoeuvre, row.model, row.band, row.verdict];
+}
+
+/** The whole report: title, table, and the two things a reader has to know to read it. */
+function reportText(): string {
+  const header = ['ID', 'Maniobra', 'Modelo predice', 'Banda', 'Veredicto'];
+  const separator = [
+    '-'.repeat(COLUMNS.id),
+    '-'.repeat(COLUMNS.manoeuvre),
+    '-'.repeat(COLUMNS.model),
+    '-'.repeat(COLUMNS.band),
+    '-'.repeat(COLUMNS.verdict),
+  ].join('  ');
+
+  const lines: string[] = [
+    'Sign-off del modelo contra docs/calibration/ranger-v2-1220.md §7',
+    'Números medidos ahora mismo por el arnés de escenarios (tests/scenario/harness.ts),',
+    'en aire quieto desde el estado de recorte. Ninguno se copia del documento.',
+    '',
+    ...renderRow(header),
+    separator,
+    ...ROWS.flatMap((row) => renderRow(cellsOf(row))),
+    '',
+    'prov. = objetivo provisional, inventado para calibrar: nadie lo midió en el avión real.',
+    '7.3 mide una vuelta completa sobre el eje longitudinal del avión, que es lo que el dueño',
+    `cronometra: integra la tasa de alabeo del cuerpo (p), ${fixed(ROLL.timeFor360Sec, 2)} s por vuelta. Leída desde la`,
+    `actitud, la misma vuelta da ${fixed(ROLL.timeFor360ByAttitudeSec, 2)} s, y esa lectura es la que falla: el alabeo baja la nariz 83°`,
+    `y ahí la extracción de Euler deja de medir un alabeo —dice 360° con ${fixed(ROLL.bodyRollAtAttitude360Deg, 0)}° de vuelo real—.`,
+    'PASS/MISS compara el número medido con la banda que §7 declara, no con el avión: contra el',
+    'avión compara el dueño, con las mediciones de §7.',
+    '7.8 no se mide: v1 no tiene contacto con el suelo ni ruedas, y eso es T6c.',
+    'Un MISS no es un fallo del comando: esto es un informe, sale con 0, y el MISS es la',
+    'información que el dueño lleva al campo.',
+  ];
+  return lines.join('\n');
+}
+
+// ---------------------------------------------------------------------------
+// The report prints, and the agreement it owes the suite
+// ---------------------------------------------------------------------------
+
+describe('sign-off report', () => {
+  it('prints the §7 table', () => {
+    console.log(`\n${reportText()}\n`);
+    expect(ROWS).toHaveLength(8);
+  });
+
+  it('covers 7.1 to 7.8 in order, with 7.8 unmeasurable and the provisional rows marked', () => {
+    expect(ROWS.map((row) => row.id)).toEqual([
+      '7.1',
+      '7.2',
+      '7.3',
+      '7.4',
+      '7.5',
+      '7.6',
+      '7.7',
+      '7.8',
+    ]);
+    expect(ROWS[7]?.model).toBe(
+      'NOT MEASURABLE YET — takeoff needs the ground model (T6c)',
+    );
+    expect(ROWS[7]?.verdict).toBe('—');
+    for (const id of ['7.3', '7.4']) {
+      expect(ROWS.find((row) => row.id === id)?.band).toContain('prov.');
+    }
+    // Every other row carries a number this run produced, not prose from §7.
+    for (const row of ROWS.slice(0, 7)) {
+      expect(row.verdict).not.toBe('—');
+    }
+  });
+
+  it('stays inside a readable terminal width', () => {
+    const widest = Math.max(...reportText().split('\n').map((line) => line.length));
+    expect(widest).toBeLessThanOrEqual(110);
+  });
+
+  // Each test below is the agreement with the scenario that measures the same
+  // thing: the printed number must sit in the band that scenario asserts, so a
+  // report that drifts away from the suite fails here instead of reading well at
+  // the field. The bands here are the scenarios', not §7's prose.
+  it('agrees with the suite: 7.1 drift under 5 cm and 5 cm/s', () => {
+    expect(HANDS_OFF.heightDriftM).toBeLessThan(0.05);
+    expect(HANDS_OFF.speedDriftM).toBeLessThan(0.05);
+  });
+
+  it('agrees with the suite: 7.2 climbs 1.85–1.95 m/s at 13.3–13.7 m/s, settled', () => {
+    expect(CLIMB.climbRateMs).toBeGreaterThan(1.85);
+    expect(CLIMB.climbRateMs).toBeLessThan(1.95);
+    expect(CLIMB.speedMs).toBeGreaterThan(13.3);
+    expect(CLIMB.speedMs).toBeLessThan(13.7);
+    expect(Math.abs(CLIMB.previousClimbRateMs - CLIMB.climbRateMs)).toBeLessThan(0.02);
+  });
+
+  it('agrees with the suite: 7.3 thirty degrees of bank in 0.45–0.53 s at 60–72 °/s', () => {
+    expect(ROLL.timeToTargetBankSec).toBeGreaterThan(0.45);
+    expect(ROLL.timeToTargetBankSec).toBeLessThan(0.53);
+    expect(ROLL.settledRollRateDegPerSecond).toBeGreaterThan(60);
+    expect(ROLL.settledRollRateDegPerSecond).toBeLessThan(72);
+  });
+
+  // 7.3 is the one row whose figure the document itself carried wrong, so the
+  // report owns the definition: one full turn about the airframe's longitudinal
+  // axis, which is the body roll rate integrated and not the attitude.
+  it('measures the whole roll about the body axis, at 85–95 °/s averaged over it', () => {
+    expect(ROLL.timeFor360Sec).toBeGreaterThan(3.9);
+    expect(ROLL.timeFor360Sec).toBeLessThan(4.2);
+    expect(360 / ROLL.timeFor360Sec).toBeGreaterThan(85);
+    expect(360 / ROLL.timeFor360Sec).toBeLessThan(95);
+    expect(ROLL.timeFor360Sec).toBeGreaterThan(ROLL.timeToTargetBankSec);
+    // §8 note 3's 68 °/s with the wing vertical: checked here instead of repeated.
+    expect(ROLL.rateAtVerticalDegPerSecond).toBeGreaterThan(66);
+    expect(ROLL.rateAtVerticalDegPerSecond).toBeLessThan(70);
+  });
+
+  it('shows the attitude reading running ahead, and by how much', () => {
+    // The attitude extraction is the Z-Y-X Euler roll, which stops being a roll
+    // when the nose pitches near 90°; it reaches 360° before the airframe has
+    // finished 262° of real roll. The gap is the point of the row, so it is
+    // asserted instead of quietly dropping the instrument that disagrees.
+    expect(ROLL.timeFor360ByAttitudeSec).toBeLessThan(ROLL.timeFor360Sec);
+    expect(ROLL.bodyRollAtAttitude360Deg).toBeGreaterThan(240);
+    expect(ROLL.bodyRollAtAttitude360Deg).toBeLessThan(280);
+  });
+
+  it('prints 7.3 against §3\u2019s own rate, not the retired 5.4–5.9 s band', () => {
+    const row = ROWS.find((candidate) => candidate.id === '7.3');
+    expect(row?.band).toBe(`2.8–4.0 s ${PROVISIONAL}`);
+    expect(row?.model).toContain('cuerpo');
+    expect(row?.model).toContain(`${fixed(ROLL.timeFor360Sec, 2)} s`);
+    // 4.01 s is 0.3 % outside 4.00 s: the row says so instead of rounding it in.
+    expect(row?.verdict).toBe('MISS');
+  });
+
+  it('agrees with the suite: 7.4 a 29–32° turn on a 30–32 m radius near the ball', () => {
+    expect(TURN.bankDeg).toBeGreaterThan(29);
+    expect(TURN.bankDeg).toBeLessThan(32);
+    expect(TURN.airspeedMs).toBeGreaterThan(12.8);
+    expect(TURN.airspeedMs).toBeLessThan(13.7);
+    expect(TURN.sideslipDeg).toBeGreaterThan(1);
+    expect(TURN.sideslipDeg).toBeLessThan(3);
+    expect(TURN.radiusM).toBeGreaterThan(30);
+    expect(TURN.radiusM).toBeLessThan(32);
+    expect(TURN.radiusM / TURN.coordinatedRadiusM).toBeGreaterThan(1);
+    expect(TURN.radiusM / TURN.coordinatedRadiusM).toBeLessThan(1.05);
+  });
+
+  it('agrees with the suite: 7.4 rolls out of the bank and never steepens it', () => {
+    expect(SPIRAL.entryBankDeg).toBeGreaterThan(29);
+    expect(SPIRAL.entryBankDeg).toBeLessThan(31);
+    expect(SPIRAL.maxBankDeg).toBeLessThan(SPIRAL.entryBankDeg + 0.1);
+    expect(SPIRAL.worstRiseDeg).toBeLessThan(0.1);
+    expect(SPIRAL.endBankDeg).toBeGreaterThan(3);
+    expect(SPIRAL.endBankDeg).toBeLessThan(12);
+    expect(SPIRAL.heightLossM).toBeLessThan(15);
+    expect(SPIRAL.endSpeedMs).toBeGreaterThan(12);
+  });
+
+  it('agrees with the suite: 7.5 best glide 8.5–9.6 : 1 in the 8.5–9.4 m/s band', () => {
+    expect(GLIDE.best.airspeedMs).toBeGreaterThan(8.5);
+    expect(GLIDE.best.airspeedMs).toBeLessThan(9.4);
+    expect(GLIDE.best.sinkRateMs).toBeGreaterThan(0.85);
+    expect(GLIDE.best.sinkRateMs).toBeLessThan(1.1);
+    expect(GLIDE.best.glideRatio).toBeGreaterThan(8.5);
+    expect(GLIDE.best.glideRatio).toBeLessThan(9.6);
+    expect(GLIDE.handsOff.glideRatio).toBeGreaterThan(7.2);
+    expect(GLIDE.handsOff.glideRatio).toBeLessThan(7.8);
+    expect(GLIDE.best.glideRatio / GLIDE.handsOff.glideRatio).toBeGreaterThan(1.2);
+    expect(GLIDE.tooFast.airspeedMs).toBeGreaterThan(GLIDE.best.airspeedMs);
+    expect(GLIDE.tooFast.glideRatio).toBeLessThan(GLIDE.best.glideRatio);
+    expect(GLIDE.tooSlow.airspeedMs).toBeLessThan(GLIDE.best.airspeedMs);
+    expect(GLIDE.tooSlow.glideRatio).toBeLessThan(GLIDE.best.glideRatio);
+  });
+
+  it('agrees with the suite: 7.6 the lift ceiling below the 1 g stall speed', () => {
+    expect(STALL.crossingSpeedMs).not.toBeNull();
+    expect(STALL.crossingSpeedMs as number).toBeGreaterThan(5.4);
+    expect(STALL.crossingSpeedMs as number).toBeLessThan(5.9);
+    expect(STALL.crossingSpeedMs as number).toBeLessThan(STALL_G_SPEED);
+    expect(STALL.maxAlphaRad).toBeGreaterThanOrEqual(CEILING_ALPHA);
+    expect(GLIDE_CENTRED.crossingSpeedMs).toBeNull();
+    expect(GLIDE_CENTRED.maxAlphaRad).toBeLessThan(CEILING_ALPHA);
+  });
+
+  it('agrees with the suite: 7.7 level at 15.6–15.8 m/s with thrust equal to drag', () => {
+    expect(Math.abs(MAX_SPEED.level.climbRateMs)).toBeLessThan(0.01);
+    expect(Math.abs(MAX_SPEED.level.altitudeDriftM)).toBeLessThan(0.05);
+    expect(Math.abs(MAX_SPEED.level.speedDriftMs)).toBeLessThan(0.02);
+    expect(MAX_SPEED.level.airspeedMs).toBeGreaterThan(15.6);
+    expect(MAX_SPEED.level.airspeedMs).toBeLessThan(15.8);
+    expect(MAX_SPEED.level.thrustAlongPathN / MAX_SPEED.level.dragN).toBeGreaterThan(0.99);
+    expect(MAX_SPEED.level.thrustAlongPathN / MAX_SPEED.level.dragN).toBeLessThan(1.01);
+    expect(Math.abs(MAX_SPEED.level.liftSupportN / weight - 1)).toBeLessThan(0.002);
+    expect(MAX_SPEED.pulled.climbRateMs).toBeGreaterThan(0.3);
+    expect(MAX_SPEED.pushed.climbRateMs).toBeLessThan(-0.5);
+    expect(MAX_SPEED.level.airspeedMs).toBeLessThan(pitchSpeed(aircraft));
+    expect(thrustForce(aircraft, 1, 17)).toBeLessThan(0.6 * levelDragAt(17));
+  });
+});
+
+

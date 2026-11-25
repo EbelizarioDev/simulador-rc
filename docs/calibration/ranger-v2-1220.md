@@ -155,6 +155,11 @@ tolerance, and the decision that number settles. Fill in the **your measurement*
 go. A blank is evidence too — it means the item was not flown, which is different from "it
 agrees".
 
+**La tabla, sin abrir un test:** `npm run sign-off` recorre estos ocho renglones e imprime, para
+cada uno, el número que el modelo predice medido en ese momento por el arnés de escenarios, la
+banda de este documento y un `PASS`/`MISS` contra ella; el marcador `prov.` señala las filas
+cuyo objetivo es provisional e inventado, no medido en el avión real.
+
 **Instruments, when the phone is all you carry.** Video at 30 or 60 fps is the finest clock in
 the list: counting frames gives you 17–33 ms, tighter than any tolerance below. A stopwatch is
 enough for the climb and the turn. Ground distances (glide, speed runs, the 100 m reference)
@@ -208,16 +213,36 @@ roll, back to wings level. Phone: video it and count the frames from wings-level
 hold the stick over for the whole 360°, because stopping the roll when you want it is your job
 and not the aeroplane's.
 
-**Model:** **ASUMIDO — provisional, no medido.** 61 °/s average to 30° of bank and 68 °/s
-sustained, so a full 360° is predicted at **about 5.7 s** (tolerance 5.4–5.9 s). Nobody timed a
-roll on this airframe: the 5.7 s and its 5.4–5.9 s band were written into this document by the
-author as an estimate to calibrate against, so the number is a target until your stopwatch
-replaces it.
+**Model:** **ASUMIDO — provisional, no medido.** A held full-aileron roll from level cruise takes
+the model **4.01 s**, measured by integrating the body roll rate `p` to 360°: the airframe's
+rotation about its own longitudinal axis, wings level to wings level, which is the turn you time.
+That is **89.7 °/s averaged over the whole turn**. The band is **2.8–4.0 s**, which is §3's own
+roll-rate target of 90–130 °/s turned into a time (360/130 to 360/90) and not a band drawn around
+the model, so the prediction is a **MISS by 0.3 %** — 0.01 s past the 4.00 s edge.
 
-**Unlocks:** either §3's 90–130 °/s band or A11's aileron authority. If the real roll takes
-about 5.5 s, the band was an estimate written without an aileron coefficient and §3 is what
-changes. If it takes about 3 s, `Cl_δa` from A11's 0.4 effectiveness on an 8 mm throw is too
-weak, and the roll coefficients get recalibrated against your time.
+Two instruments were available and they disagree by 22 %, which is information rather than noise.
+Integrating the *attitude* — the roll of the relative quaternion's Z-Y-X Euler decomposition —
+gives **3.28 s**, and that reading is the wrong one: the same held roll drops the nose 83°, where
+the decomposition trades roll for yaw, and at the instant it claims 360° the airframe has rolled
+262°. The body rate is what stays a roll angle through the whole manoeuvre.
+
+It is also not a level roll, which is the figure's second caveat and the reason the average sits
+where it does. Holding the aileron with the elevator at trim lets the nose down, so the airframe
+loses 48 m and accelerates from 13.6 to 28.1 m/s; its rate climbs from **60.9 °/s** at 30° of bank,
+to **68 °/s** with the wing vertical, to **139 °/s** by the end of the turn. At cruise the airframe
+carries 60.9 °/s, a third below §3's band, and only the dive brings the whole-turn average up to
+that band's lower edge.
+
+**The previous 5.7 s (tolerance 5.4–5.9 s) is retired as arithmetic on the small-bank rate — 360°
+over the 61–68 °/s the airframe carries before the roll builds speed — and so is the 3.7 s recorded
+in §8 note 3, which is this same attitude integration (3.28 s today) and therefore not a
+measurement of the turn you time either.**
+
+**Unlocks:** either §3's 90–130 °/s band or A11's aileron authority. A real roll near 4 s means the
+band and the model agree, and what changes is nothing in §3; a real roll near 3 s means the model's
+`Cl_δa` — A11's 0.4 effectiveness on an 8 mm throw — is too weak and gets recalibrated against your
+time; a real roll of 5–6 s means §3's row was the invention, as the retired 5.7 s was, and the
+airframe really does carry only 60–70 °/s.
 
 **Your measurement:** ______
 
@@ -364,7 +389,7 @@ note says so.
 | Glide, best glide speed | ratio 9 ± 1.5, sink ~1.0 m/s at ~9 m/s | **9.37 : 1**, sink 0.95 m/s at 8.97 m/s | **met** |
 | Glide, hands off at the trim attitude | — | 7.48 : 1 at 13.5 m/s | informational: the airframe's glide is only as good as the speed the pilot holds |
 | Stall, power off, full pull | 7.3 m/s ± 0.5 (1 g, derived) | lift ceiling reached at **5.68 m/s** | dynamic pull-down, not a 1 g stall — see note 2 |
-| Roll rate at cruise | 90–130 °/s | **60.9 °/s** average to 30° of bank in 0.496 s, **68 °/s** once the wing is vertical | **not met**, 32 % below the lower edge — see note 3 |
+| Roll rate at cruise | 90–130 °/s | **60.9 °/s** average to 30° of bank in 0.496 s, **68 °/s** once the wing is vertical, **89.7 °/s** averaged over a whole held roll (**4.01 s**) | **not met** at cruise, 32 % below the lower edge; the whole-turn average touches the edge only because the roll dives — see note 3 |
 | Turn radius, 30° bank at cruise | 31 m (30–32, provisional) | **31.8 m** at 30.6° bank and 13.32 m/s, with **1.1° of sideslip** | **conditionally met against a provisional target** — see note 4 |
 | Hands-off spiral from 30° of bank at cruise | bank decreases to 3–12° in 10 s and never passes its entry (provisional) | **30.0° → 6.4°** in ten seconds, 3.0 m of height lost, no steepening | **conditionally met against a provisional target** — see note 4 |
 | Max level speed | ~17 m/s (61 km/h) | **15.70 m/s** (56.5 km/h) at full throttle, elevator 0.137 forward of centred | **not met**, 8 % below — see note 5 |
@@ -391,20 +416,29 @@ at which the wing can carry the weight in 1 g flight. The scenario asserts the r
 fifth of a second later) rather than equality, because a 6 g pull and a slow deceleration
 reach the same `CL_max` at different speeds and both are correct.
 
-**Note 3 — the model rolls slower than the target band.** 60.9 °/s average to 30° of bank in
-0.496 s, and 68 °/s by the time the wing is vertical — measured in the core, not asserted, because
-the scenario stops measuring at 30° of bank — against 90–130 °/s. T6d moved `clBetaPerRad`,
-`cnBetaPerRad` and `yawDampingPerRad`; it did not touch `Cl_δa` = 0.166 /rad from the flown 8 mm
-aileron or `Cl_p` = −0.45. The rate answers to the whole set rather than to one coefficient: with
-this lateral set and `clBetaPerRad` returned to −0.05 the average to 30° measures 64.4 °/s, and
-the set this file carried before T6d measured 61.5 °/s. Rolling inside the band would still need
-about 35 % more aileron authority or 35 % less damping; both are estimates (A11), and the target
-is an estimate too, so nothing is tuned here until the owner times a real roll. One number is
-corrected while it is visible: §7.3's predicted 5.7 s is arithmetic on those two rates, and
-integrating the model's roll angle through a held roll instead gives **3.7 s** (likewise measured
-directly, not asserted), because the rate grows with the speed the roll costs. That gap belongs to
-A11, not to T6d, and it is written down rather than smoothed: a 5.4–5.9 s band would not survive
-the integration either.
+**Note 3 — the model rolls slower than the target band at cruise, and reaches its edge only by
+diving.** 60.9 °/s average to 30° of bank in 0.496 s, and 68 °/s with the wing vertical — measured
+in the core, and asserted since T12 by the sign-off report, `tools/sign-off/report.test.ts` —
+against 90–130 °/s. T6d moved `clBetaPerRad`, `cnBetaPerRad` and `yawDampingPerRad`; it did not
+touch `Cl_δa` = 0.166 /rad from the flown 8 mm aileron or `Cl_p` = −0.45. The rate answers to the
+whole set rather than to one coefficient: with this lateral set and `clBetaPerRad` returned to
+−0.05 the average to 30° measures 64.4 °/s, and the set this file carried before T6d measured
+61.5 °/s. Rolling inside the band would still need about 35 % more aileron authority or 35 % less
+damping; both are estimates (A11), and the target is an estimate too, so nothing is tuned here
+until the owner times a real roll.
+
+The whole turn is the row §7.3 asks the owner to time, and integrating the **body roll rate `p`**
+to 360° gives **4.01 s** — 89.7 °/s averaged over the roll (T12). That is the honest instrument:
+the attitude quaternion's Z-Y-X Euler roll reads **3.28 s**, 22 % earlier, because the held roll
+drops the nose 83° and the decomposition stops being a roll there — at the instant it claims 360°
+the airframe has rolled 262°. The 68 °/s is the rate with the wing vertical, not a sustained one:
+the roll dives (48 m of height, 13.6 → 28.1 m/s) and the rate climbs to 139 °/s by the end of the
+turn, which is the only reason the whole-turn average reaches §3's band at 89.7 °/s. **The 5.7 s
+of §7.3 is retired as arithmetic on the small-bank rate — 360° over the 61–68 °/s the airframe
+carries before the roll builds speed — and the 3.7 s this note used to print with it is the same
+attitude integration that reads 3.28 s today, retired with it for the reason above; neither was
+ever a measurement of the turn the owner times.** That gap belongs to A11, not to T6d, and it is
+written down rather than smoothed.
 
 **Note 4 — the turn was 30 % wide because it skidded; it is now nearly coordinated, against a
 provisional target.** Holding 30.6° of bank at cruise — a pilot holding the bank with the

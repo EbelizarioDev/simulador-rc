@@ -69,6 +69,8 @@ que el trim no entra todavía.
 | T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | worker | — |
 | T9 | Bajar el costo del paso del core lo suficiente para que diez minutos de vuelo se repliquen en menos de un segundo, que es lo que M1 pedía: costaba ~40 µs por paso y diez minutos son 150 000 pasos. No bloquea v1 | S6 | worker | `—` |
 | T10 | Medir el costo en **tiempo de CPU** y no en reloj de pared: los dos guards de reloj fallaron por contención del host (load average 25–66 sobre 12 núcleos), no por el costo del simulador. `replay` lee `process.cpuUsage()` y la propiedad de amplitud de ráfagas afirma una vez por eje en vez de 90 000 veces. Seguimiento de R3-002 | S2, S6 | worker | `—` |
+| T11 | Tabla de sign-off: `npm run sign-off` imprime, por cada ítem de §7, el número que el modelo predice medido en el momento por el arnés de escenarios, su banda y `PASS`/`MISS`, con `prov.` en las filas de objetivo provisional y 7.8 esperando el modelo de suelo (T6c) | S2, S6 | worker | `—` |
+| T12 | El número de §7.3, medido con la definición del dueño: la vuelta completa son `4.01 s` (`89.7 °/s`) integrando la **tasa de alabeo del cuerpo**, no la actitud, que da `3.28 s` y falla por bloqueo de Euler con la nariz a 83°; la banda `2.8–4.0 s` se deriva de §3 (`90–130 °/s`) y el `5.7 s` y el `3.7 s` se retiran —uno era aritmética sobre la tasa de banco pequeño y el otro la lectura de actitud que se rompe—. `tools/` y `vitest.sign-off.config.ts` entran en el `include` de `tsconfig.json` | S1, S2, S6 | worker | `—` |
 
 Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → T8. T6a va antes de T6b
 porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
@@ -592,3 +594,100 @@ padre, por eso su columna Commit queda en `—`). El juego lateral quedó cerrad
   **provisionales e inventados**, no medidos: la calibración vale lo que valgan ellos y se
   reabre con las mediciones de §7.4 (círculo cronometrado, bola centrada o no, y qué hace el
   banco al soltar los sticks).
+
+**T11 — la tabla de sign-off, medida en el momento de imprimirla** (route `worker`; el commit es
+del padre, por eso su columna Commit queda en `—`). El dueño juzga M0 comparando este modelo con
+su Ranger en el aire, y hasta ahora los números de §7 sólo se veían leyendo aserciones dentro de
+la suite.
+
+- **Qué mide.** `npm run sign-off` imprime una fila por ítem de §7 (7.1–7.8) con la maniobra en
+  una línea, el número que el modelo predice, la banda que §7 declara y `PASS`/`MISS` contra ella.
+  Cada número sale de volar el modelo por el arnés de escenarios (`tests/scenario/harness.ts`) en
+  el momento de imprimir: nada se copia de la prosa del documento. Medido hoy: 7.1 `0.00000 m` y
+  `0.00000 m/s` (PASS); 7.2 `1.89 m/s` a `13.47 m/s`, 100 m en `52.9 s` (PASS); 7.3 `3.28 s` por
+  vuelta (MISS, ver abajo); 7.4 `1.13°` de resbalamiento sobre `31.81 m` de radio, `15.00 s` por
+  vuelta y espiral `6.37°` a los 10 s (PASS); 7.5 `9.37 : 1` a `8.97 m/s`, y `7.48 : 1` manos
+  fuera (PASS); 7.6 `5.68 m/s` (PASS); 7.7 `15.70 m/s` (PASS).
+- **Qué no hace, a propósito.** No es un guardián: sale con 0 aunque haya filas en `MISS`, no
+  escribe archivos en el repositorio y no toca `src/**`. No afirma que el modelo sea correcto: el
+  `PASS` sólo dice que el número medido cae dentro de la banda que §7 declara, y la comparación
+  con el avión real sigue siendo la del dueño. No mide 7.8: v1 no tiene contacto con el suelo,
+  ruedas ni fricción, así que esa fila imprime `NOT MEASURABLE YET — takeoff needs the ground
+  model (T6c)` en vez de inventar un despegue; **7.8 espera a T6c**, que es el modelo de suelo.
+  Tampoco corrige los objetivos provisionales de §7.3 y §7.4: los marca `prov.` y los deja como
+  están hasta que lleguen las mediciones del dueño.
+- **7.3 en `MISS` es la respuesta honesta.** La banda `5.4–5.9 s` de §7.3 es aritmética sobre dos
+  tasas de alabeo; integrando el ángulo de alabeo del modelo a lo largo de un alabeo sostenido dan
+  `3.28 s` (integrando la tasa de alabeo del cuerpo, `4.01 s`). §8 nota 3 ya registra esa
+  diferencia y la deja en manos de A11 —la autoridad del alerón—, no de T6d, y el renglón va
+  marcado `prov.` porque su objetivo lo es. El `MISS` es exactamente la información que el dueño
+  lleva al campo, y por eso el comando no lo trata como un fallo.
+- **Cómo corre sin agregar dependencias.** `node` no puede importar `src/**` (imports sin
+  extensión), así que la tabla corre por vitest con una segunda config,
+  `vitest.sign-off.config.ts`, que incluye sólo `tools/sign-off/report.test.ts`, y `package.json`
+  gana `"sign-off": "vitest run --config vitest.sign-off.config.ts"`. La suite normal
+  (`vitest.config.ts`, `tests/**`) no levanta el informe, así que `npm test` sigue reportando los
+  mismos 210 tests en 18 archivos.
+- **Lo que el informe le debe a la suite.** Como cada escenario registra su `describe` al
+  importarse y los archivos no exportan sus mediciones, el informe repite cada medición y paga la
+  duplicación con tests de acuerdo: cada número impreso se afirma contra la banda que el escenario
+  real afirma, de modo que si el informe se separa de la suite falla ahí en vez de imprimir una
+  respuesta equivocada con confianza. Así se cumple lo que la tarea pedía en lugar de un rojo: no
+  hay comportamiento nuevo que hacer fallar primero, y la prueba es que las siete filas medidas
+  caen dentro del mundo de las aserciones —el único `MISS` es el de §7.3, cuya banda ningún
+  escenario afirma—.
+- **Un detalle de método, para que nadie lo lea como un número más.** El 360° se integra sobre el
+  ángulo de alabeo del cuerpo tomado del cuaternion de actitud y no sobre `bankAngleOf`, porque
+  pasado el vertical el `atan2` del eje del ala deja de ser un ángulo de alabeo —el propio arnés
+  lo advierte y el escenario de alabeo por eso sólo muestrea por debajo de 30°—.
+- **Verificación**: `npm run sign-off` imprime la tabla y sale con 0; `npx tsc --noEmit` limpio;
+  `npm test` 210 tests verdes (18 archivos). Ningún archivo de `src/**` ni de `tests/**` tocado.
+
+**T12 — el número de §7.3, medido con la definición del dueño y con la banda de §3** (route
+`worker`; el commit es del padre, por eso su columna Commit queda en `—`). El informe de T11
+imprimió tres cifras distintas para la misma vuelta y no las reconcilió: la prosa de §7.3 decía
+`5.7 s`, la nota 3 de §8 decía `3.7 s` y el informe medía `3.28 s` integrando la actitud y
+`4.01 s` integrando la tasa del cuerpo. Ninguna de las cuatro estaba justificada.
+
+- **La definición primero.** Lo que el dueño cronometra en el campo —desde crucero nivelado, alerón
+  a tope, contar hasta que el avión dio una vuelta completa y volvió a quedar nivelado— es una
+  rotación sobre el **eje longitudinal**, así que la integral de la tasa de balanceo del cuerpo
+  (`p`) es el instrumento. La integración de la actitud, que T11 creía la buena, **se midió y
+  falló**: la extracción es el alabeo de la descomposición Z-Y-X de Euler, que sólo es un alabeo
+  mientras el cabeceo relativo se queda lejos de ±90°, y este alabeo baja la nariz 83°. Avanza 9°
+  en un paso de 4 ms donde el avión giró medio grado, y en el instante en que dice 360° el avión
+  lleva **262°** reales. Se queda en el informe, al lado de la buena, para que la diferencia se vea
+  en vez de esconderse eligiendo el instrumento más lindo.
+- **El número medido.** `4.01 s` por vuelta, es decir **`89.7 °/s`** promediados sobre el giro,
+  frente a `60.9 °/s` a 30° de banco y `68 °/s` con el ala vertical. El giro no es nivelado y eso
+  hay que decirlo: con el elevador en el recorte la nariz baja, el avión pierde `48 m`, pasa de
+  `13.6` a `28.1 m/s` y su tasa sube hasta `139 °/s` al final de la vuelta. A crucero el avión
+  tiene `60.9 °/s`, un tercio por debajo de §3, y sólo la picada lleva el promedio de la vuelta
+  completa al borde inferior de la banda.
+- **La banda se deriva de §3, no del modelo.** §3 ya declara `90–130 °/s`; una vuelta de 360° bajo
+  esa tasa son `360/130`–`360/90` = **`2.8–4.0 s`**. Contra ella el `4.01 s` medido es **MISS por
+  0.3 %**, `0.01 s` pasado el borde: no se redondea hacia adentro ni se ensancha la banda para que
+  entre. La fila conserva su `prov.` porque el objetivo de §3 sigue siendo una estimación del autor,
+  no una medición del dueño.
+- **Lo que se retira, con nombre y causa.** El `5.7 s` de §7.3 (banda `5.4–5.9 s`) era aritmética
+  sobre la tasa de banco pequeño — 360° entre los `61–68 °/s` que el avión tiene antes de que la
+  vuelta gane velocidad —; el `3.7 s` de §8 nota 3 y el `3.28 s` del informe son el mismo
+  instrumento de actitud, que hoy mide `3.28 s` y deja de medir un alabeo en cuanto la nariz baja
+  83°. Ninguno de los dos era una medición de la vuelta que el dueño cronometra. §7.3 y §8 nota 3
+  se reescribieron con el número, el método, la definición, la banda y su ancla, y con una frase
+  que retira las cifras viejas; la frase de nota 3 que decía «68 °/s sustained» ahora dice que son
+  `68 °/s` con el ala vertical y que la tasa sigue subiendo con la picada, que es lo que de verdad
+  pasa.
+- **`tools/` entra en el typecheck.** El `include` de `tsconfig.json` cubría `src`, `tests` y
+  `vitest.config.ts`, así que `npx tsc --noEmit` no miraba el informe que T11 commiteó. Ahora
+  incluye `tools` y `vitest.sign-off.config.ts`: se comprobó metiendo un error de tipo deliberado
+  en `tools/sign-off/report.test.ts` (`error TS2339` en la línea 600) y revirtiéndolo. Un chequeo
+  que ignora el código nuevo es el mismo problema que un número que nadie midió.
+- **Rojo y verde, observados.** Rojo con las aserciones nuevas sobre el informe viejo: `expected
+  3.276 to be greater than 3.9` (la cifra impresa era la de la actitud) y `expected '5.4–5.9 s ·
+  prov.' to be '2.8–4.0 s · prov.'` (la banda retirada). Verde con la integración del cuerpo y la
+  banda derivada de §3: `npm run sign-off` 14 tests verdes e imprime `7.3 … tasa del cuerpo
+  integrada, 4.01 s · 89.7 °/s medios | 2.8–4.0 s · prov. | MISS`.
+- **Verificación**: `npm run sign-off` imprime la tabla y sale con 0; `npx tsc --noEmit` limpio y
+  cubriendo `tools/`; `npm test` 210 tests verdes (18 archivos, igual que en T11: la suite normal
+  no levanta el informe). Ningún archivo de `src/**` tocado.
