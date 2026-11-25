@@ -217,14 +217,19 @@ describe('replay from an input script', () => {
       expect(result.finalState.time).toBeCloseTo(600, 6);
       expect(result.frames.length).toBe(TELEMETRY_CAPACITY);
 
-      // A regression guard, not an M1 target. Ten minutes is 150,000 fixed steps and
-      // the core costs ~40 µs per step, so this replay measures 5.2–5.6 s alone and
-      // 7.2–8.4 s with the rest of the suite running beside it; the "under a
-      // second" target is unreachable without optimising the integrator and is
-      // written down as T9 instead. 17 s is a little over 2x the worst run observed
-      // here: an order-of-magnitude regression (tens of seconds) still fails it, a
-      // loaded machine does not.
-      expect(elapsedMs).toBeLessThan(17_000);
+      // M1's criterion is literally this: a ten-minute flight replays in under a
+      // second. Ten minutes is 150,000 fixed steps, and the cost that used to sit
+      // in each one was the trim solve recomputed inside `aerodynamicMoment` —
+      // 34.8 µs of a 36.7 µs step. Derived once per `Aircraft`, the step costs
+      // ~1.9 µs and this replay measures 0.35–0.37 s alone, so the criterion holds
+      // with a 2.9x margin. The budget is 3,000 ms, not 1,000, because the suite
+      // runs its files in parallel: the same replay measures 1.02–1.74 s beside the
+      // other sixteen over ten runs, and a one-second budget would test the
+      // machine's load instead of the integrator. Three seconds is 3x the criterion
+      // and 1.7x the worst loaded run observed, and it still fails the regression
+      // the criterion is about — derived work back in the step costs 5.3 s solo and
+      // well over ten seconds loaded, a factor, not milliseconds.
+      expect(elapsedMs).toBeLessThan(3_000);
     },
     30_000,
   );

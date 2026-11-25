@@ -31,6 +31,13 @@ function withCgMeters(meters: number): Aircraft {
   return validateAircraft(raw);
 }
 
+/** The same airframe flown heavier, in kilograms. */
+function withAllUpMass(kilograms: number): Aircraft {
+  const raw = JSON.parse(RAW) as { mass: { allUpMass: number } };
+  raw.mass.allUpMass = kilograms;
+  return validateAircraft(raw);
+}
+
 /** u = q S: dynamic pressure times the wing area, the whole longitudinal state. */
 function dynamicPressureArea(aircraft: Aircraft, speedMs: number): number {
   return dynamicPressure(SEA_LEVEL_DENSITY, speedMs) * aircraft.geometry.wingArea;
@@ -99,6 +106,58 @@ describe('the trim point', () => {
     const first = trimPoint(load());
     const second = trimPoint(load());
     expect(second).toEqual(first);
+  });
+
+  it('solves once per airframe and never answers for another one', () => {
+    const aircraft = load();
+    const first = trimPoint(aircraft);
+
+    // The same instance is answered from its own memo instead of re-bisecting:
+    // identity is the observable proof that no 64-halving solve ran again, which
+    // is what keeps a fixed step off the trim solve's cost.
+    expect(trimPoint(aircraft)).toBe(first);
+
+    // A different airframe is a different key, so its answer is its own and the
+    // first airframe's memo is untouched: a heavier Ranger trims faster, and
+    // neither number drifts when the other is asked for.
+    const heavier = withAllUpMass(1.2);
+    const other = trimPoint(heavier);
+    expect(other).not.toBe(first);
+    expect(other.speedMs).toBeGreaterThan(first.speedMs);
+    expect(trimPoint(aircraft)).toBe(first);
+    expect(trimPoint(aircraft).speedMs).toBe(first.speedMs);
+    expect(trimPoint(heavier)).toBe(other);
+  });
+
+  it('hands out a trim point that a caller cannot corrupt for everyone else', () => {
+    const aircraft = load();
+    const trim = trimPoint(aircraft);
+    const { speedMs, alphaRad, liftCoefficient } = trim;
+
+    // The memo hands the *same* object back on every step instead of copying it,
+    // so that object has to be immutable. `readonly` is erased at run time: without
+    // the freeze, one caller writing to what it was given would be editing every
+    // later step's trim inside the core, and no type would have complained.
+    expect(Object.isFrozen(trim)).toBe(true);
+
+    // Both ways in are refused, by the engine and not by luck: a plain assignment
+    // (this file is a module, so it runs strict like every `src/**` file) and a
+    // redefinition both throw.
+    expect(() => {
+      (trim as { speedMs: number }).speedMs = 999;
+    }).toThrow();
+    expect(() =>
+      Object.defineProperty(trim, 'speedMs', { value: 999, writable: true }),
+    ).toThrow();
+
+    // And the airframe's memo still holds the airframe's own numbers, so a write
+    // that somehow got past the freeze would still be visible here.
+    const again = trimPoint(aircraft);
+    expect(again).toBe(trim);
+    expect(again.speedMs).toBe(speedMs);
+    expect(again.alphaRad).toBe(alphaRad);
+    expect(again.liftCoefficient).toBe(liftCoefficient);
+    expect(Object.isFrozen(again)).toBe(true);
   });
 
   it('costs the airframe its own cruise throttle, which is not an argument', () => {

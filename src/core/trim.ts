@@ -60,6 +60,16 @@
  * heading and a height is the pilot's job, and trim is explicitly out of scope
  * for now.
  *
+ * **The solve runs once per airframe, not once per call.** It is 64 halvings
+ * around 64 halvings — about 35 µs — and `zeroLiftPitchMoment` needs it on every
+ * integration step, which used to make 95 % of a step's cost this solve on a
+ * value that cannot change: the answer is a function of the airframe alone. The
+ * memo is a `WeakMap` keyed by the airframe instance, so it belongs to the
+ * airframe rather than to this module: two different aircraft can never share an
+ * entry, `validateAircraft` deep-freezes every airframe so the key cannot change
+ * under the entry, and an airframe that goes away takes its entry with it. The
+ * returned point is frozen too, so a caller cannot corrupt the memo.
+ *
  * Nothing here touches the DOM, a renderer or the clock.
  */
 
@@ -175,18 +185,36 @@ function pathBalance(
   return thrust * Math.cos(alphaRad) - dragAtDynamicPressureArea(aircraft, u, liftCoefficient);
 }
 
+/** One solved trim point per airframe, keyed by the airframe instance itself. */
+const TRIM_POINTS = new WeakMap<Aircraft, TrimPoint>();
+
 /**
- * The airframe's trim point: the speed, angle of attack, lift coefficient and
- * throttle at which level flight balances hands-off.
+ * The airframe's trim point, solved once per `Aircraft` instance.
  *
- * The bracket is the attached-flow floor `u = W / CL_max` up to the
- * dynamic-pressure-area of the propeller's pitch speed, above which the
- * available thrust is clamped to zero. A motor too weak to hold the weight at
- * the cruise throttle leaves the bracket with no sign change; bisection then
- * returns the floor, which is honest — the wing cannot hold level flight any
- * slower than that.
+ * The trim point is a pure function of the airframe, and an airframe is frozen
+ * by `validateAircraft`, so there is nothing for a cache to invalidate. Keying it
+ * by the instance keeps the memo inside the airframe's own lifetime and makes it
+ * impossible for two aircraft to see each other's trim.
  */
 export function trimPoint(aircraft: Aircraft): TrimPoint {
+  const memoized = TRIM_POINTS.get(aircraft);
+  if (memoized !== undefined) {
+    return memoized;
+  }
+  const solved = Object.freeze(solveTrimPoint(aircraft));
+  TRIM_POINTS.set(aircraft, solved);
+  return solved;
+}
+
+/**
+ * The solve behind `trimPoint`. The bracket is the attached-flow floor
+ * `u = W / CL_max` up to the dynamic-pressure-area of the propeller's pitch
+ * speed, above which the available thrust is clamped to zero. A motor too weak to
+ * hold the weight at the cruise throttle leaves the bracket with no sign change;
+ * bisection then returns the floor, which is honest — the wing cannot hold level
+ * flight any slower than that.
+ */
+function solveTrimPoint(aircraft: Aircraft): TrimPoint {
   const throttle = aircraft.thrust.cruiseThrottleFraction;
   const area = aircraft.geometry.wingArea;
   const pitchSpeedMs = pitchSpeed(aircraft);

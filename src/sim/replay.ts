@@ -5,10 +5,13 @@
  * initial state plus a given input script must produce the same trajectory every
  * time" — and the M1 acceptance criterion lives here: the same script replayed
  * twice produces identical samples and states. M1 also asked for ten minutes of
- * flight replayed "in under a second"; measured, it is ~5.5 s here, because the
- * core costs ~40 µs per fixed step and ten minutes is 150,000 of them. That cost
- * is the integrator's and not replay's, so it is a follow-up (T9) and the test
- * that guards replay measures against a budget instead of that target.
+ * flight replayed "in under a second"; ten minutes is 150,000 fixed steps, and
+ * after T9 the core costs about 2 µs per step, so that replay measures ~0.4 s
+ * here — under M1's second, solo or with the whole suite beside it. The cost that
+ * dominated a step was the trim solve recomputed inside `aerodynamicMoment`
+ * (34.8 µs of 36.7 µs); `trim.ts` now solves it once per airframe, and nothing in
+ * a step is cached that a change to the airframe could invalidate, because every
+ * airframe is frozen.
  *
  * Two things make a replay reproducible, and neither is an optimisation:
  *

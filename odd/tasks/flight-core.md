@@ -67,15 +67,16 @@ que el trim no entra todavía.
 | T6d | Calibración lateral-direccional conjunta: `Cn_r`, `Cn_β`, `Cl_β`, `Cn_δr` y `Cl_p` como un solo juego, para que un viraje sostenido no derive en 8° de resbalamiento ni la corrección abra una espiral | S1, S2, S6 | — | — |
 | T7 | Telemetría: frame con magnitudes cerradas, ring buffer de 5 s a 100 Hz, replay desde un script de entradas | S6 | worker | — |
 | T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | worker | — |
-| T9 | Bajar el costo del paso del core lo suficiente para que diez minutos de vuelo se repliquen en menos de un segundo, que es lo que M1 pedía: hoy cuesta ~40 µs por paso y diez minutos son 150 000 pasos. No bloquea v1 | S6 | inline | — |
+| T9 | Bajar el costo del paso del core lo suficiente para que diez minutos de vuelo se repliquen en menos de un segundo, que es lo que M1 pedía: costaba ~40 µs por paso y diez minutos son 150 000 pasos. No bloquea v1 | S6 | worker | `—` |
 
 Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → T8. T6a va antes de T6b
 porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
 modelo. T6c y T6d no bloquean la cadena: T6c espera el modelo de suelo y T6d espera las
 mediciones del dueño (§7 del documento de calibración) para no calibrar contra una
-tolerancia inventada. All inline except T8, which goes to the writer: once the scenarios
-exist, the results table and the questionnaire are a bounded write over numbers that are
-already measured, not a design decision.
+tolerancia inventada. All inline except T8 and T9, which go to the writer: T8 once the scenarios exist — the results
+table and the questionnaire are a bounded write over numbers that are already measured, not a
+design decision — and T9 because the profile names the cost before any code moves, so the
+work is bounded by that measurement rather than by a judgement call.
 
 T3b was not in the original plan: assembling the moments for T4 needs the derivative set, and
 the lateral coefficients (`lateral`) were already declared in the data file without a consumer.
@@ -373,3 +374,83 @@ parent's). Two deliverables, plus the last §3 row that still had no number.
   file touched and no `tests/scenario/harness.ts` change — the bisection and the level-drag helper
   live inside the new scenario, and the harness is shared by four other scenarios.
 - 205 tests green, `tsc --noEmit` clean. README's test count corrected from 201 to 205.
+
+**T9 — the fixed step costs 1.9 µs instead of 36.7 µs** (route `worker`; the commit is the
+parent's). M1's last acceptance criterion is now literally met: ten minutes of flight replays in
+0.35 s.
+
+- **Profiled first, in a scratch harness outside the worktree** (a vitest rooted in a temp
+  directory, 200k–500k calls per entry, warm JIT), because the `T7` log entry said where the cost
+  was and not what it was. Base commit, still air, per call:
+
+  | what | µs per call |
+  |---|---|
+  | `step()` total | **36.7** |
+  | `zeroLiftPitchMoment()` | **34.8** |
+  | `trimPoint()` | 33.2 |
+  | `aerodynamicMoment()` | 35.4 |
+  | `stabilityDerivatives()` | 0.069 |
+  | `inertiaTensor()` | 0.149 |
+  | `aerodynamicForce()` | 0.287 |
+  | `thrustForce()` | 0.038 |
+
+  So 95 % of a step was **one derived value, recomputed every step**: `aerodynamicMoment` calls
+  `zeroLiftPitchMoment`, which calls `trimPoint`, which runs 64 outer halvings × 64 inner halvings
+  — about 4,100 lift evaluations and 128 sines and cosines — for an answer that is a function of
+  the airframe alone. Not the atmosphere (gusty air measured 36.8 µs, the same as still air), not
+  allocation in the integrator, not the `Math` calls in the frame helpers.
+- **Fix: the trim solve belongs to the airframe.** `trim.ts` memoises it in a
+  `WeakMap<Aircraft, TrimPoint>` keyed by the instance and freezes the result. `validateAircraft`
+  deep-freezes every airframe, so the key cannot change under its entry: the memo is invalidated
+  by construction rather than by a rule someone has to remember. Two aircraft cannot share an
+  entry, an airframe that goes away takes its entry with it, and it is not a module-level slot
+  holding "the" trim point.
+- **Physics did not move, bit for bit.** A differential harness measured §8's rows on the base
+  commit and on this change, and every one is `Object.is`-identical, not merely equal to the third
+  decimal: trim **13.561234703408212 m/s**, **1.5564359396533225°**, CL **0.3722421928449501**;
+  hands-off level **0 m and 0 m/s** over 30 s; climb speed **13.468248701743702 m/s**; best glide
+  **9.367675451311904 : 1** at **0.9515009581217339 m/s** sink and **8.965556787170252 m/s**;
+  hands-off glide **7.477650673511108 : 1**; turn **30.60958940523399°**, **13.2572308376388 m/s**,
+  **39.413142717531485 m** radius, **7.611457374169371°** sideslip; max level speed
+  **15.727928803535638 m/s** at elevator **-0.138671875**. A 60 s gusty scripted replay produced
+  the same final state and all 500 telemetry frames, bit for bit. No assertion in `tests/**` was
+  edited to accommodate the change — the new test is an addition, not a rewrite.
+- **Before → after, per step and per replay:** 36.7 → **1.94 µs** still air, 36.8 → **1.82 µs**
+  gusty. Ten minutes: **5,319 ms** → **370 ms** in the profiling
+  harness and **350 ms** in the unit test; with the other sixteen suite files running beside it,
+  1.02–1.74 s over ten runs. A fresh airframe pays one 0.3 ms solve and nothing afterwards.
+- **Nothing dominates the step any more**, which is why the work stops here: after the fix
+  `aerodynamicMoment` 0.50 µs, `aerodynamicForce` 0.20, `inertiaTensor` 0.11,
+  `stabilityDerivatives` 0.06, `thrustForce` 0.03, the rest the frame arithmetic. Deliberately not
+  memoised: derivatives and tensor would buy ~0.17 µs (9 %) and add two caches that have to stay
+  honest, and `inertiaTensor` cannot be memoised without handing out a shared object —
+  `tests/unit/aircraft.test.ts` deliberately checks that mutating a returned value cannot corrupt
+  the airframe.
+- **Budget: 3,000 ms.** 1 s is the criterion and the replay does it in 0.35 s solo, so the
+  criterion holds with a 2.9x margin. The budget is not 1,000 ms because the suite runs its files
+  in parallel: the same replay measures 1.02–1.74 s beside them over ten runs, so a one-second
+  budget would test the machine's load instead of the integrator. 3,000 ms is 3x the criterion and
+  1.7x the worst loaded run observed, and it still fails the regression that matters — put
+  per-step derived work back and it is 5.3 s solo, a factor, not a few milliseconds.
+- **Test-first:** the ten-minute criterion went RED at the old cost
+  (`expected 5319.355651 to be less than 1000`), then GREEN at 350 ms. The new guard
+  `solves once per airframe and never answers for another one` in `tests/unit/trim.test.ts` pins
+  the memo — object identity is the observable proof that no 64-halving solve ran again — and that
+  a second, heavier airframe gets its own trim without moving the first one's.
+- **The other half of the memo, pinned too.** The memo hands the *same* object to every step
+  instead of copying it, so the freeze is not decoration: delete it and one caller writing to what
+  it was given edits every later step's trim inside the core. Independent verification found that
+  half unguarded — removing `Object.freeze` kept the whole suite green — so
+  `hands out a trim point that a caller cannot corrupt for everyone else` now asserts the point is
+  frozen, that both a plain assignment and a redefinition throw, and that the airframe still
+  answers with its own numbers afterwards. RED against a mutable variant (freeze deleted, then
+  restored): `expected false to be true`, and a direct write took the memo's `speedMs` from
+  13.561234703408212 to 999; GREEN with the freeze in place, where the write throws
+  `Cannot assign to read only property 'speedMs'` and the memo still answers 13.561234703408212.
+- **The surprise worth recording:** the rule "nothing derivable is stored", implemented as "derive
+  it on every call", is what made the simulator 19x slower than it needed to be. The rule was
+  never the problem and the fix keeps it: the trim is still derived, once per airframe instead of
+  150,000 times per replay.
+- Docs corrected where they carried the old cost: the `src/sim/replay.ts` header and the
+  `README.md` line that promised ~5.5 s for ten minutes. Full suite 2.37 s (8.9 s at `T7`, a
+  replay this task is most of), 207 tests green, `tsc --noEmit` clean.
