@@ -27,29 +27,39 @@
  *   is what makes the wheel rigid rather than springy — it never penetrates, so
  *   there is nothing to repair afterwards.
  * - Coulomb friction at each wheel only ever cancels slip, never creates it, and
- *   its heading and lateral directions are the body axes *projected* onto the
- *   plane the tyre is standing on, so a pitched or banked airframe cannot have its
- *   friction push into the ground or pull away from it. The projection is what
- *   makes the friction tangent, **except in the orientation where it vanishes** —
- *   a 90-degree bank or the nose straight up, where the wheel's lateral or forward
- *   axis has become the normal itself. `tangentTo` says what happens there: the
- *   axis is kept as it is, so friction does run along the normal in that pose —
- *   measured residue 0.20 N s on a buried main at 3 m/s with the brakes on, bounded
- *   by `mu * N` like any other friction impulse — and the normal impulse re-solved
- *   after it is what keeps the plane constraint satisfied anyway. The whole
- *   longitudinal demand — rolling resistance plus the brake's `torque / radius` —
- *   is bounded by the one `mu * N` cap of that step rather than by two caps added
- *   together. The nose wheel steers, so its friction axes rotate by the steer
- *   angle and its lateral grip becomes the yaw moment a pilot feels as nosewheel
- *   authority.
+ *   its two directions are a **tangent basis** built for the plane the tyre is
+ *   standing on, so a pitched or banked airframe cannot have its friction push
+ *   into the ground or pull away from it. The heading is the wheel's own forward
+ *   direction projected into the plane; the lateral direction is then *derived*
+ *   from that heading and the normal, `forward x normal`, so the two are
+ *   orthogonal by construction. Projecting the body's lateral axis independently
+ *   is not the same thing and is not good enough: at 8 degrees of pitch and 6 of
+ *   bank the two projections meet 0.83 degrees short of a right angle, and each
+ *   impulse then leans on the other axis — measured, 1.4 % of a purely
+ *   longitudinal step came out across the tyre. The basis is tangent **except in
+ *   the orientation where a projection vanishes** — a 90-degree bank or the nose
+ *   straight up, where the wheel's lateral or forward axis has become the normal
+ *   itself. `tangentTo` says what happens there: the axis is kept as it is, so
+ *   friction does run along the normal in that pose — measured residue 0.20 N s
+ *   on a buried main at 3 m/s with the brakes on, bounded by `mu * N` like any
+ *   other friction impulse — and the normal impulse re-solved after it is what
+ *   keeps the plane constraint satisfied anyway. What that costs is tangency, not
+ *   orthogonality: the other axis is perpendicular to the one that was kept.
+ *   The whole longitudinal demand —
+ *   rolling resistance plus the brake's `torque / radius` — is bounded by the one
+ *   `mu * N` cap of that step rather than by two caps added together. The nose
+ *   wheel steers, so its basis rotates by the steer angle and its lateral grip
+ *   becomes the yaw moment a pilot feels as nosewheel authority.
  *
  * Three co-planar contacts couple pitch and roll — load one wheel and the other
  * two change — so the impulses are swept a fixed number of times (Gauss-Seidel)
- * instead of solved in one pass. Within a sweep each wheel's normal impulse is
- * re-solved *after* its friction, because friction moves the contact point along
- * the normal as well as across it: the plane constraint has to hold at the end of
- * the sweep, not only before the friction. It is deterministic: same state, same
- * inputs, same impulses in the same order, every time.
+ * instead of solved in one pass. Within a sweep each wheel's normal is solved
+ * **twice**: once before its friction, because that load is what the friction cap
+ * `mu * N` is computed from, and once after it, because friction moves the
+ * contact point along the normal as well as across it, so the plane constraint
+ * has to hold at the end of the sweep and not only before the friction. It is
+ * deterministic: same state, same inputs, same impulses in the same order, every
+ * time.
  *
  * **Inert while airborne.** With every wheel clear of the plane this module
  * returns the motion it was given, untouched, and reports zero load. Nothing is
@@ -108,8 +118,12 @@ export interface WheelLoads {
   readonly nose: number;
 }
 
-/** No load anywhere: the answer while airborne. */
-export const NO_LOADS: WheelLoads = { mainLeft: 0, mainRight: 0, nose: 0 };
+/** No load anywhere: the answer while airborne, frozen because it is shared. */
+export const NO_LOADS: WheelLoads = Object.freeze({
+  mainLeft: 0,
+  mainRight: 0,
+  nose: 0,
+});
 
 /** What the contact solver needs to know about how the airframe is moving. */
 export interface GroundMotion {
@@ -148,28 +162,41 @@ const UP: Vec3 = vec3(0, 0, -1);
 /**
  * How far below the plane a wheel may be and still count as contact.
  *
- * It bounds nothing physical — the solver stops the approach before the position
- * moves, so the deepest penetration it produces is 7.1e-5 m, the integrator's
+ * It is the boundary of what the solver will **touch**, and it is not a physical
+ * penetration limit. The solver stops the approach before the position moves, so
+ * the deepest penetration one step produces is 7.1e-5 m, the integrator's
  * second-order error while the attitude rotates, measured with full elevator from
  * 7 m/s at 0.8 throttle: the airframe is still on its wheels when a main dips
  * lowest at 0.79 s and lifts off at 1.9 s, and that case is the last row of the
- * sweep in `ground.test.ts`. It bounds *broken input*: an airframe whose contact
- * points are inside the ground is not landing, it was spawned there, and the
- * plane is not a safety net that shoots it back out. Five millimetres is seventy
- * times that worst case and a thirty-eighth of the gear's own height.
+ * sweep in `ground.test.ts`. Five millimetres is seventy times that worst case
+ * and a thirty-eighth of the gear's own height.
+ *
+ * A wheel deeper than this is **skipped, not solved**, and a tumbling airframe
+ * reaches that state from dynamics alone — no hand-written initial condition
+ * needed. Measured, full elevator at 25 m/s with full throttle, starting on its
+ * wheels: it tumbles, and 4117 of its 5000 steps have a wheel deeper than 5 mm,
+ * the deepest 0.394 m below the plane, at 45.8 degrees of pitch. Rotation is what
+ * does it: at those rates a step turns the airframe far enough that the contact
+ * point moves centimetres between steps, which the velocity-level solve, taken
+ * at the attitude the step started from, does not see. From there the wheels are
+ * outside the envelope and get no impulse at all, so the plane is not a safety
+ * net that shoots a broken airframe back out — not for one that was spawned
+ * inside the ground, and not for one that tumbled its way there.
  */
 const CONTACT_ENVELOPE_M = 0.005;
 
 /**
  * Gauss-Seidel sweeps per step. Three contacts on one rigid body are coupled
  * through pitch and roll, so one pass leaves a residual rate and the loads do not
- * even sum to the weight. The residual falls by three orders per ten sweeps:
- * measured over a ten-second rest, ten sweeps drift 8.9e-6 m, twenty 2.6e-9 m and
- * thirty 7.7e-13 m, with the attitude exactly unchanged. Thirty is the last of
- * those, and a grounded step still costs ~27-33 us over 20,000-step runs on this
- * host (38-46 us measured independently on another), which no scenario notices:
- * a step taken in the air is 1.1-1.3 us, because the airborne rejection below
- * means it never runs a sweep at all.
+ * even sum to the weight. The residual falls by about five orders per ten sweeps:
+ * measured over a ten-second rest, ten sweeps drift 4.17e-7 m and rotate the
+ * airframe 1.40e-7 rad, twenty drift 9.20e-12 m with the attitude exactly
+ * unchanged, and thirty drift 1.97e-16 m with the attitude still exactly
+ * unchanged — the doubles' own last digit, which is where the study stops being
+ * able to say anything. Thirty is that point, and a grounded step still costs
+ * ~27-33 us over 20,000-step runs on this host (38-46 us measured independently on
+ * another), which no scenario notices: a step taken in the air is 1.1-1.3 us,
+ * because the airborne rejection below means it never runs a sweep at all.
  */
 const CONTACT_SWEEPS = 30;
 
@@ -213,6 +240,26 @@ function clamp(value: number, low: number, high: number): number {
 }
 
 /**
+ * CG height above the plane with all three wheels resting on it: the axle drop
+ * plus one tyre radius. The one definition of how far the gear hangs below the
+ * CG — the contact points and the gear's reach are both derived from it — so
+ * levelling the gear is a data change and not three numbers to keep in step.
+ */
+export function restHeight(aircraft: Aircraft): number {
+  return aircraft.gear.axleHeightBelowCg + aircraft.gear.wheelRadius;
+}
+
+/**
+ * Height of one contact point above the plane, metres. Negative means the point
+ * is below it. The one definition of that expression: `clearances` reports it for
+ * the three points and the solver asks for the same number per wheel, so the
+ * public answer and the solver's answer cannot drift apart.
+ */
+function pointClearance(position: Vec3, attitude: Quat, offset: Vec3): number {
+  return GROUND_PLANE_Z - (position.z + rotateBodyToWorld(attitude, offset).z);
+}
+
+/**
  * The three contact points in body axes: the axle plus one radius straight down.
  *
  * Because the wheels are rigid, a contact point does not move relative to the
@@ -223,7 +270,7 @@ export function contactOffsets(
   aircraft: Aircraft,
 ): Readonly<Record<WheelId, Vec3>> {
   const gear = aircraft.gear;
-  const below = gear.axleHeightBelowCg + gear.wheelRadius;
+  const below = restHeight(aircraft);
   return {
     mainLeft: vec3(-gear.mainWheelArmBehindCg, -gear.halfTrack, below),
     mainRight: vec3(-gear.mainWheelArmBehindCg, gear.halfTrack, below),
@@ -243,19 +290,9 @@ export function clearances(
   const offsets = contactOffsets(aircraft);
   const heights = {} as Record<WheelId, number>;
   for (const id of WHEEL_IDS) {
-    const world = add(motion.position, rotateBodyToWorld(motion.attitude, offsets[id]));
-    heights[id] = GROUND_PLANE_Z - world.z;
+    heights[id] = pointClearance(motion.position, motion.attitude, offsets[id]);
   }
   return heights;
-}
-
-/**
- * CG height above the plane with all three wheels resting on it: the axle drop
- * plus one tyre radius. Derived, so levelling the gear is a data change and not a
- * second number to keep in step.
- */
-export function restHeight(aircraft: Aircraft): number {
-  return aircraft.gear.axleHeightBelowCg + aircraft.gear.wheelRadius;
 }
 
 /**
@@ -286,10 +323,17 @@ export function staticWheelLoads(aircraft: Aircraft): WheelLoads {
   return { mainLeft: main, mainRight: main, nose };
 }
 
+/** The part of `direction` the plane leaves: zero when the axis *is* the normal. */
+function planePart(normal: Vec3, direction: Vec3): Vec3 {
+  return sub(direction, scale(normal, dot(direction, normal)));
+}
+
 /**
- * `direction` with its component along `normal` removed, unit length.
+ * `planePart(direction)` normalised: `direction` with its component along `normal`
+ * removed, unit length. A `direction` the plane leaves nothing of comes back as it
+ * is, which the end of this comment documents.
  *
- * This is how a tyre's axes are derived, and it is not decoration: the plane a
+ * This is how a tyre's heading is derived, and it is not decoration: the plane a
  * wheel stands on is orthogonal to the contact normal, and that is the only plane
  * a rolling tyre can act in — there is a pose with no axis left in it, handled at
  * the end of this comment. The body axes of a pitched or banked airframe are *not*
@@ -298,6 +342,9 @@ export function staticWheelLoads(aircraft: Aircraft): WheelLoads {
  * the plane (or lift it off) and make the plane answer with load the weight and
  * the geometry never asked for. Projecting keeps the convention (body X is still
  * the wheel's forward direction) while keeping the force where a tyre can put it.
+ *
+ * Only one axis is derived this way. The other is `tyreAxes`' own cross product,
+ * because two independent projections are tangent but *not* orthogonal.
  *
  * The degenerate case is a wheel whose axis is parallel to the normal, a 90-degree
  * bank or a wingtip scrape: the projection vanishes and there is no rolling
@@ -311,9 +358,72 @@ export function staticWheelLoads(aircraft: Aircraft): WheelLoads {
  * `mu * N` cap rather than zero.
  */
 function tangentTo(normal: Vec3, direction: Vec3): Vec3 {
-  const projected = sub(direction, scale(normal, dot(direction, normal)));
+  const projected = planePart(normal, direction);
   const length = magnitude(projected);
   return length < 1e-9 ? direction : scale(projected, 1 / length);
+}
+
+/** The two directions one tyre acts along, in body axes. */
+interface TyreAxes {
+  /** Along the wheel's own run, tangent to the plane. */
+  readonly forward: Vec3;
+  /** Across it, also tangent, and orthogonal to `forward` by construction. */
+  readonly lateral: Vec3;
+}
+
+/**
+ * One wheel's heading and lateral directions: a tangent basis, not two projections.
+ *
+ * The heading is the wheel's own forward projected into the plane, as `tangentTo`
+ * derives it. The lateral direction is then *derived* from that heading and the
+ * normal — `forward x normal` — which is perpendicular to both by construction.
+ * Projecting the body's lateral axis independently is not the same thing: the two
+ * projections are tangent but their angle is not a right angle, so each impulse
+ * leans on the other axis, which is a tyre that drags sideways while it is only
+ * rolling. Measured at 8 degrees of pitch and 6 of bank, the two projections met
+ * 0.83 degrees short, and a step whose sliding was purely longitudinal came out
+ * 1.4 % across the tyre.
+ *
+ * The handedness is the one that keeps the existing sign conventions: at zero
+ * attitude `forward x normal` is exactly the body's RIGHT, and for the nose wheel
+ * exactly the steered lateral, so a positive pedal still yaws the nose right — the
+ * same direction `stabilityDerivatives(aircraft).rudderYawPerRad > 0` pins for the
+ * rudder itself.
+ *
+ * Where an axis' projection onto the plane vanishes the existing rule applies, per
+ * axis: that axis is kept as it is. It costs **tangency, not orthogonality**. The
+ * two inputs are perpendicular to each other, so if one of them *is* the normal the
+ * other one lies in the plane and does not degenerate: the kept axis meets the
+ * derived one at exactly a right angle. Scanned over every pitch-and-bank cell
+ * from -100 to +100 degrees at 5 and 10 degree steps, for the mains and for the
+ * steered nose wheel, 4244 bases including 128 that take the fallback and every
+ * 90/90 pose: no basis is further than 2.2e-16 from perpendicular. What the
+ * fallback does cost is this: the kept axis runs along the **normal**, so that
+ * tyre's friction has a component along it, bounded by `mu * N` like any other
+ * friction impulse, and the normal impulse re-solved after the friction is what
+ * keeps the plane constraint. Which axis is the kept one depends on the pose — 90
+ * degrees of bank keeps the lateral axis, because the right wing *is* the normal;
+ * 90 degrees of pitch keeps the heading, because the nose *is* the normal. The
+ * pose is reachable, not a hand-written state: measured, full elevator at 16 m/s
+ * with full throttle reaches 89.98 degrees of pitch with the wheels 2.7 mm below
+ * the plane and still touching, so an ordinary ground run gets within a fiftieth
+ * of a degree of it — the fallback itself needs the exactly degenerate normal,
+ * which a discrete trajectory steps past rather than lands on.
+ */
+function tyreAxes(normal: Vec3, forwardDir: Vec3, lateralDir: Vec3): TyreAxes {
+  const forward = tangentTo(normal, forwardDir);
+  const derived = cross(forward, normal);
+  const length = magnitude(derived);
+  // Two ways to have no cross product to take, and both keep the axis as it is
+  // (`tangentTo`'s rule) instead of inventing a direction: the plane left nothing
+  // of the lateral axis, or it left nothing of the heading the lateral would be
+  // derived from. The result is still perpendicular — the kept axis *is* the
+  // normal and the other one lies in the plane — but it is not tangent to the
+  // plane, which is the cost documented above.
+  if (magnitude(planePart(normal, lateralDir)) < 1e-9 || length < 1e-9) {
+    return { forward, lateral: tangentTo(normal, lateralDir) };
+  }
+  return { forward, lateral: scale(derived, 1 / length) };
 }
 
 /** What a unit impulse along `direction` at `offset` does to the rigid body. */
@@ -342,7 +452,7 @@ function response(
  */
 function gearReach(aircraft: Aircraft): number {
   const gear = aircraft.gear;
-  const below = gear.axleHeightBelowCg + gear.wheelRadius;
+  const below = restHeight(aircraft);
   const main = Math.sqrt(
     gear.mainWheelArmBehindCg * gear.mainWheelArmBehindCg +
       gear.halfTrack * gear.halfTrack +
@@ -396,9 +506,9 @@ export function resolveGround(
   const up = rotateWorldToBody(motion.attitude, UP);
   // A wheel rolls along its own heading and refuses to slide across it. The mains
   // point straight ahead; the nose wheel points where the pedal put it, which is
-  // the whole of the steering model. Both axes are taken in the body and then
-  // projected into the plane this step's normal defines, so the tyre resists slip
-  // where it can actually resist it.
+  // the whole of the steering model. `tyreAxes` builds both directions as one
+  // tangent basis for the plane this step's normal defines, so the tyre resists
+  // slip along two perpendicular lines that a tyre can actually act along.
   const steeredHeading = vec3(Math.cos(steer), Math.sin(steer), 0);
   const steeredLateral = vec3(-Math.sin(steer), Math.cos(steer), 0);
 
@@ -410,9 +520,11 @@ export function resolveGround(
   const inverseMass = 1 / aircraft.mass.allUpMass;
   for (const id of WHEEL_IDS) {
     const offset = offsets[id];
-    const height = GROUND_PLANE_Z - (motion.position.z + rotateBodyToWorld(motion.attitude, offset).z);
+    const height = pointClearance(motion.position, motion.attitude, offset);
     if (height < -CONTACT_ENVELOPE_M) {
-      // Buried deeper than the model can produce: broken initial data, not contact.
+      // Outside the envelope: not solved, skipped. That is broken initial data or
+      // an airframe that tumbled its way here, and the plane is not a safety net
+      // that shoots either one back out.
       continue;
     }
     const point = add(velocity, cross(rates, offset));
@@ -422,23 +534,18 @@ export function resolveGround(
     if (height + dt * dot(point, up) > 0) {
       continue;
     }
+    const axes = tyreAxes(
+      up,
+      id === 'nose' ? steeredHeading : FORWARD,
+      id === 'nose' ? steeredLateral : RIGHT,
+    );
     wheels.push({
       id,
       offset,
       height,
       normal: response(tensor, inverseMass, offset, up),
-      heading: response(
-        tensor,
-        inverseMass,
-        offset,
-        tangentTo(up, id === 'nose' ? steeredHeading : FORWARD),
-      ),
-      lateral: response(
-        tensor,
-        inverseMass,
-        offset,
-        tangentTo(up, id === 'nose' ? steeredLateral : RIGHT),
-      ),
+      heading: response(tensor, inverseMass, offset, axes.forward),
+      lateral: response(tensor, inverseMass, offset, axes.lateral),
       brakeForce: BRAKED.includes(id) ? gear.brakeTorquePerWheelNm / gear.wheelRadius : 0,
       normalImpulse: 0,
       forwardImpulse: 0,
@@ -475,6 +582,9 @@ export function resolveGround(
 
   for (let sweep = 0; sweep < CONTACT_SWEEPS; sweep += 1) {
     for (const wheel of wheels) {
+      // The first of this wheel's two normal solves: it supplies the load the
+      // friction cap below is computed from. The second, after the friction, is
+      // at the end of this wheel's turn.
       solveNormal(wheel);
 
       // Friction, on the load this wheel actually carries this sweep, along two
@@ -516,13 +626,17 @@ export function resolveGround(
       push(wheel.lateral, lateral - wheel.lateralImpulse);
       wheel.lateralImpulse = lateral;
 
-      // Friction moved this contact point along the normal too — it changes both
-      // the CG velocity and the rates the point sees — so the normal is re-solved
-      // here, after the friction, inside the same sweep. Without it the plane's
-      // constraint would only hold *before* the friction, and the wheel would
-      // spend the step slightly through the plane or slightly off it depending on
-      // which came last. The sweep count stays what it was; this just puts the
-      // normal's answer at the end of the wheel's turn rather than before it.
+      // The second of this wheel's two normal solves. The first — at the top of
+      // this wheel's turn — is what this sweep's friction cap was computed from:
+      // `mu * N` needs a load, and the load is the normal impulse, so the normal
+      // has to be solved before the friction can be bounded by it. This solve is
+      // the other half: friction moves the contact point along the normal too —
+      // it changes both the CG velocity and the rates the point sees — so without
+      // it the plane's constraint would only hold *before* the friction, and the
+      // wheel would spend the step slightly through the plane or slightly off it
+      // depending on which came last. Two solves per wheel per sweep, then, and
+      // the sweep count stays what it was; this is not the first solve moved to
+      // the end, it is a second one after the friction that needed the first.
       solveNormal(wheel);
     }
   }

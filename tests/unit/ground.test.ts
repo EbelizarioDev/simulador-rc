@@ -11,7 +11,9 @@ import {
   cross,
   dot,
   magnitude,
+  normalize,
   quatFromAxisAngle,
+  quatMultiply,
   rotateBodyToWorld,
   rotateWorldToBody,
   scale,
@@ -62,12 +64,12 @@ const STEPS_PER_SECOND = Math.round(1 / FIXED_STEP_SECONDS);
  * A rigid wheel does not penetrate by design — the solver stops the approach
  * before the position moves, so what is left is not a spring's compression but
  * the *integrator's* second-order error over one 4 ms step, and it only exists
- * while the attitude is rotating. Measured across the inputs in this file: 1e-15
- * rolling straight, 6e-12 through a half-metre drop, 7.7e-13 through a full-pedal
- * ground loop, and 7.1e-5 in the worst case known — full elevator at 7 m/s with
- * 0.8 throttle, still on the wheels and rotating nose-up, the last row of the
- * sweep below. The declared tolerance is 1e-4 m, 1.4x that worst case, not the
- * comfortable one.
+ * while the attitude is rotating. Measured across the inputs in this file, at
+ * thirty sweeps: -2.8e-17 m rolling straight, -3.6e-13 m through a half-metre
+ * drop, -2.4e-14 m through a full-pedal ground loop, and -7.1e-5 m in the worst
+ * case known — full elevator at 7 m/s with 0.8 throttle, still on the wheels and
+ * rotating nose-up, the last row of the sweep below. The declared tolerance is
+ * 1e-4 m, 1.4x that worst case, not the comfortable one.
  */
 const PENETRATION_TOLERANCE_M = 1e-4;
 
@@ -224,7 +226,7 @@ describe('resting on its wheels', () => {
     }
 
     // Tolerances: a micrometre of CG travel and a nanoradian of attitude over ten
-    // seconds are the residual of the iterative contact solve — 7.7e-13 m and
+    // seconds are the residual of the iterative contact solve — 2.0e-16 m and
     // exactly 0 rad were measured — and they do not grow, because every step
     // re-solves from the current state instead of accumulating an error.
     expect(positionDrift).toBeLessThan(1e-6);
@@ -429,10 +431,16 @@ function pitchAndRoll(state: FlightState): { pitch: number; roll: number } {
  * contact point's normal rate is from the `height / dt` the rigid wheel promises —
  * read after the step, which is where the last friction of the last sweep would
  * have broken it.
+ *
+ * `brakes` must be the brake value the trajectory was stepped with: the split is
+ * a function of it, because the brake is part of the longitudinal demand the
+ * friction cap bounds, so measuring with `ground()`'s default of no brakes would
+ * report a different configuration than the row's label.
  */
 function contactSplit(
   aircraft: Aircraft,
   state: FlightState,
+  brakes = 0,
 ): { frictionAlongNormal: number; worstResidual: number } | null {
   const contact = resolveGround(
     aircraft,
@@ -442,7 +450,7 @@ function contactSplit(
       attitude: state.attitude,
       rates: state.rates,
     },
-    ground(),
+    ground({ brakes }),
     FIXED_STEP_SECONDS,
   );
   if (!contact.inContact) {
@@ -575,6 +583,31 @@ describe('an airborne airframe is not touched by any of this', () => {
     const wheels: readonly WheelId[] = WHEEL_IDS;
     expect(wheels.length).toBe(3);
   });
+
+  it('hands back an airborne load report that cannot be mutated into the next call', () => {
+    const aircraft = load();
+    const air = initialState({ position: vec3(0, 0, -40), velocity: vec3(13, 0, 0) });
+    const motion = { ...air, rates: vec3(0, 0, 0) };
+    const first = resolveGround(aircraft, motion, ground(), FIXED_STEP_SECONDS);
+    expect(first.inContact).toBe(false);
+
+    // The airborne report is a shared module-level constant, so a caller that
+    // writes into it would corrupt every later report in the process. It is
+    // frozen: assignment throws in the strict mode every module here is compiled
+    // in, and would be a silent no-op in sloppy script code.
+    expect(Object.isFrozen(first.loads)).toBe(true);
+    const writable = first.loads as { mainLeft: number };
+    expect(() => {
+      writable.mainLeft = 99;
+    }).toThrow();
+    expect(first.loads.mainLeft).toBe(0);
+
+    // And the next airborne step still reports the same zeros, by value and by
+    // reference: nothing a caller did in between could have reached them.
+    const second = resolveGround(aircraft, motion, ground(), FIXED_STEP_SECONDS);
+    expect(second.loads).toEqual({ mainLeft: 0, mainRight: 0, nose: 0 });
+    expect(second.loads).toBe(first.loads);
+  });
 });
 
 describe('friction in the plane the tyre is standing on', () => {
@@ -607,7 +640,10 @@ describe('friction in the plane the tyre is standing on', () => {
         const { pitch, roll } = pitchAndRoll(state);
         maxPitch = Math.max(maxPitch, Math.abs(pitch));
         maxRoll = Math.max(maxRoll, Math.abs(roll));
-        const split = contactSplit(aircraft, state);
+        // The same brake value the trajectory step below used, so the split
+        // measures the configuration the row's label claims and not `ground()`'s
+        // default of no brakes at all.
+        const split = contactSplit(aircraft, state, rotation.brakes);
         if (split !== null) {
           samples += 1;
           worstFrictionAlongNormal = Math.max(
@@ -622,7 +658,7 @@ describe('friction in the plane the tyre is standing on', () => {
 
     // The premise, so a level rollout cannot pass this test by accident: the
     // airframe is genuinely pitched and genuinely rolled while the wheels carry
-    // load. Measured: 35.3 deg of pitch and 71.1 deg of roll, over 447 grounded
+    // load. Measured: 35.2 deg of pitch and 71.6 deg of roll, over 439 grounded
     // steps of the two runs.
     expect(maxPitch).toBeGreaterThan((10 * Math.PI) / 180);
     expect(maxRoll).toBeGreaterThan((10 * Math.PI) / 180);
@@ -633,7 +669,7 @@ describe('friction in the plane the tyre is standing on', () => {
     // none of it. Body axes are not tangent to a pitched or banked plane — the
     // solver used to work at up to 3.6 deg off it, pushing up to 3.6e-8 N s into
     // the ground in a single step and 5.4e-3 N s over the braked run — and a tyre
-    // has no grip there. Measured after the fix: 2.7e-16 N s, which is
+    // has no grip there. Measured after the fix: 4.8e-16 N s, which is
     // floating-point arithmetic on two sums that are now equal. That is true
     // wherever the projection exists, which is every pose these two runs pass
     // through; where it does not exist the residue is not zero, and the test below
@@ -643,7 +679,7 @@ describe('friction in the plane the tyre is standing on', () => {
     // And the plane constraint is satisfied *after* the friction, which is what
     // re-solving the normal inside the sweep buys: a wheel that ends the step
     // 1e-9 m/s off the rate the rigid contact promises is already 4e-12 m of
-    // penetration on the next one. Measured: 5.2e-17 m/s.
+    // penetration on the next one. Measured: 7.1e-15 m/s.
     expect(worstResidual).toBeLessThan(1e-9);
   });
 });
@@ -697,6 +733,196 @@ describe('the tyre cap bounds the whole longitudinal demand', () => {
     expect(Math.abs(longitudinal)).toBeLessThanOrEqual(cap * (1 + 1e-9));
     // And it is at the cap, so it is the cap that decided this impulse.
     expect(Math.abs(longitudinal) / cap).toBeCloseTo(1, 9);
+  });
+});
+
+/**
+ * How much the sideways momentum a purely longitudinal slide delivers may change,
+ * as a fraction of the wheel's own lateral grip, when the forward sliding doubles.
+ * A basis that is orthogonal by construction does not change it at all — the two
+ * probes below are the same number. The two independent projections this replaced
+ * changed it by 0.169 of the grip at these two speeds: the 0.84 degrees between
+ * them turned 5 m/s of extra slide into lateral grip nobody asked for.
+ */
+const AXIS_TOLERANCE = 1e-9;
+
+describe('the heading and the lateral direction are one tangent basis', () => {
+  /**
+   * A tyre acts along two directions and two only: its heading and its lateral.
+   * They have to be orthogonal in the plane the wheel stands on, or each impulse
+   * leans on the other axis — a tyre that drags sideways while it only rolls.
+   * Two independent projections of the body axes are tangent but *not*
+   * orthogonal: pitched 8 degrees nose-up and banked 6 degrees they meet 0.84
+   * degrees apart, and the solver then cancels slip along the wrong line.
+   *
+   * Both directions the assertions use are derived here, from the attitude alone,
+   * and never read out of the solver: `heading` is the body forward projected
+   * into the plane, and `sideways` is `heading x normal`, the only direction left
+   * in the plane perpendicular to it. The observable is the momentum the step
+   * delivers: whatever the solver did internally, if the sideways momentum a
+   * purely longitudinal slide produces does not depend on how fast it is sliding,
+   * the tyre's lateral grip was not excited by the slide along the heading, which
+   * is what orthogonal axes mean.
+   */
+  const PITCH = (8 * Math.PI) / 180;
+  const BANK = (6 * Math.PI) / 180;
+  /** The same downward rate on every probe, so the load and the caps match. */
+  const APPROACH = 0.3;
+
+  const attitude = quatMultiply(
+    quatFromAxisAngle(vec3(1, 0, 0), BANK),
+    quatFromAxisAngle(vec3(0, 1, 0), PITCH),
+  );
+  const normal = rotateWorldToBody(attitude, vec3(0, 0, -1));
+  const heading = tangentTo(normal, FORWARD);
+  const sideways = normalize(cross(heading, normal));
+
+  /** One contact step from `velocityBody` sliding at `speedMs` along `along`. */
+  function contactStep(along: Vec3, speedMs: number) {
+    const aircraft = load();
+    const offsets = contactOffsets(aircraft);
+    const deepest = Math.max(
+      ...WHEEL_IDS.map((id) => rotateBodyToWorld(attitude, offsets[id]).z),
+    );
+    const motion = {
+      position: vec3(0, 0, -deepest),
+      velocity: rotateBodyToWorld(
+        attitude,
+        add(scale(along, speedMs), scale(normal, -APPROACH)),
+      ),
+      attitude,
+      rates: vec3(0, 0, 0),
+    };
+    const contact = resolveGround(
+      aircraft,
+      motion,
+      ground({ brakes: 1 }),
+      FIXED_STEP_SECONDS,
+    );
+    const momentum = scale(
+      rotateWorldToBody(attitude, sub(contact.velocity, motion.velocity)),
+      aircraft.mass.allUpMass,
+    );
+    const normalImpulse =
+      (contact.loads.mainLeft + contact.loads.mainRight + contact.loads.nose) *
+      FIXED_STEP_SECONDS;
+    return {
+      inContact: contact.inContact,
+      loads: contact.loads,
+      normalImpulse,
+      alongNormal: dot(momentum, normal),
+      alongHeading: dot(momentum, heading),
+      alongSideways: dot(momentum, sideways),
+      // The lateral grip this wheel had to work with in this step, newtons.
+      grip: aircraft.gear.tyreFrictionCoefficient * normalImpulse,
+    };
+  }
+
+  it('does not let sliding along the heading excite the lateral grip', () => {
+    const { pitch, roll } = pitchAndRoll({ ...initialState(), attitude });
+
+    // The premise: genuinely pitched, genuinely banked, wheels loaded, and
+    // exactly one main carrying the load so each step is that wheel's answer.
+    expect(Math.abs(pitch)).toBeGreaterThan((5 * Math.PI) / 180);
+    expect(Math.abs(roll)).toBeGreaterThan((5 * Math.PI) / 180);
+
+    const slow = contactStep(heading, 5);
+    const fast = contactStep(heading, 10);
+    for (const probe of [slow, fast]) {
+      expect(probe.inContact).toBe(true);
+      expect(probe.loads.mainRight).toBeGreaterThan(0);
+      expect(probe.loads.mainLeft).toBe(0);
+      expect(probe.loads.nose).toBe(0);
+      // Both directions are tangent to the plane the tyre stands on: every
+      // newton-second the step delivered along the normal is the normal impulse
+      // the loads report, so the friction carried none of it into the ground.
+      expect(Math.abs(probe.alongNormal - probe.normalImpulse)).toBeLessThan(1e-12);
+    }
+
+    // The rule. Doubling the slide along the heading changes the sideways
+    // momentum the step delivers by 1.8e-15 of the wheel's own lateral grip,
+    // which is arithmetic on a number that does not depend on the slide at all.
+    // Measured before the basis was derived from the normal and the heading:
+    // 0.169 of the grip at these two speeds — the projections met 0.84 degrees
+    // apart, so `sin(0.84 deg) x 5 m/s` of the slide came out as sideways slip
+    // and the tyre answered it with lateral grip it should never have used.
+    const change = Math.abs(fast.alongSideways - slow.alongSideways);
+    expect(change / slow.grip).toBeLessThan(AXIS_TOLERANCE);
+    // And the two probes agree on the longitudinal answer too, so the change
+    // above is the axis and not an artefact of the load: it is the same wheel,
+    // loaded the same way, sliding twice as fast along the same line.
+    expect(Math.abs(fast.alongHeading - slow.alongHeading)).toBeLessThan(1e-12);
+  });
+
+  it('answers a sideways slip with lateral grip against it, at the cap', () => {
+    const { pitch, roll } = pitchAndRoll({ ...initialState(), attitude });
+    expect(Math.abs(pitch)).toBeGreaterThan((5 * Math.PI) / 180);
+    expect(Math.abs(roll)).toBeGreaterThan((5 * Math.PI) / 180);
+
+    // One metre per second of slip, both ways, and none at all, in the same pose
+    // and with the same load path.
+    const toTheRight = contactStep(sideways, 1);
+    const toTheLeft = contactStep(sideways, -1);
+    const straight = contactStep(sideways, 0);
+    for (const probe of [toTheRight, toTheLeft, straight]) {
+      expect(probe.inContact).toBe(true);
+      expect(probe.loads.mainRight).toBeGreaterThan(0);
+      expect(probe.loads.mainLeft).toBe(0);
+      expect(probe.loads.nose).toBe(0);
+    }
+
+    // Direction first, because orthogonality cannot see it. An inverted cross
+    // product inside the solver is inert — the axis and the slip flip together —
+    // but a solver that pushed *with* the slip would be exactly as orthogonal and
+    // exactly as invariant as this one. Measured: with that bug in a scratch copy
+    // the invariance test above still passes and only this one fails. The impulse
+    // opposes the slip and changes sign with it — measured
+    // -0.15052139411908622 N s for the slip to the right, +0.085423399457571006
+    // N s for the slip to the left.
+    expect(toTheRight.alongSideways).toBeLessThan(0);
+    expect(toTheLeft.alongSideways).toBeGreaterThan(0);
+
+    // And it is the *whole* cap, not a fraction of it: one metre per second is
+    // twenty times the slip a single 4 ms step of `mu * N` can cancel on this
+    // airframe (`mu * N / m` is about 0.13 m/s), so the tyre saturates and hands
+    // back exactly the grip it has. Measured: 1.0000000000000016 of the grip to
+    // the right, 0.99999999999999778 to the left.
+    expect(-toTheRight.alongSideways / toTheRight.grip).toBeCloseTo(1, 12);
+    expect(toTheLeft.alongSideways / toTheLeft.grip).toBeCloseTo(1, 12);
+    // A tyre that answered this slip with a tenth of its grip, or with twice it,
+    // would satisfy every orthogonality assertion above and fail here.
+  });
+
+  it('delivers no sideways impulse at all when nothing is sliding sideways', () => {
+    // The single loaded wheel above is the wrong place to ask for "nothing": its
+    // normal impulse runs through an offset that is not on the CG, so the impulse
+    // itself stirs up sideways slip at that point — measured 0.074 m/s, answered
+    // with 0.0832 N s of grip on a wheel that carries 55 N. What is exactly zero
+    // is the level airframe on all three wheels, where the two mains mirror each
+    // other: the total sideways momentum is 1.1e-18 N s, and there is no slip
+    // anywhere to explain a lateral impulse.
+    const aircraft = load();
+    let rest = rollingState(aircraft);
+    for (let index = 0; index < STEPS_PER_SECOND; index += 1) {
+      rest = step(aircraft, rest, controls(), STILL_AIR, NO_BRAKES);
+    }
+    const motion = {
+      position: rest.position,
+      velocity: add(rest.velocity, vec3(0, 0, G * FIXED_STEP_SECONDS)),
+      attitude: rest.attitude,
+      rates: rest.rates,
+    };
+    const contact = resolveGround(aircraft, motion, ground(), FIXED_STEP_SECONDS);
+    expect(contact.inContact).toBe(true);
+    expect(contact.loads.mainRight).toBeGreaterThan(0);
+    expect(contact.loads.nose).toBeGreaterThan(0);
+
+    const sidewaysHere = normalize(rotateWorldToBody(rest.attitude, vec3(0, 1, 0)));
+    const momentum = scale(
+      rotateWorldToBody(rest.attitude, sub(contact.velocity, motion.velocity)),
+      aircraft.mass.allUpMass,
+    );
+    expect(Math.abs(dot(momentum, sidewaysHere))).toBeLessThan(1e-12);
   });
 });
 

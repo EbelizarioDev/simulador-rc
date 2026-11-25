@@ -67,9 +67,26 @@ const DERIVED_KEYS = [
   'staticMarginPercent',
   'wheelbase',
   'restHeight',
-  'contactPoints',
+  'contactOffsets',
   'staticWheelLoads',
 ];
+
+/**
+ * The guard: no derived quantity may appear as a key, at the top level or inside
+ * any parameter group. A hand-typed copy of a derived number is a second source
+ * of truth that no test can keep in step, so the whole point of the guard is that
+ * the names it forbids are the names the code exports — a name nothing exports
+ * protects nothing, and the test below proves the guard bites on the one that
+ * does.
+ */
+function expectNoDerivedKeys(raw: Record<string, unknown>): void {
+  for (const key of DERIVED_KEYS) {
+    expect(Object.keys(raw), `derived key ${key} typed by hand`).not.toContain(key);
+    for (const group of GROUPS) {
+      expect(Object.keys(raw[group] as object)).not.toContain(key);
+    }
+  }
+}
 
 describe('ranger parameters', () => {
   it('exposes every parameter group with a valid provenance', () => {
@@ -94,13 +111,24 @@ describe('ranger parameters', () => {
   });
 
   it('never stores a derived quantity as a key', () => {
-    const raw = JSON.parse(RAW) as Record<string, unknown>;
-    for (const key of DERIVED_KEYS) {
-      expect(Object.keys(raw), `derived key ${key} typed by hand`).not.toContain(key);
-      for (const group of GROUPS) {
-        expect(Object.keys(raw[group] as object)).not.toContain(key);
-      }
-    }
+    expectNoDerivedKeys(JSON.parse(RAW) as Record<string, unknown>);
+  });
+
+  it('catches a payload that stores the contact geometry by hand', () => {
+    const raw = JSON.parse(RAW) as Record<string, Record<string, unknown>>;
+    expect(() => expectNoDerivedKeys(raw)).not.toThrow();
+
+    // The guard is only a guard if it forbids the name the code actually
+    // exports, so here is that name stored the two ways a hand-typed copy would
+    // arrive: as a top-level key, and inside the group it would plausibly live
+    // in. `contactOffsets` is the ground module's derived contact geometry — the
+    // arm-and-radius result no data file may restate.
+    expect(() => expectNoDerivedKeys({ ...raw, contactOffsets: {} })).toThrow(
+      /contactOffsets/,
+    );
+    expect(() =>
+      expectNoDerivedKeys({ ...raw, gear: { ...raw.gear, contactOffsets: {} } }),
+    ).toThrow();
   });
 
   it('rejects a payload without provenance', () => {
