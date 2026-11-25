@@ -6,6 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "sign-off": "vitest run --config vitest.sign-off.config.ts",
+    "demo": "node --import ./tools/demo/hooks.mjs tools/demo/main.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

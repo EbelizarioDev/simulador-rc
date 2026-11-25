@@ -1,8 +1,10 @@
 # Simulador-RC
 
 A flight simulator for RC pilots, built from the physics up. The milestone this repository
-reaches today is the **headless flight core**: no renderer, no UI, no input device yet — a
+reaches today is the **headless flight core**: no renderer, no UI, no device model yet — a
 deterministic 6DOF model of one real airframe that can explain a crash instead of hiding it.
+There is one way to fly it today, and it is a terminal demo (see [Fly it](#fly-it)), because
+the owner judges the model by flying it and a renderer is milestone M2.
 
 The reference airframe is the owner's **FMS Ranger V2 1220 mm** (EPO foam, electric, tricycle
 gear, no flaps), the way he flies it: 3S 2200 mAh pack, no gyro. Every coefficient in the model
@@ -11,15 +13,69 @@ down next to it.
 
 ## Run it
 
-Node 22+ and pnpm (developed on Node 26 / pnpm 12):
+Node 22.18+ and pnpm (developed on Node 26 / pnpm 12): `node` strips TypeScript types on its
+own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless imports so
+`npm run demo` needs no bundler and no extra dependency.
 
 ```
 pnpm install
-pnpm test        # 207 tests: unit + calibration scenarios
+pnpm test        # 263 tests: unit, calibration scenarios and the demo smoke run
 pnpm run typecheck
 ```
 
 Nothing else is needed: the core imports no framework, reads no clock and touches no DOM.
+
+## Fly it
+
+There is no renderer yet, so the demo is a terminal one: the airframe, the strip and the
+keyboard, plus the instruments and a text horizon, so "does it feel right" can be judged by
+eye and not only by numbers.
+
+```
+npm run demo              # fly it: raw-mode keyboard, 250 Hz physics, 25 Hz display
+npm run demo -- --wind    # the same, with the model's wind and seeded gusts on
+npm run demo -- --smoke   # no TTY needed: scripted takeoff, one line per simulated second
+```
+
+The airframe starts at rest on its wheels at the origin, nose down a strip that runs north
+(heading 360/000). No wind by default; `--wind` (or `G` in the air) turns on the model's
+steady 2.5 m/s wind with the seeded gusts, and the HUD then shows the wind it is flying in.
+
+Keys — hold a key to ramp a control, release and it stays where you left it, the way a
+transmitter's gimbal does. A terminal has no key-release event, so a held key repeats and a
+single press is one notch of travel:
+
+| Key | What it does |
+|---|---|
+| `W` / `S` | throttle up / down |
+| `UP` / `DOWN` | elevator up / down (pitch) |
+| `LEFT` / `RIGHT` | aileron left / right (roll) |
+| `A` / `D` | rudder left / right (yaw, and the nose wheel on the strip) |
+| `B` | brakes on / off (ramps to the full pedal) |
+| `G` | wind and seeded gusts on / off |
+| `R` | reset to the strip, at rest, sticks centred |
+| `Q` or `Ctrl-C` | quit |
+
+The HUD shows airspeed (with the 1 g stall speed as `Vs`), height of the lowest wheel above
+the strip, vertical speed, pitch, bank, heading, angle of attack, throttle, the three control
+positions, the brake, thrust, per-wheel gear state (`nose`/`mains`, and whether that is
+`ON THE STRIP`, `ROTATING` or `AIRBORNE`), the wind when it is on, and a text attitude
+indicator: nine rows of sky and ground around a horizon that tilts with bank and drops with
+pitch, against a fixed wing reference. A `*** STALL ***` flag appears when the angle of
+attack is past the wing's own `CL_max` angle; angle of attack reads `--` while parked,
+because a crosswind at rest has no flight path to measure.
+
+The loop advances the core's own `step()` at the fixed 1/250 s step from accumulated real
+time and redraws at 25 Hz: the simulation never runs faster than the clock, never silently
+drops steps, and there is no second integration path anywhere in the demo. The terminal is
+restored (cursor shown, raw mode off, alternate screen left) on quit, on Ctrl-C and on
+`SIGINT`/`SIGTERM`.
+
+`--smoke` is the same flight without a human: a scripted takeoff (full throttle, rotate at
+1.15 x the derived stall speed, climb, a left turn), one summary line per simulated second,
+no TTY required, and it exits `0` — or `1` if the scripted takeoff never leaves the strip.
+Two runs print byte-identical output, because the core has no clock and the demo adds none.
+`tests/demo.test.ts` runs it end to end and asserts the airframe really leaves the ground.
 
 ## Layout
 
@@ -35,6 +91,7 @@ Nothing else is needed: the core imports no framework, reads no clock and touche
 | `src/sim/telemetry.ts` | the telemetry frame and its 5 s ring buffer at 100 Hz |
 | `src/sim/replay.ts` | replay from an input script on the core's own fixed step; ten minutes of flight takes ~0.4 s here against M1's one-second criterion |
 | `src/data/aircraft/` | the airframe parameters, each value with provenance and assumption |
+| `tools/demo/` | the terminal demo: fixed-step real-time loop, keyboard, HUD, smoke mode |
 | `tests/unit/` | one module at a time, plus the conventions they pin |
 | `tests/scenario/` | calibration scenarios: each one flies the aircraft and asserts what it measures |
 
