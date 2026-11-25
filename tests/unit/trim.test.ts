@@ -1,0 +1,148 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+import { dragCoefficient, dynamicPressure } from '../../src/core/aero';
+import {
+  deriveAll,
+  validateAircraft,
+  weight,
+  type Aircraft,
+} from '../../src/core/aircraft';
+import { stabilityDerivatives } from '../../src/core/derivatives';
+import { thrustForce } from '../../src/core/forces';
+import { trimPoint, zeroLiftPitchMoment } from '../../src/core/trim';
+import { SEA_LEVEL_DENSITY } from '../../src/core/units';
+
+const RAW = readFileSync(
+  new URL('../../src/data/aircraft/ranger-v2-1220.json', import.meta.url),
+  'utf8',
+);
+
+function load(): Aircraft {
+  return validateAircraft(JSON.parse(RAW));
+}
+
+/** The same airframe with a different nominal CG, in metres from the leading edge. */
+function withCgMeters(meters: number): Aircraft {
+  const raw = JSON.parse(RAW) as {
+    mass: { cgFromLeadingEdge: { nominal: number } };
+  };
+  raw.mass.cgFromLeadingEdge.nominal = meters;
+  return validateAircraft(raw);
+}
+
+/** u = q S: dynamic pressure times the wing area, the whole longitudinal state. */
+function dynamicPressureArea(aircraft: Aircraft, speedMs: number): number {
+  return dynamicPressure(SEA_LEVEL_DENSITY, speedMs) * aircraft.geometry.wingArea;
+}
+
+/** Drag at u = q S and a lift coefficient, through the airframe's own polar. */
+function drag(aircraft: Aircraft, u: number, liftCoefficient: number): number {
+  return u * dragCoefficient(aircraft, liftCoefficient);
+}
+
+describe('the trim point', () => {
+  it('trims inside attached flow, above the stall speed', () => {
+    const aircraft = load();
+    const trim = trimPoint(aircraft);
+
+    expect(trim.alphaRad).toBeGreaterThan(0);
+    expect(trim.alphaRad).toBeLessThan(aircraft.lift.alphaStall);
+    expect(trim.liftCoefficient).toBeLessThanOrEqual(aircraft.lift.clMax);
+    expect(trim.speedMs).toBeGreaterThan(deriveAll(aircraft).stallSpeed);
+  });
+
+  it('balances thrust along the flight path and lift plus thrust tilt across it', () => {
+    const aircraft = load();
+    const trim = trimPoint(aircraft);
+    const u = dynamicPressureArea(aircraft, trim.speedMs);
+    const thrust = thrustForce(aircraft, trim.throttle, trim.speedMs);
+
+    // Thrust acts along body X, which at the trim angle sits alpha above the
+    // flight path: along the path only its cosine pays for the drag...
+    expect(thrust * Math.cos(trim.alphaRad)).toBeCloseTo(
+      drag(aircraft, u, trim.liftCoefficient),
+      9,
+    );
+    // ...and across the path the wing carries what its sine does not. Balancing
+    // lift against weight alone would leave that component climbing the model.
+    expect(
+      u * trim.liftCoefficient + thrust * Math.sin(trim.alphaRad),
+    ).toBeCloseTo(weight(aircraft), 9);
+    expect(u * trim.liftCoefficient).toBeLessThan(weight(aircraft));
+  });
+
+  it('reports the lift coefficient the attached-flow law gives at the trim angle', () => {
+    const aircraft = load();
+    const trim = trimPoint(aircraft);
+
+    expect(trim.liftCoefficient).toBeCloseTo(
+      aircraft.lift.cl0 + aircraft.lift.clAlphaPerRad * trim.alphaRad,
+      12,
+    );
+  });
+
+  it('flies level at the cruise throttle the calibration document records', () => {
+    const aircraft = load();
+    const trim = trimPoint(aircraft);
+    const u = dynamicPressureArea(aircraft, trim.speedMs);
+
+    expect(trim.throttle).toBe(0.5);
+    // u* ~ 28.61 m^2/s^2 * Pa, V* ~ 13.56 m/s, CL* ~ 0.3722, alpha* ~ 1.56 deg.
+    expect(u).toBeCloseTo(28.61, 2);
+    expect(trim.speedMs).toBeCloseTo(13.56, 2);
+    expect(trim.liftCoefficient).toBeCloseTo(0.3722, 3);
+    expect(trim.alphaRad).toBeCloseTo(0.02716, 4);
+  });
+
+  it('solves to the same numbers every time, with no tolerance to tune', () => {
+    const first = trimPoint(load());
+    const second = trimPoint(load());
+    expect(second).toEqual(first);
+  });
+
+  it('costs the airframe its own cruise throttle, which is not an argument', () => {
+    // The throttle a trim point costs is airframe data, not a parameter: a
+    // caller that flies it at another setting is asking a different question.
+    expect(trimPoint(load()).throttle).toBe(load().thrust.cruiseThrottleFraction);
+  });
+});
+
+describe('the zero-lift pitching moment', () => {
+  it('cancels the pitch stiffness exactly at the trim angle', () => {
+    const aircraft = load();
+    const derivatives = stabilityDerivatives(aircraft);
+    const trim = trimPoint(aircraft);
+
+    expect(zeroLiftPitchMoment(aircraft)).toBeCloseTo(
+      -derivatives.pitchStiffnessPerRad * trim.alphaRad,
+      12,
+    );
+    expect(
+      zeroLiftPitchMoment(aircraft) + derivatives.pitchStiffnessPerRad * trim.alphaRad,
+    ).toBeCloseTo(0, 12);
+  });
+
+  it('is nose-up by about two percent of the chord', () => {
+    const cm0 = zeroLiftPitchMoment(load());
+    expect(cm0).toBeGreaterThan(0.015);
+    expect(cm0).toBeLessThan(0.025);
+    expect(cm0).toBeCloseTo(0.01963, 4);
+  });
+
+  it('follows the CG position instead of being written down', () => {
+    const nominal = zeroLiftPitchMoment(load());
+    // CG forward of nominal makes the airframe stiffer, so it needs more
+    // nose-up moment to sit at the same trimmed angle; CG aft needs less.
+    expect(zeroLiftPitchMoment(withCgMeters(0.05))).toBeGreaterThan(nominal);
+    expect(zeroLiftPitchMoment(withCgMeters(0.06))).toBeLessThan(nominal);
+  });
+
+  it('is nowhere in the data file as a number', () => {
+    const raw = JSON.parse(RAW) as Record<string, Record<string, unknown>>;
+    const stored = [...Object.keys(raw), ...Object.values(raw).flatMap((g) => Object.keys(g))];
+    for (const key of ['cm0', 'zeroLiftPitchMoment', 'trimAlphaRad', 'trimSpeedMs']) {
+      expect(stored).not.toContain(key);
+    }
+  });
+});

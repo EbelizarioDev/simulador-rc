@@ -17,6 +17,11 @@
  *   file: the tail is pushed to the left.
  * - Roll about +X positive is right-wing-down, yaw about +Z positive is
  *   nose-right, pitch about +Y positive is nose-up.
+ * - Pitch is `Cm0 + Cm_alpha * alpha + Cm_de * elevator`, scaled by
+ *   `q S c`. `Cm0` is the zero-lift moment derived from the trim requirement
+ *   (see `trim.ts`): without it the airframe would trim at alpha = 0 and could
+ *   not fly level hands-off at all. Its sign is nose-up, so a positive alpha
+ *   still pitches the nose down on balance.
  * - Controls are the pilot's own signs: +aileron = stick right, +elevator =
  *   pull, +rudder = right pedal. Full stick is the deflection the owner flies
  *   the surface at, taken from the airframe's published throws.
@@ -29,12 +34,12 @@ import { dynamicPressure, longitudinalForce } from './aero';
 import {
   flownDeflectionRad,
   meanChord,
-  thrustFalloffPerMetre,
-  weight,
+  thrustAvailableNewtons,
   type Aircraft,
 } from './aircraft';
 import { stabilityDerivatives } from './derivatives';
 import { angleOfAttack, magnitude, sideslipAngle, vec3, type Vec3 } from './frames';
+import { zeroLiftPitchMoment } from './trim';
 import { SEA_LEVEL_DENSITY } from './units';
 
 /**
@@ -178,7 +183,8 @@ export function aerodynamicMoment(
 
   const pitch =
     q * wingArea * chord *
-      (derivatives.pitchStiffnessPerRad * alpha +
+      (zeroLiftPitchMoment(aircraft) +
+        derivatives.pitchStiffnessPerRad * alpha +
         derivatives.elevatorPitchPerRad * elevator) +
     dampingMoment(density, speed, wingArea, chord, lateral.pitchDampingPerRad, ratesBody.y);
 
@@ -199,25 +205,17 @@ export function aerodynamicMoment(
  * Thrust in newtons at a throttle setting and airspeed.
  *
  * Static thrust is `T/W * W`, bounded below weight by the owner's own report
- * ("close to 1:1 but it cannot hover"). A propeller unloads as it starts moving
- * through its own slipstream, so the available thrust falls linearly with
- * airspeed, reaching zero at the blade's pitch speed and never going negative:
- * a stopped propeller is a drag problem for the airframe model, not a negative
- * thrust here. Both ends are airframe data, not tuning knobs.
+ * ("close to 1:1 but it cannot hover"). The unloading curve and its zero at the
+ * pitch speed live in `aircraft.ts` (`thrustAvailableNewtons`), shared with the
+ * trim solve so the two cannot disagree about what the motor can do; this
+ * function adds the control layer's clamp on the throttle.
  */
 export function thrustForce(
   aircraft: Aircraft,
   throttle: number,
   speedMs: number,
 ): number {
-  const setting = lever(throttle);
-  if (setting === 0) {
-    return 0;
-  }
-  const staticThrust = aircraft.thrust.thrustToWeightRatio * weight(aircraft);
-  const speed = speedMs > 0 ? speedMs : 0;
-  const available = Math.max(0, 1 - thrustFalloffPerMetre(aircraft) * speed);
-  return staticThrust * setting * available;
+  return thrustAvailableNewtons(aircraft, lever(throttle), speedMs);
 }
 
 /**

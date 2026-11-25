@@ -23,6 +23,7 @@ import {
   step,
   type FlightState,
 } from '../../src/core/simulation';
+import { trimPoint } from '../../src/core/trim';
 import { G } from '../../src/core/units';
 
 const RAW = readFileSync(
@@ -248,5 +249,76 @@ describe('the assembled airframe', () => {
     // A glide trades height for distance; it must not climb without thrust.
     expect(after.position.z).toBeGreaterThan(state.position.z);
     expect(magnitude(after.velocity)).toBeLessThan(25);
+  });
+});
+
+/**
+ * The owner's own requirement (S9): at half throttle the Ranger flies level,
+ * neither climbing nor sinking, with no trim and no hand on the elevator.
+ * These are the tests that decide whether the model is right, so they fly the
+ * assembled airframe rather than any one coefficient.
+ */
+describe('hands-off level flight at half throttle', () => {
+  const aircraft = load();
+  const trim = trimPoint(aircraft);
+  const THIRTY_SECONDS = Math.round(30 / FIXED_STEP_SECONDS);
+
+  /** The trim point as a starting state: level path, nose up by the trim angle. */
+  function trimmedState(): FlightState {
+    return initialState({
+      position: vec3(0, 0, -50),
+      velocity: vec3(trim.speedMs, 0, 0),
+      attitude: quatFromAxisAngle(vec3(0, 1, 0), trim.alphaRad),
+      thrust: thrustForce(aircraft, trim.throttle, trim.speedMs),
+    });
+  }
+
+  it('holds altitude within 5 cm for 30 s with the sticks centred', () => {
+    const start = trimmedState();
+    const stick = controls({ throttle: 0.5 });
+    let state = start;
+    let drift = 0;
+
+    // +Z is down, so level flight keeps position.z where it started. Tracked
+    // over the whole run, not just the endpoint: a phugoid that happened to
+    // cross zero at 30 s would pass an endpoint check and climb in between.
+    for (let tick = 0; tick < THIRTY_SECONDS; tick += 1) {
+      state = step(aircraft, state, stick, STILL_AIR);
+      drift = Math.max(drift, Math.abs(state.position.z - start.position.z));
+    }
+
+    expect(drift).toBeLessThan(0.05);
+    expect(Math.abs(state.position.y - start.position.y)).toBeLessThan(0.05);
+  });
+
+  it('holds its speed within 5 cm/s over the same 30 s', () => {
+    const start = trimmedState();
+    const stick = controls({ throttle: 0.5 });
+    let state = start;
+    let drift = 0;
+
+    for (let tick = 0; tick < THIRTY_SECONDS; tick += 1) {
+      state = step(aircraft, state, stick, STILL_AIR);
+      drift = Math.max(drift, Math.abs(magnitude(state.velocity) - trim.speedMs));
+    }
+
+    expect(drift).toBeLessThan(0.05);
+    expect(state.rates.y).toBeLessThan(0.05);
+    expect(state.rates.y).toBeGreaterThan(-0.05);
+  });
+
+  it('sinks with the throttle closed, because nothing is holding it up', () => {
+    const start = trimmedState();
+    const after = advance(
+      aircraft,
+      start,
+      controls({ throttle: 0 }),
+      THIRTY_SECONDS,
+      STILL_AIR,
+    );
+
+    // Half throttle is what holds this attitude level; at idle the airframe
+    // trades height for the speed its drag costs.
+    expect(after.position.z - start.position.z).toBeGreaterThan(5);
   });
 });

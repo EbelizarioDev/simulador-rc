@@ -21,6 +21,7 @@ import {
   type ControlInputs,
 } from '../../src/core/forces';
 import { vec3 } from '../../src/core/frames';
+import { trimPoint, zeroLiftPitchMoment } from '../../src/core/trim';
 import { SEA_LEVEL_DENSITY } from '../../src/core/units';
 
 const RAW = readFileSync(
@@ -143,11 +144,12 @@ describe('aerodynamic moments', () => {
     const derivatives = stabilityDerivatives(aircraft);
     const { wingArea, wingspan } = aircraft.geometry;
     const chord = meanChord(aircraft);
+    const cm0 = zeroLiftPitchMoment(aircraft);
 
     const moment = aerodynamicMoment(aircraft, velocity(0, 0, speed), STILL, controls({ elevator: 1}));
     const expected =
-      q * wingArea * chord * derivatives.elevatorPitchPerRad *
-      flownDeflectionRad(aircraft, 'elevator');
+      q * wingArea * chord *
+      (cm0 + derivatives.elevatorPitchPerRad * flownDeflectionRad(aircraft, 'elevator'));
     expect(moment.y).toBeCloseTo(expected, 9);
 
     const aileron = aerodynamicMoment(aircraft, velocity(0, 0, speed), STILL, controls({ aileron: 1 }));
@@ -196,9 +198,13 @@ describe('aerodynamic moments', () => {
 
   it('damps harder at higher airspeed', () => {
     const aircraft = load();
+    // Sampled at the trim angle, where the static pitch moment is zero, so what
+    // is left is the damping of the pitch rate alone, 0.25 rho V S c^2 C_q, and
+    // that grows linearly with the airspeed.
+    const alpha = trimPoint(aircraft).alphaRad;
     const rates = vec3(0, 1, 0);
-    const slow = aerodynamicMoment(aircraft, velocity(0, 0, SPEED), rates, controls());
-    const fast = aerodynamicMoment(aircraft, velocity(0, 0, 2 * SPEED), rates, controls());
+    const slow = aerodynamicMoment(aircraft, velocity(alpha, 0, SPEED), rates, controls());
+    const fast = aerodynamicMoment(aircraft, velocity(alpha, 0, 2 * SPEED), rates, controls());
     expect(Math.abs(fast.y)).toBeGreaterThan(Math.abs(slow.y));
     expect(fast.y / slow.y).toBeCloseTo(2, 9);
   });
@@ -209,6 +215,58 @@ describe('aerodynamic moments', () => {
     expect(moment.x).toBe(0);
     expect(moment.y).toBe(0);
     expect(moment.z).toBe(0);
+  });
+});
+
+/**
+ * The zero-lift pitching moment is what lets the airframe sit at a positive
+ * angle of attack with the sticks centred, which is the owner's S9 requirement.
+ * Its sign is pinned here as well as its magnitude, because a sign error would
+ * turn the trim point into an anti-trim point.
+ */
+describe('the zero-lift pitching moment in the assembled moment', () => {
+  it('leaves no pitching moment at the trim angle with the sticks centred', () => {
+    const aircraft = load();
+    const trim = trimPoint(aircraft);
+    const moment = aerodynamicMoment(
+      aircraft,
+      velocity(trim.alphaRad, 0, trim.speedMs),
+      STILL,
+      controls(),
+    );
+    expect(moment.y).toBeCloseTo(0, 12);
+  });
+
+  it('pitches the nose up at zero angle of attack, by q S c Cm0', () => {
+    const aircraft = load();
+    const q = dynamicPressure(SEA_LEVEL_DENSITY, SPEED);
+    const moment = aerodynamicMoment(aircraft, velocity(0, 0, SPEED), STILL, controls());
+
+    expect(zeroLiftPitchMoment(aircraft)).toBeGreaterThan(0);
+    expect(moment.y).toBeCloseTo(
+      q * aircraft.geometry.wingArea * meanChord(aircraft) * zeroLiftPitchMoment(aircraft),
+      12,
+    );
+    expect(moment.y).toBeGreaterThan(0);
+  });
+
+  it('keeps the signs the pilot feels around the trim angle', () => {
+    const aircraft = load();
+    const trim = trimPoint(aircraft);
+    const trimmed = velocity(trim.alphaRad, 0, trim.speedMs);
+
+    // Nose up means more angle of attack, and the aircraft answers nose down.
+    const bumped = aerodynamicMoment(
+      aircraft,
+      velocity(trim.alphaRad + 0.05, 0, trim.speedMs),
+      STILL,
+      controls(),
+    );
+    expect(bumped.y).toBeLessThan(0);
+
+    // Pulling the elevator still adds nose-up moment on top of the trim.
+    const pulled = aerodynamicMoment(aircraft, trimmed, STILL, controls({ elevator: 1 }));
+    expect(pulled.y).toBeGreaterThan(0);
   });
 });
 

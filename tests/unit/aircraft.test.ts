@@ -57,6 +57,12 @@ const DERIVED_KEYS = [
   'elevatorPitchPerRad',
   'aileronRollPerRad',
   'rudderYawPerRad',
+  'wingPitchStiffnessPerRad',
+  'cm0',
+  'zeroLiftPitchMoment',
+  'trimSpeedMs',
+  'trimAlphaRad',
+  'staticMarginPercent',
 ];
 
 describe('ranger parameters', () => {
@@ -161,6 +167,48 @@ describe('derived values match the calibration document', () => {
       1 / (Math.PI * ar * aircraft.drag.oswaldEfficiency),
       9,
     );
+  });
+});
+
+describe('the inputs the trim solve needs', () => {
+  it('cruises at the throttle the owner flies level at', () => {
+    const aircraft = load();
+    const raw = JSON.parse(RAW) as {
+      thrust: { provenance: string; assumption: string };
+    };
+
+    expect(aircraft.thrust.cruiseThrottleFraction).toBe(0.5);
+    expect(raw.thrust.provenance).toBe('estimated');
+    expect(raw.thrust.assumption).toMatch(/50 ?%/);
+  });
+
+  it('places the aerodynamic centre at the quarter chord, as an estimate', () => {
+    const aircraft = load();
+    const raw = JSON.parse(RAW) as {
+      derivatives: { provenance: string; assumption: string };
+    };
+
+    expect(aircraft.derivatives.aerodynamicCentreFraction).toBe(0.25);
+    expect(raw.derivatives.provenance).toBe('estimated');
+    expect(raw.derivatives.assumption).toBeTruthy();
+  });
+
+  it('rejects a cruise throttle fraction outside the lever', () => {
+    for (const bad of [0, -0.5, 1.5]) {
+      const raw = JSON.parse(RAW) as { thrust: { cruiseThrottleFraction: number } };
+      raw.thrust.cruiseThrottleFraction = bad;
+      expect(() => validateAircraft(raw)).toThrow(/cruiseThrottleFraction/);
+    }
+  });
+
+  it('rejects an aerodynamic centre that is not on the chord', () => {
+    for (const bad of [0, -0.25, 1.2]) {
+      const raw = JSON.parse(RAW) as {
+        derivatives: { aerodynamicCentreFraction: number };
+      };
+      raw.derivatives.aerodynamicCentreFraction = bad;
+      expect(() => validateAircraft(raw)).toThrow(/aerodynamicCentreFraction/);
+    }
   });
 });
 

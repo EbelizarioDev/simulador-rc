@@ -6,6 +6,7 @@ import {
   horizontalTailVolume,
   stabilityDerivatives,
   verticalTailVolume,
+  wingPitchStiffnessPerRad,
 } from '../../src/core/derivatives';
 
 const RAW = readFileSync(
@@ -59,12 +60,14 @@ describe('stability and control derivatives', () => {
     expect(stabilityDerivatives(load()).elevatorPitchPerRad).toBeGreaterThan(0);
   });
 
-  it('relates elevator power to stiffness by the effectiveness over the downwash term', () => {
+  it('relates elevator power to the tail term by effectiveness over downwash', () => {
     const aircraft = load();
     const derivatives = stabilityDerivatives(aircraft);
-    expect(
-      derivatives.elevatorPitchPerRad / -derivatives.pitchStiffnessPerRad,
-    ).toBeCloseTo(
+    const tailTerm =
+      -aircraft.derivatives.tailLiftSlopePerRad *
+      horizontalTailVolume(aircraft) *
+      aircraft.derivatives.downwashReduction;
+    expect(derivatives.elevatorPitchPerRad / -tailTerm).toBeCloseTo(
       aircraft.derivatives.elevatorEffectiveness / aircraft.derivatives.downwashReduction,
       12,
     );
@@ -101,6 +104,72 @@ describe('stability and control derivatives', () => {
     ]) {
       expect(stored).not.toContain(key);
     }
+  });
+});
+
+describe('the wing contribution to pitch stiffness', () => {
+  it('is measured from the CG against the aerodynamic centre', () => {
+    const aircraft = load();
+    const cgFraction =
+      aircraft.mass.cgFromLeadingEdge.nominal / meanChord(aircraft);
+
+    expect(wingPitchStiffnessPerRad(aircraft)).toBeCloseTo(
+      aircraft.lift.clAlphaPerRad *
+        (cgFraction - aircraft.derivatives.aerodynamicCentreFraction),
+      12,
+    );
+    // The CG sits about a percent and a half of chord behind the quarter-chord,
+    // so the wing alone would be destabilising: +0.064 per radian.
+    expect(cgFraction).toBeGreaterThan(aircraft.derivatives.aerodynamicCentreFraction);
+    expect(wingPitchStiffnessPerRad(aircraft)).toBeGreaterThan(0);
+    expect(wingPitchStiffnessPerRad(aircraft)).toBeCloseTo(0.0638, 3);
+  });
+
+  it('is added to the tail term, not swapped for it', () => {
+    const aircraft = load();
+    const tailTerm =
+      -aircraft.derivatives.tailLiftSlopePerRad *
+      horizontalTailVolume(aircraft) *
+      aircraft.derivatives.downwashReduction;
+
+    expect(tailTerm).toBeCloseTo(-0.786, 3);
+    expect(stabilityDerivatives(aircraft).pitchStiffnessPerRad).toBeCloseTo(
+      wingPitchStiffnessPerRad(aircraft) + tailTerm,
+      12,
+    );
+    expect(stabilityDerivatives(aircraft).pitchStiffnessPerRad).toBeCloseTo(-0.722, 3);
+  });
+
+  it('leaves a static margin of about 16 % MAC at the nominal CG', () => {
+    const aircraft = load();
+    const margin =
+      -stabilityDerivatives(aircraft).pitchStiffnessPerRad /
+      aircraft.lift.clAlphaPerRad;
+
+    // Positive: still statically stable. Plausible for a trainer: between 10 and
+    // 20 % of the mean chord.
+    expect(margin).toBeGreaterThan(0.1);
+    expect(margin).toBeLessThan(0.2);
+    expect(margin * 100).toBeCloseTo(16.1, 1);
+  });
+
+  it('grows stiffer as the CG moves forward and softer as it goes back', () => {
+    const nominal = stabilityDerivatives(load()).pitchStiffnessPerRad;
+    const forward = stabilityDerivatives(
+      load((raw) => {
+        (raw as unknown as { mass: { cgFromLeadingEdge: { nominal: number } } }).mass
+          .cgFromLeadingEdge.nominal = 0.05;
+      }),
+    ).pitchStiffnessPerRad;
+    const aft = stabilityDerivatives(
+      load((raw) => {
+        (raw as unknown as { mass: { cgFromLeadingEdge: { nominal: number } } }).mass
+          .cgFromLeadingEdge.nominal = 0.06;
+      }),
+    ).pitchStiffnessPerRad;
+
+    expect(forward).toBeLessThan(nominal);
+    expect(aft).toBeGreaterThan(nominal);
   });
 });
 

@@ -86,10 +86,11 @@
   },
   "thrust": {
     "provenance": "estimated",
-    "assumption": "Owner-reported: thrust-to-weight close to 1:1 and the model cannot hover, which bounds static thrust strictly below weight. Taken as 0.93 W. designRpm is estimated at 9000 rpm static for a 3S outrunner turning the published 10x5 prop; it is not the falloff coefficient, which is DERIVED from it and the prop pitch as 1 / (pitch * rpm / 60). Settled by a static-thrust pull test against a luggage scale, or a tachometer reading.",
+    "assumption": "Owner-reported: thrust-to-weight close to 1:1 and the model cannot hover, which bounds static thrust strictly below weight. Taken as 0.93 W. designRpm is estimated at 9000 rpm static for a 3S outrunner turning the published 10x5 prop; it is not the falloff coefficient, which is DERIVED from it and the prop pitch as 1 / (pitch * rpm / 60). cruiseThrottleFraction is 0.5 on the owner's requirement that at 50 % throttle the Ranger flies completely level, neither climbing nor sinking, with no trim (S9); it is the throttle the trim solve uses, not a measured detent. Settled by a static-thrust pull test against a luggage scale, or a tachometer reading.",
     "thrustToWeightRatio": 0.93,
     "responseTimeConstantSeconds": 0.02,
-    "designRpm": 9000
+    "designRpm": 9000,
+    "cruiseThrottleFraction": 0.5
   },
   "prop": {
     "provenance": "published",
@@ -99,9 +100,10 @@
   },
   "derivatives": {
     "provenance": "estimated",
-    "assumption": "A11 in docs/calibration/ranger-v2-1220.md: tail lift slope, downwash reduction and control-surface effectiveness are textbook values for a high-wing trainer of this size, not measured. Pitch stiffness and the three control powers are DERIVED from these factors plus the tail areas and arms and the wing geometry, never stored. Settled by a flight-test identification pass on the real airframe.",
+    "assumption": "A11 and A13 in docs/calibration/ranger-v2-1220.md: tail lift slope, downwash reduction and control-surface effectiveness are textbook values for a high-wing trainer of this size, not measured. aerodynamicCentreFraction 0.25 is the classic quarter chord, unsettled until the airframe is measured, and it is what the CG is compared against for the wing's own share of pitch stiffness. Pitch stiffness and the three control powers are DERIVED from these factors plus the tail areas and arms and the wing geometry, never stored. Settled by a flight-test identification pass on the real airframe.",
     "tailLiftSlopePerRad": 3.5,
     "downwashReduction": 0.6,
+    "aerodynamicCentreFraction": 0.25,
     "elevatorEffectiveness": 0.5,
     "aileronEffectiveness": 0.4,
     "rudderEffectiveness": 0.45,

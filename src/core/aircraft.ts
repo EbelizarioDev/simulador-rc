@@ -102,6 +102,12 @@ export interface ThrustParams extends Sourced {
   readonly thrustToWeightRatio: number;
   readonly responseTimeConstantSeconds: number;
   /**
+   * Throttle at which the airframe flies level with the sticks centred.
+   * Owner-reported: "at 50 % throttle the Ranger flies completely level,
+   * neither climbing nor sinking" (S9). The trim solve is built around it.
+   */
+  readonly cruiseThrottleFraction: number;
+  /**
    * Static full-throttle rpm of the power system. Multiplied by the prop pitch it
    * gives the pitch speed, and its reciprocal is the thrust falloff: the two are
    * derived, never written down, so a different prop cannot silently keep the old
@@ -124,6 +130,13 @@ export interface PropParams extends Sourced {
 export interface DerivativeFactors extends Sourced {
   /** Tail lift-curve slope, per radian. */
   readonly tailLiftSlopePerRad: number;
+  /**
+   * Aerodynamic centre of the whole aircraft, as a fraction of the mean chord
+   * from the leading edge. It is the point the wing's lift acts at, and the CG
+   * measured against it is what sets the wing's own share of pitch stiffness.
+   * The classic quarter chord is an estimate, not a measurement.
+   */
+  readonly aerodynamicCentreFraction: number;
   /** 1 - dEpsilon/dAlpha: how much of the tail's angle of attack downwash removes. */
   readonly downwashReduction: number;
   /** Elevator effectiveness tau, the fraction of its angle the tail sees. */
@@ -275,6 +288,14 @@ export function validateAircraft(raw: unknown): Aircraft {
   if (!(aircraft.thrust.designRpm > 0)) {
     fail('propulsion designRpm must be positive');
   }
+  const cruiseThrottle = aircraft.thrust.cruiseThrottleFraction;
+  if (!(cruiseThrottle > 0) || !(cruiseThrottle <= 1)) {
+    fail('thrust cruiseThrottleFraction must be inside 0..1');
+  }
+  const aerodynamicCentre = aircraft.derivatives.aerodynamicCentreFraction;
+  if (!(aerodynamicCentre > 0) || !(aerodynamicCentre < 1)) {
+    fail('derivatives aerodynamicCentreFraction must be inside the chord');
+  }
   if (!(aircraft.prop.pitch > 0)) {
     fail('propeller pitch must be positive');
   }
@@ -364,6 +385,30 @@ export function pitchSpeed(aircraft: Aircraft): number {
  */
 export function thrustFalloffPerMetre(aircraft: Aircraft): number {
   return 1 / pitchSpeed(aircraft);
+}
+
+/**
+ * Thrust available from the powerplant at a throttle setting and an airspeed,
+ * before the motor's spool-up lag.
+ *
+ * A propeller unloads as it starts moving through its own slipstream, so the
+ * available thrust falls linearly with airspeed, reaching zero at the blade's
+ * pitch speed and never going negative: a stopped propeller is a drag problem
+ * for the airframe model, not a negative thrust. Both ends are airframe data,
+ * not tuning knobs. The throttle is taken as already clamped into 0..1 — that
+ * clamp belongs to the control layer, not to the airframe.
+ */
+export function thrustAvailableNewtons(
+  aircraft: Aircraft,
+  throttle: number,
+  speedMs: number,
+): number {
+  if (!(throttle > 0)) {
+    return 0;
+  }
+  const speed = speedMs > 0 ? speedMs : 0;
+  const available = Math.max(0, 1 - thrustFalloffPerMetre(aircraft) * speed);
+  return maxStaticThrust(aircraft) * throttle * available;
 }
 
 /**
