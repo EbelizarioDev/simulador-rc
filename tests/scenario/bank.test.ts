@@ -4,6 +4,7 @@ import {
   STEPS_PER_SECOND,
   airspeed,
   bankAngleOf,
+  climbRateOf,
   controls,
   coordinatedRadiusM,
   fly,
@@ -20,6 +21,11 @@ const aircraft = loadAircraft();
 const trim = trimOf(aircraft);
 const TARGET_BANK_RAD = (30 * Math.PI) / 180;
 const DEGREES = 180 / Math.PI;
+
+/** A value held inside `+-limit`: a stick position, or the integral of one. */
+function clampTo(value: number, limit: number): number {
+  return Math.min(limit, Math.max(-limit, value));
+}
 
 interface RollMeasurement {
   /** Seconds from a centred stick to thirty degrees of bank. */
@@ -82,29 +88,54 @@ interface TurnMeasurement {
 /**
  * A held thirty-degree turn at cruise.
  *
- * The sticks are the ones a pilot needs to hold the turn with: a quarter of the
- * aileron to keep the bank from rolling out, a little up elevator for the lift
- * the bank costs. The first ten seconds are the entry and are not measured; the
- * second ten are a steady turn.
+ * The sticks belong to a pilot, not to a script: the aileron holds the bank and
+ * the elevator holds the height, each a proportional loop with a little integral
+ * so it settles on the target instead of sitting off it. That is not decoration.
+ * Once the lateral set is coherent the aileron's steady roll moment is what
+ * balances `Cl_beta * beta` in the turn, so a hand-picked aileron fraction only
+ * holds thirty degrees of bank at one particular sideslip: the old scenario's
+ * quarter-stick was part of the old coefficients' roll balance, not a property of
+ * the airframe. Sweeping the lateral set with that fraction fixed never held the
+ * bank at all, which is why the stick is a loop now.
  *
- * The rudder is centred, and that is the point: with these coefficients the
- * airframe settles into about eight degrees of sideslip in a turn and cannot be
- * coordinated out of it, so the radius comes out a third wider than the bank
- * implies. That is recorded in §8 as an open calibration item (T6d) and pinned
- * here so that fixing it shows up as a failing test, not as a silent change.
+ * The loop holds 30.5 degrees — the bank the scripted turn used to settle at,
+ * 30.6, so the turn is compared against the same bank §3's target describes — and
+ * the bank assertion below keeps its band at 29-32. The elevator's 0.15 is only
+ * the loop's starting bias; it is not a trim answer. The first ten seconds are
+ * the entry and are not measured, the second ten are a steady turn.
+ *
+ * The rudder stays centred, and that is still the point: a coordinated turn is
+ * one whose sideslip the airframe does not need, so the measurement is the
+ * airframe settling near the ball, not the pilot holding the ball.
  */
 function measureTurn(): TurnMeasurement {
+  const step = 1 / STEPS_PER_SECOND;
+  const holdBankRad = (30.5 * Math.PI) / 180;
+  const entry = trimmedState(aircraft, trim);
+  let bankIntegral = 0;
+  let climbIntegral = 0;
   let headings = 0;
   let speeds = 0;
   let banks = 0;
   let sideslips = 0;
   let count = 0;
-  let previousHeading = headingOf(trimmedState(aircraft, trim));
+  let previousHeading = headingOf(entry);
 
-  const state = fly(
+  fly(
     aircraft,
-    trimmedState(aircraft, trim),
-    () => controls({ aileron: 0.25, elevator: 0.15, throttle: trim.throttle }),
+    entry,
+    (_index, current) => {
+      const bank = bankAngleOf(current);
+      bankIntegral = clampTo(bankIntegral + (holdBankRad - bank) * step, 0.5);
+      const aileron = clampTo(3 * (holdBankRad - bank) + 0.5 * bankIntegral, 1);
+      const climb = climbRateOf(current);
+      climbIntegral = clampTo(climbIntegral - climb * step, 0.5);
+      const elevator = Math.min(
+        1,
+        Math.max(0, 0.15 + 0.35 * climbIntegral - 0.5 * climb),
+      );
+      return controls({ aileron, elevator, throttle: trim.throttle });
+    },
     20,
     (index, current) => {
       const heading = headingOf(current);
@@ -120,15 +151,14 @@ function measureTurn(): TurnMeasurement {
   );
 
   const meanSpeed = speeds / count;
-  const turnRate = headings / count / (1 / STEPS_PER_SECOND);
-  void state;
+  const turnRate = headings / count / step;
 
   return {
     bankDeg: (banks / count) * DEGREES,
     airspeedMs: meanSpeed,
     turnRateRadPerSecond: turnRate,
     radiusM: Math.abs(meanSpeed / turnRate),
-    coordinatedRadiusM: coordinatedRadiusM((banks / count), meanSpeed),
+    coordinatedRadiusM: coordinatedRadiusM(banks / count, meanSpeed),
     sideslipDeg: (sideslips / count) * DEGREES,
   };
 }
@@ -137,10 +167,11 @@ function measureTurn(): TurnMeasurement {
  * Lateral-directional behaviour against §3: roll rate at cruise and the radius of
  * a thirty-degree turn at about 13 m/s.
  *
- * Roll rate misses its 90-130 °/s target — the airframe rolls at about 62 °/s to
- * thirty degrees and about 67 °/s sustained — and the turn comes out wider than
- * the bank implies. Both are recorded in §8; neither is tuned away here, because
- * both targets are estimates that the owner has to confirm against the real model.
+ * Roll rate keeps missing its 90-130 °/s target — that is A11's `Cl_δa`, not the
+ * lateral set T6d recalibrated — and the turn is now the one the airframe can
+ * fly: about a degree of sideslip on a radius within a few percent of the
+ * coordinated one. Both targets were estimated for this airframe, and §3's
+ * provisional figures are not the owner's measurements yet.
  */
 describe('roll rate at cruise', () => {
   it('reaches thirty degrees of bank in about half a second', () => {
@@ -157,7 +188,7 @@ describe('roll rate at cruise', () => {
 });
 
 describe('thirty-degree turn at cruise', () => {
-  it('holds the bank and the speed the scenario scripts', () => {
+  it('holds the bank and the speed the turn is flown at', () => {
     const turn = measureTurn();
     expect(turn.bankDeg).toBeGreaterThan(29);
     expect(turn.bankDeg).toBeLessThan(32);
@@ -165,12 +196,13 @@ describe('thirty-degree turn at cruise', () => {
     expect(turn.airspeedMs).toBeLessThan(13.7);
   });
 
-  it('turns on a radius wider than the bank implies, because it skids', () => {
+  it('turns at the radius its bank implies, nearly coordinated', () => {
     const turn = measureTurn();
-    expect(turn.sideslipDeg).toBeGreaterThan(6);
-    expect(turn.sideslipDeg).toBeLessThan(9);
-    expect(turn.radiusM / turn.coordinatedRadiusM).toBeGreaterThan(1.2);
-    expect(turn.radiusM).toBeGreaterThan(36);
-    expect(turn.radiusM).toBeLessThan(43);
+    expect(turn.sideslipDeg).toBeGreaterThan(1);
+    expect(turn.sideslipDeg).toBeLessThan(3);
+    expect(turn.radiusM).toBeGreaterThan(30);
+    expect(turn.radiusM).toBeLessThan(32);
+    expect(turn.radiusM / turn.coordinatedRadiusM).toBeGreaterThan(1);
+    expect(turn.radiusM / turn.coordinatedRadiusM).toBeLessThan(1.05);
   });
 });

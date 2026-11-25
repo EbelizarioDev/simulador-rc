@@ -96,7 +96,8 @@ not silently dropped — A15 says how it gets settled.
 | Glide ratio | ~9 : 1 (±1.5) | Derived, CD0 0.04, e 0.75 |
 | Sink rate at best glide | ~1.0 m/s | Derived from glide ratio at ~9 m/s |
 | Roll rate at cruise | 90–130 °/s | Estimate — owner to confirm |
-| Turn radius at 30° bank, 13 m/s | ~30 m | Derived: V²/(g·tan φ) — the model reaches 39 m while skidding; see §8 |
+| Turn radius at 30° bank, 13 m/s | **31 m (30–32)** — provisional, not measured | Derived: V²/(g·tan φ) at 30.6° and 13.3 m/s gives 30.7 m, fact-checked against the model in §8; the 31 m figure and its band were invented to calibrate against, pending the owner's stopwatch (§7.4) |
+| Spiral from 30° of bank, hands off | **3–12° of bank after 10 s, never steeper than the entry** — provisional, not measured | Invented for the same reason; it replaces a first figure of 25° that measurement showed to be unphysical (§7.4, §8 note 4). Asserted by `tests/scenario/spiral.test.ts` |
 | Hands-off level flight | altitude drift under 0.05 m and speed drift under 0.05 m/s over 30 s at 50 % throttle, still air | Owner requirement S9 — pinned by `tests/unit/simulation.test.ts`, not by a coefficient |
 
 Stall speed arithmetic (so it can be checked): V = √(2W / (ρ·S·CL_max)) with W = 10.69 N
@@ -133,7 +134,7 @@ what makes the "almost vertical climb" marketing claim plausible.
 | A13 | Aerodynamic centre at **0.25 of the mean chord** from the leading edge (the classic quarter chord) — `derivatives.aerodynamicCentreFraction` | Estimated, not published. The CG (24–29 % MAC) measured against it sets the wing's own share of pitch stiffness, `CL_α (h − h_ac) = +0.064 / rad`: the CG sits behind the aerodynamic centre, so the wing alone is destabilising and the tail is what makes the aircraft stable. It also sets the static margin, so a wrong h_ac moves the static margin, not just the total stiffness. **Unsettled until measured**: settled by a wind-tunnel or flight-test identification pass that separates the wing's pitch moment from the tail's |
 | A14 | Cruise throttle at **0.5** — `thrust.cruiseThrottleFraction`, the lever position the trim solve balances thrust against drag at | Owner-reported requirement, not a measured detent: "at 50 % of the throttle the Ranger flies completely level, neither climbing nor sinking" (S9), still air, no trim. Settled by marking the lever position on the real transmitter at which the owner's Ranger holds height hands-off, and comparing against the trim speed of §2 |
 | A15 | Thrust line through the CG — thrust adds **no** pitch moment. It is a known omission: the motor point mass sits 2 cm above the CG, so a real thrust line adds a nose-down `T × 0.02 m`, i.e. 0.1 N·m at the half-throttle static thrust (1.3° of trim angle) or 0.029 N·m at the trim speed (0.4°) | Not measured, not modelled. Settled by a power-off pitch-up measurement that separates the airframe's own moment from the thrust contribution, or by re-trimming the model at 0 % and 100 % throttle and comparing the angle. Until then the trim angle carries this bias |
-| A16 | Lateral-directional coefficients — `lateral.cnBetaPerRad` +0.06, `clBetaPerRad` −0.05, `rollDampingPerRad` −0.45, `yawDampingPerRad` −0.6, and `rudderEffectiveness` 0.45 | Estimated, and **not yet a matched set**: §8 records that a steady turn settles into about 8° of sideslip instead of a coordinated 0°, and that the rudder cannot remove it. Cn_r is ten times Cn_β here, while a light aircraft carries them within a factor of about two; lowering Cn_r to a textbook −0.12 removes the sideslip (0.7° measured) but the airframe then spirals in, because Cl_β −0.05 is too weak for a high-wing trainer's dihedral effect. The three have to be settled together, against the measured roll rate, the turn radius **and** the absence of a spiral — task T6d |
+| A16 | Lateral-directional set — `lateral.cnBetaPerRad` 0.09, `clBetaPerRad` −0.09, `rollDampingPerRad` −0.45, `yawDampingPerRad` −0.108, and `rudderEffectiveness` 0.45 | Estimated, and **calibrated against provisional targets, not against measurements** (T6d): §8 records a sustained turn of 1.1° of sideslip on a 31.8 m radius and a bank that rolls out from 30° to 6.4° in ten seconds. The ratio of yaw damping to weathercock stability is 1.2, where it was ten, and a light aircraft carries them within a factor of about two. What settles it is the owner's §7.4 flight — the timed circle, whether the ball sits centred, and whether the bank holds or steepens when the sticks are released — because the targets themselves (31 m, 1.0–3.0° of sideslip, 3–12° of bank) are invented. The first invented spiral figure, 25° after ten seconds, demanded `Cl_β ≈ −0.01` and was discarded |
 
 ## 6. Stabilisation — resolved, out of v1
 
@@ -207,8 +208,11 @@ roll, back to wings level. Phone: video it and count the frames from wings-level
 hold the stick over for the whole 360°, because stopping the roll when you want it is your job
 and not the aeroplane's.
 
-**Model:** 61.5 °/s average to 30° of bank and 67 °/s sustained, so a full 360° takes **about
-5.7 s** (tolerance 5.4–5.9 s).
+**Model:** **ASUMIDO — provisional, no medido.** 61 °/s average to 30° of bank and 68 °/s
+sustained, so a full 360° is predicted at **about 5.7 s** (tolerance 5.4–5.9 s). Nobody timed a
+roll on this airframe: the 5.7 s and its 5.4–5.9 s band were written into this document by the
+author as an estimate to calibrate against, so the number is a target until your stopwatch
+replaces it.
 
 **Unlocks:** either §3's 90–130 °/s band or A11's aileron authority. If the real roll takes
 about 5.5 s, the band was an estimate written without an aileron coefficient and §3 is what
@@ -221,18 +225,32 @@ weak, and the roll coefficients get recalibrated against your time.
 
 **Do:** hold 30° of bank at cruise for a full circle with the elevator and aileron you need to
 keep it there, and look at the ball: centred, or sitting off to one side? Time the circle.
-Phone: video the turn and count frames for the 360°; the ball is visible in the same clip.
+Phone: video the turn and count frames for the 360°; the ball is visible in the same clip. Then
+release both sticks in a 30° bank and watch the bank for ten seconds: does it fall back toward
+wings level, or does it steepen into a spiral?
 
-**Model:** the turn settles into **7.9° of sideslip** (tolerance 6–9°) on a **39.4 m radius**
-(36–43 m), where a coordinated 30° bank at 13.26 m/s is 30.3 m. A circle takes **about 19 s**
-against the 14 s a coordinated one would take.
+**Model:** **ASUMIDO — provisional, no medido.** The turn settles into **1.1° of sideslip**
+(tolerance 1.0–3.0°) on a **31.8 m radius** (30–32 m) at 30.6° of bank and 13.32 m/s, where a
+coordinated turn at that bank and speed is 30.7 m; a circle takes **about 15 s** against the
+**14.5 s** a coordinated one would take. Hands off from 30° of bank it rolls out instead of
+deepening: **6.4° of bank after ten seconds** with 3.0 m of height lost, never steeper than the
+entry (tolerance 3–12°).
+
+Every target in that paragraph was invented by the author of this document to give the
+lateral coefficients something to be calibrated against — none is a measurement of the real
+Ranger. The first spiral figure invented for it, 25° of bank after ten seconds, was discarded
+when measurement showed it needs `Cl_β ≈ −0.01`: no dihedral effect at all, which is the
+opposite of what an earlier note in §8 said about −0.05 being too weak for a high wing. The
+band is 3–12° instead, wide on purpose, because the honest criterion is "stable and rolls out",
+not a fabricated 25.0.
 
 **Unlocks:** A16's lateral set — `Cn_r`, `Cn_β`, `Cl_β`, `Cn_δr`, `Cl_p` — as one job (task
-T6d). The model skids because `yawDampingPerRad` −0.6 is ten times `cnBetaPerRad` 0.06, and the
-rudder has too little authority to replace that balance; lowering the damping removes the skid
-and opens a spiral instead. A centred ball and a 14 s circle on the real aircraft would mean the
-model is wrong in a way no single coefficient can fix; a skidding ball means the model is
-right about the skid and only the magnitudes have to move.
+T6d, now done: `yawDampingPerRad` −0.6 was ten times `cnBetaPerRad` 0.06, and a steady turn could
+only balance that ratio with a skid; the set in the parameters file turns at a degree of sideslip
+and rolls out of a bank). What your flight decides is the magnitudes. A ball sitting visibly off
+to one side, or a bank that steepens on its own, means the invented numbers are wrong and A16's
+candidates go back to the bench; a centred ball and a slow roll-out means the set is close and
+what is left to fix is the band, not the aircraft.
 
 **Your measurement:** ______
 
@@ -336,7 +354,8 @@ out loud: it means the item was not flown.
 
 Measured by `tests/scenario/`, in still air, from the trim state. Every number below is
 produced by a scenario that asserts it, so a change to the model shows up as a failing test
-instead of drifting out of the table.
+instead of drifting out of the table; where a number was measured without being asserted, its
+note says so.
 
 | Metric | Target (§3) | Measured | Verdict |
 |---|---|---|---|
@@ -345,8 +364,9 @@ instead of drifting out of the table.
 | Glide, best glide speed | ratio 9 ± 1.5, sink ~1.0 m/s at ~9 m/s | **9.37 : 1**, sink 0.95 m/s at 8.97 m/s | **met** |
 | Glide, hands off at the trim attitude | — | 7.48 : 1 at 13.5 m/s | informational: the airframe's glide is only as good as the speed the pilot holds |
 | Stall, power off, full pull | 7.3 m/s ± 0.5 (1 g, derived) | lift ceiling reached at **5.68 m/s** | dynamic pull-down, not a 1 g stall — see note 2 |
-| Roll rate at cruise | 90–130 °/s | **61.5 °/s** to 30° of bank, 67 °/s sustained | **not met**, 30 % below the band — see note 3 |
-| Turn radius, 30° bank at cruise | ~30 m | **39.4 m** at 30.6° bank and 13.26 m/s | **not met**, 30 % wide — see note 4 |
+| Roll rate at cruise | 90–130 °/s | **60.9 °/s** average to 30° of bank in 0.496 s, **68 °/s** once the wing is vertical | **not met**, 32 % below the lower edge — see note 3 |
+| Turn radius, 30° bank at cruise | 31 m (30–32, provisional) | **31.8 m** at 30.6° bank and 13.32 m/s, with **1.1° of sideslip** | **conditionally met against a provisional target** — see note 4 |
+| Hands-off spiral from 30° of bank at cruise | bank decreases to 3–12° in 10 s and never passes its entry (provisional) | **30.0° → 6.4°** in ten seconds, 3.0 m of height lost, no steepening | **conditionally met against a provisional target** — see note 4 |
 | Max level speed | ~17 m/s (61 km/h) | **15.70 m/s** (56.5 km/h) at full throttle, elevator 0.137 forward of centred | **not met**, 8 % below — see note 5 |
 | Takeoff run, rotation, nosewheel authority | — | not measurable | pending T6c: v1 has no ground contact, wheels or friction |
 | Wing drop in the stall | ask the owner (§7.6) | not modelled | the lift curve is symmetric; there is no asymmetric-stall term |
@@ -371,24 +391,42 @@ at which the wing can carry the weight in 1 g flight. The scenario asserts the r
 fifth of a second later) rather than equality, because a 6 g pull and a slow deceleration
 reach the same `CL_max` at different speeds and both are correct.
 
-**Note 3 — the model rolls slower than the target band.** 61.5 °/s average to 30° of bank,
-67 °/s sustained, against 90–130 °/s. The chain is visible: `Cl_δa` = 0.166 /rad from the
-flown 8 mm aileron, `Cl_p` = −0.45, which gives a steady rate of 1.20 rad/s at the trim
-speed. Rolling inside the band would need about 35 % more aileron authority or 35 % less
-damping; both are estimates (A11), and the target is an estimate too, so nothing is tuned
-here until the owner times a real roll.
+**Note 3 — the model rolls slower than the target band.** 60.9 °/s average to 30° of bank in
+0.496 s, and 68 °/s by the time the wing is vertical — measured in the core, not asserted, because
+the scenario stops measuring at 30° of bank — against 90–130 °/s. T6d moved `clBetaPerRad`,
+`cnBetaPerRad` and `yawDampingPerRad`; it did not touch `Cl_δa` = 0.166 /rad from the flown 8 mm
+aileron or `Cl_p` = −0.45. The rate answers to the whole set rather than to one coefficient: with
+this lateral set and `clBetaPerRad` returned to −0.05 the average to 30° measures 64.4 °/s, and
+the set this file carried before T6d measured 61.5 °/s. Rolling inside the band would still need
+about 35 % more aileron authority or 35 % less damping; both are estimates (A11), and the target
+is an estimate too, so nothing is tuned here until the owner times a real roll. One number is
+corrected while it is visible: §7.3's predicted 5.7 s is arithmetic on those two rates, and
+integrating the model's roll angle through a held roll instead gives **3.7 s** (likewise measured
+directly, not asserted), because the rate grows with the speed the roll costs. That gap belongs to
+A11, not to T6d, and it is written down rather than smoothed: a 5.4–5.9 s band would not survive
+the integration either.
 
-**Note 4 — the turn is 30 % wider than its bank implies, because it skids.** Holding 30° of
-bank at cruise (a quarter of the aileron, a little up elevator) the aircraft settles into
-**7.9° of sideslip** and a 39.4 m radius, where a coordinated turn at the same bank and speed
-is 30.3 m. Root cause, measured rather than guessed: `yawDampingPerRad` −0.6 is ten times
-`cnBetaPerRad` 0.06, so a steady turn needs a large sideslip to balance the yaw damping, and
-the rudder's authority (0.45 effectiveness on 15 mm) is too small to supply that balance
-instead. Dropping Cn_r to −0.12 removes the sideslip — 0.7° measured — but the airframe then
-spirals in from 30° of bank to 75° with 115 m of height lost in ten seconds, because
-`clBetaPerRad` −0.05 is far too weak for a high-wing trainer's dihedral effect. The four
-lateral coefficients have to be recalibrated together, so this is **task T6d**, not a
-one-line data edit: the fix that removes the skid is the fix that uncovers the spiral.
+**Note 4 — the turn was 30 % wide because it skidded; it is now nearly coordinated, against a
+provisional target.** Holding 30.6° of bank at cruise — a pilot holding the bank with the
+aileron and the height with the elevator — the aircraft settles into **1.1° of sideslip** on a
+**31.8 m radius** at 13.32 m/s, where a coordinated turn at the same bank and speed is 30.7 m:
+a 3.8 % skid, not a 30 % one. The set that does it is `cnBetaPerRad` **0.09** (was 0.06),
+`yawDampingPerRad` **−0.108** (was −0.6) and `clBetaPerRad` **−0.09** (was −0.05), with
+`rollDampingPerRad` −0.45 and `pitchDampingPerRad` −6 untouched; the old ratio of yaw damping to
+weathercock stability was ten to one, and a steady turn could only balance it with a large
+sideslip. `Cn_δr` and `Cl_δa` are still derived from geometry and did not move. The spiral half
+is no longer a claim in prose: `tests/scenario/spiral.test.ts` releases the aircraft from 30° of
+bank at cruise and asserts that the bank decreases at every sample, never rises above its entry,
+and lands between 3 and 12° after ten seconds; it measures **30.0° → 6.4°** with 3.0 m lost.
+
+The numbers in this note that come from §3 — 31 m, 1.0–3.0° of sideslip and 3–12° of bank — are
+**provisional and invented by the author of this document, not measured**, and the calibration
+is only as good as they are. The first spiral figure invented for the row was 25° of bank after
+ten seconds, and the invention was what was wrong, not the physics: meeting it needs
+`Cl_β ≈ −0.01`, i.e. no dihedral effect at all, whereas a high-wing trainer carries something
+like −0.05 to −0.12. An earlier version of this note argued that −0.05 was itself too weak for a
+high wing; the measurement replaced that argument, and the provisional spiral target now asks
+for what a stable aircraft released in a bank actually does.
 
 **Note 5 — the top level speed is the propeller's, not the airframe's.** The scenario holds
 full throttle and bisects the elevator on the climb rate — nine halvings, so the level

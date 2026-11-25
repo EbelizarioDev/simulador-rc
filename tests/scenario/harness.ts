@@ -27,6 +27,7 @@ import {
   angleOfAttack,
   magnitude,
   quatFromAxisAngle,
+  quatMultiply,
   rotateBodyToWorld,
   rotateWorldToBody,
   sideslipAngle,
@@ -73,6 +74,40 @@ export function trimmedState(
     velocity: vec3(trim.speedMs, 0, 0),
     attitude: quatFromAxisAngle(vec3(0, 1, 0), trim.alphaRad),
     thrust: thrustForce(aircraft, trim.throttle, trim.speedMs),
+  });
+}
+
+/**
+ * The trim state rolled into a bank, still at the trim angle of attack and with
+ * the flight path momentarily straight.
+ *
+ * This is the state a spiral scenario needs: the aircraft is banked with the
+ * stick already free, so what happens next belongs to the airframe and not to an
+ * entry manoeuvre. Rolling the attitude aft of the trim rotation (body-frame
+ * roll) keeps the velocity along the nose, so the state has no sideslip to start
+ * with — a steady turn is the one state this constructor deliberately does not
+ * produce.
+ */
+export function bankedCruiseState(
+  aircraft: Aircraft,
+  bankRad: number,
+  trim: TrimPoint = trimPoint(aircraft),
+): FlightState {
+  const level = trimmedState(aircraft, trim);
+  const attitude = quatMultiply(
+    level.attitude,
+    quatFromAxisAngle(vec3(1, 0, 0), bankRad),
+  );
+  const along = vec3(
+    trim.speedMs * Math.cos(trim.alphaRad),
+    0,
+    trim.speedMs * Math.sin(trim.alphaRad),
+  );
+  return initialState({
+    position: level.position,
+    velocity: rotateBodyToWorld(attitude, along),
+    attitude,
+    thrust: level.thrust,
   });
 }
 

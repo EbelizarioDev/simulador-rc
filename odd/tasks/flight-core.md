@@ -74,7 +74,9 @@ Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → 
 porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
 modelo. T6c y T6d no bloquean la cadena: T6c espera el modelo de suelo y T6d espera las
 mediciones del dueño (§7 del documento de calibración) para no calibrar contra una
-tolerancia inventada. All inline except T8 and T9, which go to the writer: T8 once the scenarios exist — the results
+tolerancia inventada. Esa espera la levantó el dueño: T6d se calibró con objetivos
+**provisionales e inventados**, marcados como tales en §7.3/§7.4 y §8, y vuelve al banco
+cuando lleguen sus mediciones. All inline except T8 and T9, which go to the writer: T8 once the scenarios exist — the results
 table and the questionnaire are a bounded write over numbers that are already measured, not a
 design decision — and T9 because the profile names the cost before any code moves, so the
 work is bounded by that measurement rather than by a judgement call.
@@ -536,3 +538,57 @@ en load average 25–66 sobre 12 núcleos y los dos guards midieron la presión 
   queda dicha como tal. `npx tsc --noEmit` limpio y `npx vitest run` verde (207 tests, 2,79 s y
   2,23 s en dos corridas); el diff toca solo líneas de comentario y de prosa, ninguna línea
   ejecutable.
+
+**T6d → calibración lateral-direccional conjunta** (delegado al escritor; el commit lo hace el
+padre, por eso su columna Commit queda en `—`). El juego lateral quedó cerrado y medido:
+
+- **El conjunto.** `cnBetaPerRad` **0.09** (era 0.06), `yawDampingPerRad` **−0.108** (era −0.6),
+  `clBetaPerRad` **−0.09** (era −0.05); `rollDampingPerRad` −0.45 y `pitchDampingPerRad` −6 no se
+  movieron. `Cn_δr` (0.0615) y `Cl_δa` (0.1664) siguen derivados de la geometría y no cambiaron,
+  y no se agregó ninguna clave nueva al archivo de datos. La relación entre amortiguamiento de
+  guiñada y estabilidad de guiñada pasó de **10:1 a 1,2:1**, que es el rango que un avión ligero
+  lleva: era la causa medida del resbalamiento de 7,9°, porque un viraje sostenido sólo podía
+  equilibrar ese cociente resbalando.
+- **El escenario de viraje dejó de ser un guion.** Con el juego coherente, el alerón en un cuarto
+  fijo del recorrido ya no sostiene 30° de banco: su momento de alabeo estable es lo que equilibra
+  `Cl_β·β` en el viraje, así que una fracción elegida a mano sólo sostiene el banco a un
+  resbalamiento en particular. El cuarto de alerón del escenario viejo era parte del equilibrio
+  del juego viejo, no una propiedad del avión. Barrido de 198 combinaciones con ese stick fijo:
+  ninguna sostuvo el banco en 29–32° con resbalamiento 1–3° y radio 30–32 m. `measureTurn` vuela
+  ahora como un piloto (alerón proporcional con integral sobre el banco, elevador con integral
+  sobre el régimen de ascenso), y el comentario del test explica por qué.
+- **Un objetivo provisional inventado estaba mal, y se corrigió en vez de maquillarse.** El primer
+  objetivo provisional de espiral era 25° de banco a los 10 s. La medición mostró que cumplirlo
+  exige `Cl_β ≈ −0.01`, es decir ningún efecto diédrico, contra el −0.05 que una nota anterior de
+  §8 ya llamaba demasiado débil para un ala alta. El dueño lo reemplazó por **3–12° a los 10 s,
+  con el banco decreciendo y sin pasar nunca el de entrada**, que es lo que hace un avión estable
+  soltado en banco.
+- **Las dos opciones medidas, y por qué ganó la A.** A = `{clBeta −0.09, cnBeta 0.09, cnR −0.108}`:
+  resbalamiento 1.13°, radio 31.81 m, espiral 6.4°, alabeo 60.9 °/s. B =
+  `{clBeta −0.01, cnBeta 0.09, cnR −0.11}`: resbalamiento 1.16°, radio 31.65 m, espiral 20.3°,
+  alabeo 67.9 °/s. B cumplía las cuatro bandas inventadas pero sólo recortando el efecto diédrico
+  cinco veces, o sea ajustando contra un número y no contra un avión; se eligió A y se movió el
+  objetivo.
+- **Medido, contra los objetivos provisionales**: viraje de 30° a crucero con banco 30.56°,
+  13.322 m/s y **1.133° de resbalamiento** sobre un **radio de 31.811 m** (coordinado 30.655 m,
+  3.8 % de diferencia), círculo de 15.00 s contra 14.46 s, con la altura variando 0.129 m; espiral
+  desde 30.000° de banco: **6.367° a los 10 s**, peor subida entre muestras 0.0000°, 3.03 m
+  perdidos, 13.71 m/s al final; alabeo **60.91 °/s** medios hasta 30° en **0.496 s**, y 68 °/s
+  cuando el ala llega a la vertical (medido en el core, no afirmado por el escenario, que deja de
+  medir a los 30°), con la banda del test (60–72 °/s, 0.45–0.53 s) intacta. Los otros renglones de §8
+  no se movieron: ningún coeficiente lateral entra en la fuerza longitudinal, en el recorte ni en
+  el modelo de empuje.
+- **Un número que apareció de paso y queda dicho.** §7.3 predice 5.7 s para el 360° con aritmética
+  sobre las dos tasas; integrando el ángulo de alabeo del modelo a lo largo de un alabeo sostenido
+  dan **3.68 s** (4.07 s con el juego viejo), porque la tasa crece con la velocidad que cuesta el
+  alabeo. Es de A11, no de T6d: se anotó en §8 nota 3 y no se tocó el objetivo.
+- **Rojo y verde, observados.** Rojo contra los coeficientes viejos, con los tests ya escritos:
+  `tests/scenario/bank.test.ts` → `expected 7.768954845945947 to be less than 3` (resbalamiento
+  7.77° contra la banda 1–3°); `tests/scenario/spiral.test.ts` → `expected
+  0.01956235425408028 to be greater than 3` (banco 0.02° a los 10 s contra la banda 3–12°).
+  Verde con el juego nuevo: 7 tests en los dos archivos de escenario. `npx tsc --noEmit` limpio y
+  `npx vitest run` **210 tests verdes** (18 archivos).
+- **Advertencia que va en todos los artefactos.** Los objetivos 31 m, 1.0–3.0° y 3–12° son
+  **provisionales e inventados**, no medidos: la calibración vale lo que valgan ellos y se
+  reabre con las mediciones de §7.4 (círculo cronometrado, bola centrada o no, y qué hace el
+  banco al soltar los sticks).

@@ -56,12 +56,12 @@
   },
   "lateral": {
     "provenance": "estimated",
-    "assumption": "Typical values for a high-wing trainer of this size; no published data. Bounded by the roll-rate and turn-radius targets.",
-    "clBetaPerRad": -0.05,
-    "cnBetaPerRad": 0.06,
+    "assumption": "Typical values for a high-wing trainer of this size; no published data. The provisional sideslip, turn-radius and spiral targets these values are set against are invented, pending the owner's real-aircraft measurements (§7.4): Cl_beta -0.09 is the dihedral effect a high-wing model should have, Cn_beta 0.09 the weathercock stability, and Cn_r -0.108 keeps the yaw damping within a factor of about two of it, which is the ratio a light aircraft carries.",
+    "clBetaPerRad": -0.09,
+    "cnBetaPerRad": 0.09,
     "rollDampingPerRad": -0.45,
     "pitchDampingPerRad": -6.0,
-    "yawDampingPerRad": -0.6
+    "yawDampingPerRad": -0.108
   },
   "control": {
     "provenance": "published",
