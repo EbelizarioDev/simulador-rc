@@ -66,15 +66,16 @@ que el trim no entra todavía.
 | T6c | Contacto con el suelo: plano, ruedas y prueba de aterrizaje, para poder medir la rodadura y el despegue | S1, S2 | — | — |
 | T6d | Calibración lateral-direccional conjunta: `Cn_r`, `Cn_β`, `Cl_β`, `Cn_δr` y `Cl_p` como un solo juego, para que un viraje sostenido no derive en 8° de resbalamiento ni la corrección abra una espiral | S1, S2, S6 | — | — |
 | T7 | Telemetría: frame con magnitudes cerradas, ring buffer de 5 s a 100 Hz, replay desde un script de entradas | S6 | worker | — |
-| T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | inline | — |
+| T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | worker | — |
 | T9 | Bajar el costo del paso del core lo suficiente para que diez minutos de vuelo se repliquen en menos de un segundo, que es lo que M1 pedía: hoy cuesta ~40 µs por paso y diez minutos son 150 000 pasos. No bloquea v1 | S6 | inline | — |
 
 Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → T8. T6a va antes de T6b
 porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
 modelo. T6c y T6d no bloquean la cadena: T6c espera el modelo de suelo y T6d espera las
 mediciones del dueño (§7 del documento de calibración) para no calibrar contra una
-tolerancia inventada. All inline: each task depends on
-the previous one, so there are no independent units to delegate.
+tolerancia inventada. All inline except T8, which goes to the writer: once the scenarios
+exist, the results table and the questionnaire are a bounded write over numbers that are
+already measured, not a design decision.
 
 T3b was not in the original plan: assembling the moments for T4 needs the derivative set, and
 the lateral coefficients (`lateral`) were already declared in the data file without a consumer.
@@ -314,3 +315,61 @@ tests en rojo. 201 tests verdes, `tsc --noEmit` limpio. Decisiones y mediciones:
   `+ FIXED_STEP_SECONDS` igual que lo hace `step()`, así que la deriva que las marcas absorben es la
   real y no la de una multiplicación más exacta que un vuelo.
 - La suite completa baja de 41.9 s a 8.9 s con los 201 tests verdes.
+
+**T8 — results document and verification questionnaire** (route `worker`; the commit is the
+parent's). Two deliverables, plus the last §3 row that still had no number.
+
+- **Measured: max level speed.** `tests/scenario/level-flight.test.ts` flies full throttle and
+  bisects the elevator on the climb rate — the glide sweep's idea, but the answer is a single
+  elevator position, so nine halvings pin it to 0.0002 of full travel — and then measures the
+  settled state over ten seconds. RED first: the file did not exist, so
+  `npx vitest run tests/scenario/level-flight.test.ts` answered "No test files found" and exited
+  1. The row was unmeasured for want of a scenario, not for want of physics.
+- Measured **15.70 m/s (56.5 km/h)** at full throttle with the elevator 0.137 forward of centre,
+  altitude held to 1.4 cm across the ten-second window and speed drift at 0.0001 m/s.
+  **Verdict: not met, 8 % below the ~17 m/s target.** The test asserts the relation, not the
+  number: at that state `T cos α = 1.7485 N` against `D = 1.7491 N` (6 × 10⁻⁴ N, 0.04 %), and
+  `L + T sin α = 10.6892 N` against the weight to the fifth digit. The sweep also proves it found
+  a real equilibrium rather than a lucky sample: 0.05 more back pressure climbs 0.86 m/s, 0.05
+  less sinks 1.15 m/s.
+- **Why it misses, with the chain (§8 note 5).** 15.70 m/s is 82 % of the 19.05 m/s pitch speed,
+  which is exactly the 80 % rule of thumb §4 quotes — the unloading model is behaving. The target
+  is what does not fit: at 17 m/s the airframe needs 1.98 N (CL 0.238, CD 0.0441) and the propeller
+  makes 1.07 N, 54 % of the drag, 0.91 N short. Reaching 17 m/s would need the thrust to unload to
+  zero at 21.2 m/s instead of 19.05, i.e. ~10 030 static rpm, 11 % above A12's 9 000. So the two
+  candidates are A12 and §3's row, and the tachometer — or the owner's straight run in 7.7 —
+  separates them. Side note worth recording: §4's own arithmetic is 0.80 × 19.05 = 15.2 m/s, and
+  the "16–18 m/s" phrasing rounds that up, which is the likeliest origin of the 17 m/s row.
+  **Nothing was tuned**: the airframe is the airframe.
+- **§7 rewritten from prose into an instrument.** Seven items the owner can fly plus one that says
+  plainly it cannot be flown yet. Every item gives, in order: the procedure on the real aircraft
+  (video frame counting when a phone is the only clock — 17–33 ms per frame, tighter than every
+  tolerance below; GPS-walked ground distances; still air), the model's number with the tolerance
+  its scenario pins, the decision the answer settles, and a blank `Your measurement:` line.
+  The mapping exists so a "no" cannot turn into an opinion:
+  - 7.1 hands-off level at 50 % → 0 m and 0 m/s over 30 s; unlocks the trim solve (`Cm0`, static
+    margin, A14), and a "no" is the most serious defect the model can have, because it moves every
+    other row (S9).
+  - 7.2 timed climb to 100 m → 1.89 m/s, 100 m in ~53 s; **under 20 s on the real aircraft
+    falsifies A12's propeller unloading, not the §3 row.**
+  - 7.3 360° roll at cruise → ~5.7 s (5.4–5.9 s); falsifies either §3's band or A11's aileron
+    authority.
+  - 7.4 sustained 30° bank watched against the ball → 7.9° of sideslip, 39.4 m radius, ~19 s per
+    circle against 14 s coordinated; unlocks A16's lateral set as one job (T6d).
+  - 7.5 best glide with the throttle cut → 9.37 : 1 at 8.97 m/s, and 7.48 : 1 hands off, because
+    the glide belongs to the speed held; unlocks A5, the drag polar every other row leans on.
+  - 7.6 stall and which wing drops → the lift ceiling at 5.68 m/s in a full power-off pull
+    (5.4–5.9 m/s). The speed settles A4; the wing drop is a **known gap**, not a calibration
+    question: the lift curve is symmetric, so the model cannot drop a wing at all, and the owner's
+    answer becomes the specification for a term that does not exist yet.
+  - 7.7 max level speed → 15.70 m/s (15.6–15.8 m/s); unlocks A12's rpm against §3's row.
+  - 7.8 takeoff run, rotation, nosewheel authority → nothing, and the section says so instead of
+    pretending: v1 has no ground contact, no wheels and no friction, so a number would be
+    calibrated against fiction. It is T6c's, and these three questions cannot correct any row of §8.
+  The section closes with how to report back — the numbers with wind, temperature, rate settings
+  and pack — and with the rule that any "no" becomes a named calibration task, never an opinion.
+- **Deliberately not done.** No coefficient tuned toward 17 m/s. Takeoff, rotation and nosewheel
+  authority stay unmeasured and unmeasurable until T6c; wing drop stays unmodelled. No `src/**`
+  file touched and no `tests/scenario/harness.ts` change — the bisection and the level-drag helper
+  live inside the new scenario, and the harness is shared by four other scenarios.
+- 205 tests green, `tsc --noEmit` clean. README's test count corrected from 201 to 205.

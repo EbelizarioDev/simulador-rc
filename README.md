@@ -15,7 +15,7 @@ Node 22+ and pnpm (developed on Node 26 / pnpm 12):
 
 ```
 pnpm install
-pnpm test        # 201 tests: unit + calibration scenarios
+pnpm test        # 205 tests: unit + calibration scenarios
 pnpm run typecheck
 ```
 

@@ -109,7 +109,9 @@ target.
 No-load rpm = 1200 KV × 11.1 V = 13 320 rpm; under load ≈ 0.7 × no-load ≈ 9 300 rpm =
 155 rev/s; pitch speed = 155 × 0.127 m (5 in) = **19.7 m/s**. A propeller delivers roughly
 80 % of pitch speed in level flight → **~16–18 m/s max level speed**, consistent with the
-target above. Static thrust for this combination is of order 0.8–0.9 of weight, which is
+target above. That band is the optimistic end of its own rule of thumb: 0.80 × 19.7 is
+15.8 m/s, and the measured answer is **15.70 m/s at 82 % of A12's 19.05 m/s pitch speed**
+(§8 note 5). Static thrust for this combination is of order 0.8–0.9 of weight, which is
 what makes the "almost vertical climb" marketing claim plausible.
 
 ## 5. Assumptions to verify (not published)
@@ -146,28 +148,189 @@ a flag on the v1 airframe.
 
 ## 7. Verification loop with the owner
 
-The owner can falsify this model directly. After M0, he flies the simulated Ranger and
-reports against the table in §3, from his own experience of the real one:
+This section is the instrument, not a wish list. Seven items you can fly and one you cannot
+fly yet: each states the procedure, the number the model currently predicts with its
+tolerance, and the decision that number settles. Fill in the **your measurement** line as you
+go. A blank is evidence too — it means the item was not flown, which is different from "it
+agrees".
 
-1. Does it stall where yours stalls, and does the wing drop the way yours drops?
-2. Does it climb at the rate yours climbs?
-3. Cut the throttle at altitude: does it glide as far as yours glides?
-4. Is the roll rate recognisable at cruise?
-5. With the tricycle gear, does the takeoff run and the nosewheel authority feel right?
-6. Hands off at half throttle, in still air: does it hold its height, neither climbing nor sinking? That is the one target the owner stated as a requirement rather than a measurement (S9), so a "no" there is the most serious kind of calibration bug.
+**Instruments, when the phone is all you carry.** Video at 30 or 60 fps is the finest clock in
+the list: counting frames gives you 17–33 ms, tighter than any tolerance below. A stopwatch is
+enough for the climb and the turn. Ground distances (glide, speed runs, the 100 m reference)
+come from the phone's GPS walked once over the field, or from pacing. A barometric altimeter
+app resolves a few tenths of a metre but drifts with the weather, so use it for "roughly how
+high", never as the tolerance. Every item is measured in **still air** — early morning, before
+the thermals start — and at the rates you actually fly: aileron low (8 mm), elevator low
+(10 mm), rudder high (15 mm).
 
-Numbers the owner can measure on his own bench and field, so the estimate becomes a
-measurement rather than a preference:
+### 7.1 Hands-off level flight at 50 % throttle (S9)
 
-- **Climb rate**: time from release to 100 m of altitude in still air. §8 shows the model
-  cannot climb 6 m/s with this power system; if the real one does it in under 20 s, the
-  propeller model (A12) is what is wrong, not the target.
-- **Roll rate**: time a full 360° roll at cruise with the aileron held over. The model takes
-  a shade under 6 s.
-- **Turn**: hold a 30° bank turn and look at the ball — the model skids about 8° because of
-  A16, and a real high-wing trainer does not.
+**Do:** take it up, set the lever to the half mark you fly, hold it level, and let go of the
+elevator for 30 s. Watch the nose against the horizon. Phone: prop the phone so it sees the
+model and the horizon, record the 30 s, and compare the first and last frames. A metre or two
+of climb or sink is visible and is a "no".
 
-Any "no" is a calibration bug with a named target, not an opinion.
+**Model:** 0.00000 m of height and 0.00000 m/s of speed over 30 s; tolerance ±0.05 m and
+±0.05 m/s. This is not "roughly level": the airframe is trimmed for exactly this condition, so
+the prediction is a number, not a tendency.
+
+**Unlocks:** the trim solve itself — `Cm0`, the static margin and A14's cruise throttle. A
+"no" here is the most serious defect the model can have: it means the airframe's own zero-lift
+moment or its static margin is wrong, which moves every other row of §8 with it, and nothing
+below can be trusted until this one is fixed.
+
+**Your measurement:** ______
+
+### 7.2 Timed climb to 100 m
+
+**Do:** from level flight at cruise, open the throttle fully, climb straight ahead without
+touching the elevator, and time from opening the throttle to passing 100 m. Judge the height
+against a reference you measure once: 100 m of ground paced or walked with the phone's GPS,
+then a pole, mast or treeline at the far end flown over; or read it off the model's apparent
+size, because a 1.22 m wing spans about 13 pixels at 100 m in a fixed-zoom 1080p clip. Video
+and count frames if you want the time to a tenth of a second.
+
+**Model:** 1.89 m/s at 13.47 m/s, which is **100 m in about 53 s** (tolerance 51–54 s). §8 shows
+no power system in this data set can do six metres a second.
+
+**Unlocks:** A12's propeller unloading versus the §3 climb row. **Under 20 s on the real
+aircraft falsifies A12, not the §3 row** — it means a 10 × 5 prop at 13 m/s holds far more
+thrust than the linear falloff to the 19.05 m/s pitch speed says. Around 50 s means §3's 6–9 m/s
+was never this airframe's, and the row changes while the model stays.
+
+**Your measurement:** ______
+
+### 7.3 Full 360° roll at cruise
+
+**Do:** at cruise, level, hold the aileron fully over (low rate, 8 mm) and time one complete
+roll, back to wings level. Phone: video it and count the frames from wings-level to wings-level;
+hold the stick over for the whole 360°, because stopping the roll when you want it is your job
+and not the aeroplane's.
+
+**Model:** 61.5 °/s average to 30° of bank and 67 °/s sustained, so a full 360° takes **about
+5.7 s** (tolerance 5.4–5.9 s).
+
+**Unlocks:** either §3's 90–130 °/s band or A11's aileron authority. If the real roll takes
+about 5.5 s, the band was an estimate written without an aileron coefficient and §3 is what
+changes. If it takes about 3 s, `Cl_δa` from A11's 0.4 effectiveness on an 8 mm throw is too
+weak, and the roll coefficients get recalibrated against your time.
+
+**Your measurement:** ______
+
+### 7.4 Sustained 30° bank turn, watched against the ball
+
+**Do:** hold 30° of bank at cruise for a full circle with the elevator and aileron you need to
+keep it there, and look at the ball: centred, or sitting off to one side? Time the circle.
+Phone: video the turn and count frames for the 360°; the ball is visible in the same clip.
+
+**Model:** the turn settles into **7.9° of sideslip** (tolerance 6–9°) on a **39.4 m radius**
+(36–43 m), where a coordinated 30° bank at 13.26 m/s is 30.3 m. A circle takes **about 19 s**
+against the 14 s a coordinated one would take.
+
+**Unlocks:** A16's lateral set — `Cn_r`, `Cn_β`, `Cl_β`, `Cn_δr`, `Cl_p` — as one job (task
+T6d). The model skids because `yawDampingPerRad` −0.6 is ten times `cnBetaPerRad` 0.06, and the
+rudder has too little authority to replace that balance; lowering the damping removes the skid
+and opens a spiral instead. A centred ball and a 14 s circle on the real aircraft would mean the
+model is wrong in a way no single coefficient can fix; a skidding ball means the model is
+right about the skid and only the magnitudes have to move.
+
+**Your measurement:** ______
+
+### 7.5 Best glide with the throttle cut
+
+**Do:** climb to a comfortable height, cut the throttle, and hold the elevator where the model
+glides best — a little faster than a hang, no hunting — then measure the distance covered over
+the ground from the cut to touchdown. Phone: the field's own dimensions, or the distance walked
+with GPS afterwards. Do it in still air, and if there is wind, say so: ground distance in wind
+is not the glide ratio, and the honest reading needs the calm morning or both directions
+averaged.
+
+**Model:** **9.37 : 1** at 8.97 m/s with a 0.95 m/s sink — from 100 m, 937 m of ground. The
+speed you hold is worth a lot: hands off at the trim attitude the same airframe glides only
+7.48 : 1, so 748 m. Both are the model answering honestly; the difference is the pilot.
+
+**Unlocks:** A5 — `CD0` 0.04 and the Oswald efficiency 0.75 — which is the drag polar every
+other row leans on. A close match means the polar is trustworthy and the misses in 7.2 and 7.3
+are power-system and control-authority problems, not drag problems. A miss means the polar is
+re-derived first, before anything else is touched.
+
+**Your measurement:** ______
+
+### 7.6 Stall, and which wing drops
+
+**Do:** at a safe height, throttle closed, pull the elevator back slowly — not a snap — and
+hold until the wing gives up. Note three things: the speed it happens at if you can judge it,
+whether the nose falls before or after the wing drops, and **which wing drops**, whether it does
+it the same way every time, and how much height the recovery costs. Phone: video it; the wing
+drop lasts a frame or two, and the frame count is what tells you which wing went first.
+
+**Model:** the wing reaches `CL_max` at **5.68 m/s** in a full power-off pull (tolerance
+5.4–5.9 m/s), below the 7.27 m/s at which the same wing carries the weight in 1 g flight — a
+dynamic pull-down, explained in §8 note 2 — and the nose drops about 0.2 s after the wing gives
+up. **The model has no asymmetric-stall term: the lift curve is symmetric, so it cannot drop a
+wing at all.** Your answer here is not a calibration reading; it is the specification for a term
+that does not exist yet.
+
+**Unlocks:** two decisions. The speed settles A4's `CL_max` against §3's stall row. The wing drop
+opens a new task of its own — a small roll moment at α past the ceiling, the model of what
+happens when one wing keeps flying — and no coefficient in this file can be tuned to reproduce
+it, so a "the left wing goes every time" becomes a named task in `odd/tasks/flight-core.md`
+rather than a value in a table.
+
+**Your measurement:** ______
+
+### 7.7 Maximum level speed at full throttle
+
+**Do:** full throttle, level, and work the elevator until the model neither climbs nor sinks,
+then let the speed build for ten seconds or more and hold that condition. There is no airspeed
+indicator on the model, so measure the speed over the ground: fly straight past two marks a
+known distance apart (100 m paced or GPS-walked) and time the pass, or video it and count
+frames. Fly the run in both directions and average the two times, which removes most of the
+wind.
+
+**Model:** **15.70 m/s (56.5 km/h)**, with the elevator 0.137 of full travel forward of centred,
+holding altitude to **1.4 cm** and the speed to 0.05 m/s across a 10 s window. Tolerance
+15.6–15.8 m/s (56.2–56.9 km/h).
+
+**Unlocks:** A12's 9000 rpm estimate and with it the pitch speed. The model tops out at 82 % of
+its 19.05 m/s pitch speed, which is what the 80 % rule of thumb in §4 predicts; at the 17 m/s
+target the airframe's drag is 1.98 N and the propeller makes only 1.07 N, so reaching 17 m/s
+needs about 10 000 rpm rather than 9 000 (§8 note 5). A measured 17 m/s says the real motor turns
+faster than A12 assumes — a tachometer on the bench settles that directly — and a measured
+15.5 m/s says the §3 row was the optimistic one. Either way the answer is one number, and it
+picks which of the two moves.
+
+**Your measurement:** ______
+
+### 7.8 Not measurable yet: takeoff run, rotation, nosewheel authority
+
+**Do (once v1 has a ground):** on your strip, time the takeoff run from release to lift-off,
+note how much elevator it takes to rotate, and taxi slowly to feel how much nosewheel authority
+the tricycle gear gives you. Until then there is nothing to fly.
+
+**Model:** nothing. v1 has **no ground contact** — no wheels, no normal force, no friction, so
+the model cannot be asked how long the run is, at what attitude the nose comes up, or how the
+nosewheel steers. A number here would be calibrated against a fiction. Task T6c is the ground
+model; these three questions are recorded so they cannot quietly disappear.
+
+**Unlocks:** nothing until the ground exists. A takeoff run measures the strip and the wheels,
+not the airframe's aerodynamics, so it cannot correct any row of §8 and it cannot rescue or
+condemn anything above.
+
+**Your measurement:** ______ (not flyable in v1)
+
+### Reporting back
+
+Send back the eight lines above as you filled them, with the conditions for each: wind and
+roughly how still, air temperature, the rate settings, the pack, and whether anything was
+changed on the airframe. Those conditions are part of the number, or the number cannot be read.
+
+Every "no" becomes a calibration task with a name in `odd/tasks/flight-core.md` and a row in §8
+that is wrong, never an opinion about whether the model "feels" right: 7.1 points at the trim
+solve, 7.2 at A12, 7.3 at A11's aileron authority, 7.4 at A16, 7.5 at A5, 7.6 at A4 plus a new
+asymmetric-stall term, 7.7 at A12's rpm. A "yes" is equally useful — it promotes an estimate in
+§5 to a measurement, and the assumption stops being a risk. A blank is honest and worth saying
+out loud: it means the item was not flown.
 
 ## 8. Measured results — M0 model against the §3 targets
 
@@ -184,9 +347,9 @@ instead of drifting out of the table.
 | Stall, power off, full pull | 7.3 m/s ± 0.5 (1 g, derived) | lift ceiling reached at **5.68 m/s** | dynamic pull-down, not a 1 g stall — see note 2 |
 | Roll rate at cruise | 90–130 °/s | **61.5 °/s** to 30° of bank, 67 °/s sustained | **not met**, 30 % below the band — see note 3 |
 | Turn radius, 30° bank at cruise | ~30 m | **39.4 m** at 30.6° bank and 13.26 m/s | **not met**, 30 % wide — see note 4 |
-| Max level speed | ~17 m/s | not measured | pending: needs a level-flight sweep with the elevator holding altitude |
+| Max level speed | ~17 m/s (61 km/h) | **15.70 m/s** (56.5 km/h) at full throttle, elevator 0.137 forward of centred | **not met**, 8 % below — see note 5 |
 | Takeoff run, rotation, nosewheel authority | — | not measurable | pending T6c: v1 has no ground contact, wheels or friction |
-| Wing drop in the stall | ask the owner (§7.1) | not modelled | the lift curve is symmetric; there is no asymmetric-stall term |
+| Wing drop in the stall | ask the owner (§7.6) | not modelled | the lift curve is symmetric; there is no asymmetric-stall term |
 
 **Note 1 — the climb target is out of reach of the declared power system.** In the settled
 climb the motor makes 2.91 N at 13.47 m/s (0.93 W of static thrust, unloading to nothing at
@@ -226,6 +389,34 @@ spirals in from 30° of bank to 75° with 115 m of height lost in ten seconds, b
 `clBetaPerRad` −0.05 is far too weak for a high-wing trainer's dihedral effect. The four
 lateral coefficients have to be recalibrated together, so this is **task T6d**, not a
 one-line data edit: the fix that removes the skid is the fix that uncovers the spiral.
+
+**Note 5 — the top level speed is the propeller's, not the airframe's.** The scenario holds
+full throttle and bisects the elevator on the climb rate — nine halvings, so the level
+position is known to 0.0002 of full travel — and then measures the settled state: **15.70 m/s**
+with the height held to **1.4 cm across a ten-second window** and the speed to 0.0001 m/s. It
+asserts the same identity note 1 uses instead of the number alone. There the motor makes 1.75 N,
+the thrust along the path is `T cos α = 1.7485 N` at α = 0.37°, and the drag is `1.7491 N`: the
+two agree to **6 × 10⁻⁴ N**, four hundredths of a percent, and `L + T sin α = 10.6892 N` is the
+weight to the fifth digit. The number cannot be an artefact of the sweep, because every other
+elevator either climbs or sinks — 0.05 more back pressure climbs 0.86 m/s, 0.05 less sinks
+1.15 m/s.
+
+The gap to ~17 m/s is arithmetic, not a missing effect. The measured speed is **82 % of the
+19.05 m/s pitch speed**, which is precisely what §4's rule of thumb ("roughly 80 % of pitch
+speed in level flight") describes — and 0.80 × 19.05 is 15.2 m/s, so §4's own arithmetic
+underwrites 15–16 m/s and the 16–18 m/s it rounds up to is where the §3 row came from. At the
+target the chain is short: at 17 m/s the wing carries the weight at `CL` 0.238, `q·S 45.0 N`,
+`CD 0.0441`, so the drag is **1.98 N**, while the propeller at 17 m/s makes
+`9.94 × (1 − 17/19.05) = 1.07 N` — **54 % of the drag, 0.91 N short**. Holding 17 m/s level
+would need the thrust to unload to zero at 21.2 m/s instead of 19.05, which is **10 030 static
+rpm** at the published 0.127 m pitch, **11 % above A12's 9 000**.
+
+So the two candidates are A12's rpm estimate and §3's row, and one tachometer settles it: at a
+measured 9 000 rpm the row is the optimistic one and 17 m/s becomes ~15.5; at ~10 000 rpm the
+propeller model is what has to move and the row is reachable. The owner's straight-line speed
+in 7.7 separates the same two without a bench. Nothing is tuned in the meantime — the airframe
+is the airframe, and the elevator sweep that finds the level condition is not allowed to also
+pick the answer.
 
 Sources: FMS 1220mm Ranger V2 manual (MAN-G0275) · FMS product page · hobbyzone /
 hobbiesdirect / wheelspin spec sheets · Cessna 152 spec sheets (AOPA, Wikipedia,
