@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Simulador-RC — visor 3D</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --hud-bg: rgba(8, 14, 20, 0.62);
+        --hud-fg: #eef4f8;
+        --hud-dim: #9fb2c2;
+        --hud-flag: #ff8b6b;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #9fc6e0;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      #view {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+
+      .panel {
+        position: fixed;
+        z-index: 2;
+        padding: 0.6rem 0.8rem;
+        border-radius: 0.4rem;
+        background: var(--hud-bg);
+        color: var(--hud-fg);
+        font-size: 0.8rem;
+        line-height: 1.35;
+        white-space: pre;
+        pointer-events: none;
+        text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+      }
+
+      #hud {
+        top: 0.75rem;
+        left: 0.75rem;
+        min-width: 26rem;
+      }
+
+      #hud .label {
+        color: var(--hud-dim);
+      }
+
+      #hud .flag {
+        color: var(--hud-flag);
+        font-weight: 700;
+      }
+
+      #legend {
+        bottom: 0.75rem;
+        left: 0.75rem;
+        color: var(--hud-dim);
+      }
+
+      #legend b {
+        color: var(--hud-fg);
+        font-weight: 600;
+      }
+
+      #error {
+        position: fixed;
+        inset: 0;
+        z-index: 9;
+        display: none;
+        padding: 2rem;
+        background: #1a1210;
+        color: #ffd9cf;
+        font-size: 0.9rem;
+        white-space: pre-wrap;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="view"></canvas>
+    <div id="hud" class="panel"></div>
+    <div id="legend" class="panel">
+      <b>W/S</b> throttle &nbsp; <b>&uarr;/&darr;</b> elevator &nbsp; <b>&larr;/&rarr;</b> aileron
+      &nbsp; <b>A/D</b> rudder / nose wheel &nbsp; <b>B</b> brakes &nbsp; <b>G</b> wind
+      &nbsp; <b>R</b> reset &nbsp; <b>C</b> camera
+    </div>
+    <pre id="error"></pre>
+    <!--
+      The host page owns the two things src/ is forbidden to own: the clock and the
+      animation-frame queue. `tests/unit/simulation.test.ts` keeps the wall clock
+      out of every .ts file under src/, and that rule is what makes the flight core
+      reproducible headless. The viewer asks for time here.
+    -->
+    <script type="module">
+      import { startViewer } from '/src/app/main.ts';
+
+      startViewer({
+        now: () => performance.now(),
+        scheduleFrame: (callback) => requestAnimationFrame(() => callback()),
+      });
+    </script>
+  </body>
+</html>

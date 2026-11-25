@@ -1,10 +1,11 @@
 # Simulador-RC
 
-A flight simulator for RC pilots, built from the physics up. The milestone this repository
-reaches today is the **headless flight core**: no renderer, no UI, no device model yet — a
-deterministic 6DOF model of one real airframe that can explain a crash instead of hiding it.
-There is one way to fly it today, and it is a terminal demo (see [Fly it](#fly-it)), because
-the owner judges the model by flying it and a renderer is milestone M2.
+A flight simulator for RC pilots, built from the physics up. What exists today is the
+**headless flight core** — a deterministic 6DOF model of one real airframe that can explain a
+crash instead of hiding it — and the first slice of milestone M2: a 3D viewer in the browser that
+flies that same model with no second physics path anywhere (see [Fly it](#fly-it)). There is no
+UI, no device model and no lesson arc yet. The owner judges the model by flying it, so both ways
+of flying it exist and they fly identically.
 
 The reference airframe is the owner's **FMS Ranger V2 1220 mm** (EPO foam, electric, tricycle
 gear, no flaps), the way he flies it: 3S 2200 mAh pack, no gyro. Every coefficient in the model
@@ -19,17 +20,62 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test        # 263 tests: unit, calibration scenarios and the demo smoke run
+pnpm test          # 344 tests: unit, calibration scenarios, the airframe geometry, the demo smoke run
 pnpm run typecheck
+pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
+pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
 ```
 
-Nothing else is needed: the core imports no framework, reads no clock and touches no DOM.
+The 3D viewer needs `three` and Vite; the flight core still imports no framework, reads no clock
+and touches no DOM, and `tests/unit/simulation.test.ts` fails if anything under `src/` ever reads
+one. The viewer's real time comes from `index.html`, which is the only file in the program that
+knows what time it is.
 
 ## Fly it
 
-There is no renderer yet, so the demo is a terminal one: the airframe, the strip and the
-keyboard, plus the instruments and a text horizon, so "does it feel right" can be judged by
-eye and not only by numbers.
+Two ways to fly the same airframe, and the same 250 Hz core step behind both.
+
+### The 3D viewer (M2, slice 1)
+
+```
+npm run dev        # then open http://localhost:5173
+```
+
+A ground plane with a 120 m runway strip running north from the origin, a horizon in fog, a sun
+with a shadow, and the owner's Ranger built from the dimensions in
+`src/data/aircraft/ranger-v2-1220.json`: tapered fuselage, high wing with the published span and
+area, tailplane, fin, propeller disc at the published diameter, three wheels on the published
+stations and a canopy. No texture is shipped — the grass is a `DataTexture` generated in code and
+the runway markings are geometry — so the repository stays text-only. No CDN, no GLTF, no
+download at runtime: `three` is the only dependency the scene adds.
+
+The aircraft is placed from `FlightState` — position, attitude and nothing else — and the physics
+runs at the core's fixed 1/250 s step behind the same real-time accumulator the terminal demo uses.
+There is no rotation animation and no "feel better" fudge: the model's known takeoff MISS (late,
+flat rotation: see `docs/calibration/ranger-v2-1220.md` §7.8) is what you will see.
+
+| Key | What it does |
+|---|---|
+| `W` / `S` | throttle up / down |
+| `UP` / `DOWN` | elevator up / down (pitch) |
+| `LEFT` / `RIGHT` | aileron left / right (roll) |
+| `A` / `D` | rudder left / right (yaw, and the nose wheel on the strip) |
+| `B` | brakes on / off (ramps to the full pedal) |
+| `G` | wind and seeded gusts on / off |
+| `R` | reset to the strip, at rest, sticks centred |
+| `C` | cycle the camera: chase, cockpit, side |
+
+Hold a key and the control ramps; let go and it stays where you left it. The HUD shows airspeed
+both in m/s and as a multiple of the **derived** 1 g stall speed, height of the lowest wheel above
+the strip, vertical speed, pitch, bank, heading, angle of attack, throttle and thrust, the three
+control positions, per-wheel gear state (`ON THE STRIP`, `ROTATING`, `AIRBORNE`, or
+`BELOW THE STRIP` after a tumble), the brake, the wind and the camera in use.
+
+### The terminal demo
+
+The other way is a terminal one, and it is the one that runs headless: the airframe, the strip and
+the keyboard, plus the instruments and a text horizon, so "does it feel right" can be judged by
+eye and not only by numbers. Its smoke mode is what `tests/demo.test.ts` runs.
 
 ```
 npm run demo              # fly it: raw-mode keyboard, 250 Hz physics, 25 Hz display
@@ -91,9 +137,13 @@ Two runs print byte-identical output, because the core has no clock and the demo
 | `src/sim/telemetry.ts` | the telemetry frame and its 5 s ring buffer at 100 Hz |
 | `src/sim/replay.ts` | replay from an input script on the core's own fixed step; ten minutes of flight takes ~0.4 s here against M1's one-second criterion |
 | `src/data/aircraft/` | the airframe parameters, each value with provenance and assumption |
+| `src/render/` | the 3D scene: airframe geometry from the data file, world, cameras, viewer |
+| `src/app/` | the browser app: the one physics path, the input ramp, the fixed-step clock, the HUD |
+| `index.html` | the page, and the only place in the program that reads a clock |
 | `tools/demo/` | the terminal demo: fixed-step real-time loop, keyboard, HUD, smoke mode |
 | `tests/unit/` | one module at a time, plus the conventions they pin |
 | `tests/scenario/` | calibration scenarios: each one flies the aircraft and asserts what it measures |
+| `tests/render/` | the airframe's own dimensions, the frame mapping, the cameras, the HUD and the loop |
 
 ## Where the truth lives, in reading order
 
@@ -101,9 +151,10 @@ Two runs print byte-identical output, because the core has no clock and the demo
 2. `docs/plan.md` — the milestones, and what is deliberately out of scope.
 3. `docs/calibration/ranger-v2-1220.md` — §2 the derived numbers, §3 the targets, §8 what the
    model actually measured, and where it misses.
-4. `odd/tasks/flight-core.md` — the tasks of this milestone and the log of why each decision
+4. `odd/tasks/flight-core.md` — the tasks of the flight core and the log of why each decision
    went the way it did.
-5. `docs/adr/` — the decisions that are expensive to reverse.
+5. `odd/tasks/render-3d.md` — the same, for the 3D viewer.
+6. `docs/adr/` — the decisions that are expensive to reverse.
 
 ## Rules the code follows
 
