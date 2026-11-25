@@ -831,3 +831,82 @@ mismo código: no se movió física, coeficiente, tolerancia, barrido ni banda d
   test más); `npx vitest run` **231/231**; `npm run sign-off` **14/14** con las mismas filas. En
   `src/**` sólo se tocaron comentarios, y el diff de esta unidad son dos comentarios, una fila de
   barrido y su docblock, y esta prosa.
+
+**T6c, slice 2 de 2 — el despegue, el aterrizaje y la rodadura medidos, y §7.8 deja de ser
+"no medible todavía"** (route `worker`; el commit es del padre, por eso la fila T6c sigue con `—`
+en Commit). La slice 1 entregó el plano, las tres ruedas y la prueba de que nada en el aire se
+movió; ésta entrega los escenarios que vuelan con las ruedas puestas y los números que el
+documento de calibración estaba esperando. Nada de `src/**`, `tests/**` ni `tools/` se toca acá:
+la unidad es el documento.
+
+- **Qué mide.** `tests/scenario/takeoff.test.ts` (a fondo desde el reposo, elevador centrado hasta
+  la rotación a 8.36 m/s y medio elevador desde ahí, más el barrido de elevador y el despegue
+  manos fuera), `landing.test.ts` (aproximación de mejor planeo al 0.7, motor corto, flare a 1 m
+  al 0.85, freno a fondo desde el toque) y `rollout.test.ts` (taxi a 3 m/s, aceleración a fondo
+  hasta 10 m/s, frenadas desde 3, 6 y 8 m/s, centrado de pista, corrección de una desviación
+  declarada y radio mínimo de giro), más el presupuesto propio del replay con ruedas en
+  `tests/unit/replay.test.ts`. Todos vuelan las palancas que vuela un piloto, y todas las bandas
+  son derivadas y provisionales.
+- **El despegue falla su propia banda, y ése es el valor del ítem.** Carrera **27.4330 m**,
+  **3.184 s**, se va a **13.4413 m/s** con **3.6515°** de nariz arriba, y cinco segundos después
+  sube **+1.7778 m/s** a 10.5143 m/s, 2.93 m/s más lento que en el momento de irse. Las bandas
+  derivadas son 6.075–7.600 m de carrera, 8.36–9.09 m/s de velocidad, 1.303–1.477 s de tiempo y
+  7.41–9.33° de actitud: **13.44 m/s es 1.85 × la pérdida de 7.27 m/s y 48 % sobre el tope de su
+  banda**, la carrera es **3.6 × el tope**, y la actitud queda **3.8° por debajo** del piso. El
+  avión se va por velocidad, no por actitud. La rueda de nariz levanta primero, a 13.1098 m/s y
+  24.4568 m, 0.33 m/s antes que las principales. Barrido de elevador: 0.2 → 41.4815 m, 4.184 s,
+  14.5145 m/s, 2.2939°; 1.0 → 18.4697 m, 2.488 s, 12.1784 m/s, 5.7001°. Manos fuera se va solo a
+  0.9 de gas o más (110.1089 m en 8.932 s; 74.6541 m en 6.384 s a fondo) y no se va a 0.5 ni 0.8
+  dentro de 60 s: es el mismo `Cm0` positivo que S9 necesita para volar nivelado manos fuera,
+  visto desde el piso.
+- **La diagnosis, localizada en el elevador.** La cadena de empuje de §4 evaluada a los 13.44 m/s
+  a los que el modelo realmente se va predice **29.129 m** contra los **27.433 m** medidos, 6 %:
+  empuje, masa y neumáticos están haciendo su trabajo, y no son A9, ni A12, ni la rodadura. Lo que
+  no llega es la cola: a tope sostiene sólo **5.70°** de actitud a 12.18 m/s y el ala llega a
+  **CL 0.54–0.70 de 1.3**, así que se va en cuanto el ala puede. Quedan dos candidatos y los
+  separa el cronómetro del dueño en la pista: **la autoridad de elevador de A11** o **el throw de
+  10 mm del low rate** que él vuela. Si su Ranger rota con 10 mm, el throw está bien y A11 es
+  demasiado débil; si necesita más recorrido, el número que se mueve es el throw. No se toca
+  ninguno de los dos.
+- **El aterrizaje cumple sus bandas provisionales, con la comparación que las hace valer.**
+  Aproximación 8.9640 m/s con 0.9162 m/s de descenso, flare de 1.52 s, toque a **0.4446 m/s**,
+  **8.3425 m/s** y **6.0673°** de nariz arriba, y **11.3081 m** desde el toque hasta parar. Sin
+  rebote: rebote máximo 4.167e-6 m. La misma aproximación volada hasta el piso sin flare toca a
+  0.9775 m/s, 8.9805 m/s y 1.3808° y rueda 12.6759 m, o sea que el flare deja el hundimiento en
+  **0.455×**. Las bandas — 0–1.0 m/s, 7.27–8.966 m/s, 6.33 ± 2° y 8.89–13.34 m — se cumplen las
+  cuatro, y la calle de frenada es **0.98 ×** los 11.538 m a los que escala la parada de 6 m/s por
+  (8.34/6)².
+- **La rodadura, y lo que el modelo no tiene.** Aceleración de 3 a 10 m/s en **9.2189 m** y
+  **1.328 s**; paradas de **1.5250 m** desde 3 m/s, **5.9685 m** desde 6 m/s — idéntica a los
+  5.968 m del test de contacto de la slice 1, dos escenarios independientes midiendo el mismo
+  freno — y 10.3676 m desde 8 m/s. Con el pedal centrado deriva **4.1e-15 m** en 8 s a 3 m/s, que
+  no es un resultado de dirección sino la ausencia de uno: **el modelo no tiene asimetría de
+  empuje, ni P-factor, ni viento cruzado**, así que el taxi del dueño no va a ser así de prolijo.
+  Corregir una desviación declarada de 0.2 m y 3° de rumbo pide un pico de **0.4785** de pedal a 3
+  y a 8 m/s, termina a 3 µm y sobrecorrige 0.208 m y 0.233 m. El giro más cerrado con la rueda de
+  nariz es **1.5097 m** a 1.5 y 2 m/s, +0.2 % del `wheelbase/tan(20°) = 1.5067 m` del varillaje, y
+  se abre cuando el que limita es el neumático: 2.0870 m a 3 m/s y 5.3633 m a 5 m/s. Las alas no se
+  apartan 1° del nivel.
+- **Presupuesto del replay con ruedas: 18 000 ms, y con eso cierra R3-002.** Diez minutos de taxi,
+  150 000 pasos y 2 243 m cuestan **6 620–7 375 ms** de CPU solos y **10 297–10 673 ms** con la
+  suite en el mismo proceso, contra los 18 000 ms declarados. El presupuesto de aire, 3 000 ms,
+  falla ese mismo replay por **1.9×**, que es exactamente por lo que la fila tiene presupuesto
+  propio en vez de heredar uno: era R3-002 de la revisión de la slice 1.
+- **El documento.** §7.8 dejó de decir "not measurable yet": ahora es un ítem que se vuela —carrera
+  cronometrada desde soltar hasta irse, cuánto elevador hace falta para rotar, taxi lento para
+  sentir la rueda de nariz y la calle de frenada—, con la predicción del modelo y su banda en cada
+  uno, el MISS dicho en voz alta, y la pregunta al dueño marcada con sus dos respuestas posibles
+  (autoridad de elevador de A11 contra el throw de 10 mm). El párrafo de introducción de §7 pasó de
+  "siete que se pueden volar y uno que no" a ocho, y el mapa de "Reporting back" ganó el 7.8
+  apuntando a A11 y al grupo `gear`. §3 ganó las **nueve** filas que creó el ejercicio —velocidad,
+  carrera, tiempo y actitud de despegue; hundimiento, velocidad, actitud y calle de aterrizaje; y
+  radio de giro de la rueda de nariz—, las nueve con `ASUMIDO — provisional, no medido` y una línea
+  de base, y ninguna afirmando una medición. §8 ganó **doce** filas con los números medidos y su
+  veredicto, y una **nota 6** con la cadena de empuje, el barrido de elevador, la hipótesis de la
+  autoridad y el presupuesto del replay; las filas de despegue dicen **not met against a provisional
+  target** porque el objetivo es derivado, no medido.
+- **Verificación**: `npx tsc --noEmit` limpio; `npm run sign-off` **17/17** verdes (los 14 de T12
+  más los 3 de 7.8) imprimiendo las mismas filas, con 7.8 en `MISS` contra su banda provisional.
+  `git diff --stat` y `git status --short` sólo muestran los dos documentos. Queda anotado, para
+  quien toque `tools/`: el pie del informe todavía dice "como §3 no tiene objetivo de pista", que
+  deja de ser cierto con las filas nuevas.
