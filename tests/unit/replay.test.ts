@@ -42,10 +42,16 @@ import {
  *
  * The budget is **18,000 ms**: 1.7x the worst reading observed and 2.4x the
  * solo cost. It is not the air case's 3,000 ms, which would fail a correct
- * implementation every time. What it catches is the regression this task is
- * about: a step that loses the airborne rejection, or that puts per-step derived
- * work back, costs 2-3x more and crosses it — and it fails outright at the T7
- * cost, which was 36.7 us of *air* work per step on top of the wheels.
+ * implementation every time. What it catches is a slower per-step collapse, not
+ * the one T7 fixed, and the measurements say where the line sits. A grounded step
+ * costs ~43.6 us against ~1.6 us in the air; putting T7's +35 us of derived work
+ * back on every step takes this replay to **12,815 ms**, still inside the 18,000 —
+ * that magnitude is the **air** budget's to catch, and it does: the same
+ * regression reads **6,838.82 ms** against its 3,000. This line first trips at
+ * roughly **77 us of added cost per step**, a total of ~121 us, 2.7-3x the
+ * grounded step. So what it catches is a step that loses the airborne rejection
+ * outright, or that pays a solve of that size on every step; the cheaper
+ * regressions still belong to the guard that can see them.
  */
 const GROUNDED_BUDGET_MS = 18_000;
 
