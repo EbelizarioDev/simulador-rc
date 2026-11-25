@@ -27,21 +27,43 @@
  *   is what makes the wheel rigid rather than springy — it never penetrates, so
  *   there is nothing to repair afterwards.
  * - Coulomb friction at each wheel only ever cancels slip, never creates it, and
- *   is capped by `mu * N` of the same step. Rolling resistance opposes the wheel's
- *   own forward slip up to a small fraction of that cap; the brake asks for
- *   `torque / radius` and the tyre caps it. The nose wheel steers, so its friction
- *   axes rotate by the steer angle and its lateral grip becomes the yaw moment a
- *   pilot feels as nosewheel authority.
+ *   its heading and lateral directions are the body axes *projected* onto the
+ *   plane the tyre is standing on, so a pitched or banked airframe cannot have its
+ *   friction push into the ground or pull away from it. The projection is what
+ *   makes the friction tangent, **except in the orientation where it vanishes** —
+ *   a 90-degree bank or the nose straight up, where the wheel's lateral or forward
+ *   axis has become the normal itself. `tangentTo` says what happens there: the
+ *   axis is kept as it is, so friction does run along the normal in that pose —
+ *   measured residue 0.20 N s on a buried main at 3 m/s with the brakes on, bounded
+ *   by `mu * N` like any other friction impulse — and the normal impulse re-solved
+ *   after it is what keeps the plane constraint satisfied anyway. The whole
+ *   longitudinal demand — rolling resistance plus the brake's `torque / radius` —
+ *   is bounded by the one `mu * N` cap of that step rather than by two caps added
+ *   together. The nose wheel steers, so its friction axes rotate by the steer
+ *   angle and its lateral grip becomes the yaw moment a pilot feels as nosewheel
+ *   authority.
  *
  * Three co-planar contacts couple pitch and roll — load one wheel and the other
  * two change — so the impulses are swept a fixed number of times (Gauss-Seidel)
- * instead of solved in one pass. It is deterministic: same state, same inputs,
- * same impulses in the same order, every time.
+ * instead of solved in one pass. Within a sweep each wheel's normal impulse is
+ * re-solved *after* its friction, because friction moves the contact point along
+ * the normal as well as across it: the plane constraint has to hold at the end of
+ * the sweep, not only before the friction. It is deterministic: same state, same
+ * inputs, same impulses in the same order, every time.
  *
  * **Inert while airborne.** With every wheel clear of the plane this module
  * returns the motion it was given, untouched, and reports zero load. Nothing is
  * clamped, nudged or re-normalised, so an airborne trajectory is bit-identical to
  * the one the rigid-body integrator produced.
+ *
+ * **An unbraked tyre holds back rolling resistance, not `mu * N`.** Longitudinal
+ * grip is capped by the brake plus rolling resistance, so with the brakes off a
+ * tyre resists being dragged along its heading by the rolling-resistance
+ * coefficient of its load and nothing more. A parked airframe is therefore not
+ * parked: any wind strong enough to make more than that much drag rolls it away —
+ * measured, a 10 m/s headwind walks it 78 m in 30 s on this airframe, while full
+ * brakes hold it at 0.000 m — and that is the model's honest answer rather than a
+ * missing parking brake.
  *
  * Not modelled, deliberately: the friction circle (lateral and longitudinal
  * demand are each capped by `mu * N`, which over-states what a tyre can do in
@@ -56,9 +78,11 @@ import {
   add,
   cross,
   dot,
+  magnitude,
   rotateBodyToWorld,
   rotateWorldToBody,
   scale,
+  sub,
   vec3,
   type Quat,
   type Vec3,
@@ -168,9 +192,9 @@ interface WheelContact {
   /** Height above the plane, metres. Negative means below it. */
   readonly height: number;
   readonly normal: Response;
-  /** Along the wheel's own rolling direction. */
+  /** Along the wheel's own rolling direction, tangent to the contact plane. */
   readonly heading: Response;
-  /** Across it: the direction a rolling tyre refuses to travel. */
+  /** Across it, also tangent: the direction a rolling tyre refuses to travel. */
   readonly lateral: Response;
   /** What the brake can ask the tyre for, newtons. Zero on an unbraked wheel. */
   readonly brakeForce: number;
@@ -262,6 +286,36 @@ export function staticWheelLoads(aircraft: Aircraft): WheelLoads {
   return { mainLeft: main, mainRight: main, nose };
 }
 
+/**
+ * `direction` with its component along `normal` removed, unit length.
+ *
+ * This is how a tyre's axes are derived, and it is not decoration: the plane a
+ * wheel stands on is orthogonal to the contact normal, and that is the only plane
+ * a rolling tyre can act in — there is a pose with no axis left in it, handled at
+ * the end of this comment. The body axes of a pitched or banked airframe are *not*
+ * tangent to it — at 5 degrees of pitch the forward axis already dips in by
+ * sin(5 deg) — so friction handed the body axes would push the contact point into
+ * the plane (or lift it off) and make the plane answer with load the weight and
+ * the geometry never asked for. Projecting keeps the convention (body X is still
+ * the wheel's forward direction) while keeping the force where a tyre can put it.
+ *
+ * The degenerate case is a wheel whose axis is parallel to the normal, a 90-degree
+ * bank or a wingtip scrape: the projection vanishes and there is no rolling
+ * direction left. The direction is returned unchanged so the arithmetic stays
+ * finite. Friction then runs along the normal — it cannot be made tangent, because
+ * the wheel has no tangent axis to roll on — and the plane's answer to it is the
+ * normal impulse that is re-solved after the friction, which is what keeps the
+ * contact on the plane instead of letting the wheel be pushed through it or off
+ * it. `tests/unit/ground.test.ts` pins that pose: the constraint holds, the loads
+ * stay finite, and the momentum carried along the normal is bounded by the same
+ * `mu * N` cap rather than zero.
+ */
+function tangentTo(normal: Vec3, direction: Vec3): Vec3 {
+  const projected = sub(direction, scale(normal, dot(direction, normal)));
+  const length = magnitude(projected);
+  return length < 1e-9 ? direction : scale(projected, 1 / length);
+}
+
 /** What a unit impulse along `direction` at `offset` does to the rigid body. */
 function response(
   tensor: ReturnType<typeof inertiaTensor>,
@@ -342,7 +396,9 @@ export function resolveGround(
   const up = rotateWorldToBody(motion.attitude, UP);
   // A wheel rolls along its own heading and refuses to slide across it. The mains
   // point straight ahead; the nose wheel points where the pedal put it, which is
-  // the whole of the steering model.
+  // the whole of the steering model. Both axes are taken in the body and then
+  // projected into the plane this step's normal defines, so the tyre resists slip
+  // where it can actually resist it.
   const steeredHeading = vec3(Math.cos(steer), Math.sin(steer), 0);
   const steeredLateral = vec3(-Math.sin(steer), Math.cos(steer), 0);
 
@@ -375,9 +431,14 @@ export function resolveGround(
         tensor,
         inverseMass,
         offset,
-        id === 'nose' ? steeredHeading : FORWARD,
+        tangentTo(up, id === 'nose' ? steeredHeading : FORWARD),
       ),
-      lateral: response(tensor, inverseMass, offset, id === 'nose' ? steeredLateral : RIGHT),
+      lateral: response(
+        tensor,
+        inverseMass,
+        offset,
+        tangentTo(up, id === 'nose' ? steeredLateral : RIGHT),
+      ),
       brakeForce: BRAKED.includes(id) ? gear.brakeTorquePerWheelNm / gear.wheelRadius : 0,
       normalImpulse: 0,
       forwardImpulse: 0,
@@ -397,31 +458,36 @@ export function resolveGround(
     rates = add(rates, scale(along.angular, impulse));
   };
 
+  // Normal: a unilateral impulse, so the *accumulated* impulse is what is held at
+  // or above zero. Clamping only the increment would let each wheel keep what an
+  // earlier wheel has already taken away, and the passes would pump momentum into
+  // a resting airframe instead of settling it. The allowed approach rate is
+  // `height / dt`, so the point lands on the plane and never through it.
+  const solveNormal = (wheel: WheelContact): void => {
+    const before = add(velocity, cross(rates, wheel.offset));
+    const normalRate = dot(before, wheel.normal.direction);
+    const allowed = -wheel.height / dt;
+    const target = wheel.normalImpulse + (allowed - normalRate) / wheel.normal.inverseMass;
+    const normal = Math.max(0, target);
+    push(wheel.normal, normal - wheel.normalImpulse);
+    wheel.normalImpulse = normal;
+  };
+
   for (let sweep = 0; sweep < CONTACT_SWEEPS; sweep += 1) {
     for (const wheel of wheels) {
-      // Normal: a unilateral impulse, so the *accumulated* impulse is what is held
-      // at or above zero. Clamping only the increment would let each wheel keep
-      // what an earlier wheel has already taken away, and the passes would pump
-      // momentum into a resting airframe instead of settling it. The allowed
-      // approach rate is `height / dt`, so the point lands on the plane and never
-      // through it.
-      const before = add(velocity, cross(rates, wheel.offset));
-      const normalRate = dot(before, wheel.normal.direction);
-      const allowed = -wheel.height / dt;
-      const target = wheel.normalImpulse + (allowed - normalRate) / wheel.normal.inverseMass;
-      const normal = Math.max(0, target);
-      push(wheel.normal, normal - wheel.normalImpulse);
-      wheel.normalImpulse = normal;
+      solveNormal(wheel);
 
-      // Friction, on the load this wheel actually carries this step. Rolling
-      // resistance and the brake act along the wheel; an unbraked wheel is only
-      // slowed by the rolling resistance, which is why it keeps rolling.
-      const cap =
+      // Friction, on the load this wheel actually carries this sweep, along two
+      // directions tangent to the plane. The whole longitudinal demand is one
+      // number — rolling resistance plus what the brake asks for — and the tyre
+      // bounds *that* by `mu * N`: bounding the two terms separately would let a
+      // braked wheel ask for `mu * N` plus the rolling resistance on top. An
+      // unbraked wheel is only slowed by the rolling resistance, which is why it
+      // keeps rolling.
+      const demand =
         gear.rollingResistanceCoefficient * wheel.normalImpulse +
-        Math.min(
-          gear.tyreFrictionCoefficient * wheel.normalImpulse,
-          wheel.brakeForce * brakes * dt,
-        );
+        wheel.brakeForce * brakes * dt;
+      const cap = Math.min(gear.tyreFrictionCoefficient * wheel.normalImpulse, demand);
       const rolling = add(velocity, cross(rates, wheel.offset));
       const forwardSlip = dot(rolling, wheel.heading.direction);
       const forward = Math.min(
@@ -434,9 +500,9 @@ export function resolveGround(
       push(wheel.heading, forward - wheel.forwardImpulse);
       wheel.forwardImpulse = forward;
 
-      // Lateral: the same cap, and nothing else. A rolling tyre refuses to slide
-      // sideways; the nose wheel's sideways is rotated by the pedal, which is
-      // where nosewheel authority comes from.
+      // Lateral: the tyre's own cap, and nothing else. A rolling tyre refuses to
+      // slide sideways; the nose wheel's sideways is rotated by the pedal, which
+      // is where nosewheel authority comes from.
       const sliding = add(velocity, cross(rates, wheel.offset));
       const sidewaysSlip = dot(sliding, wheel.lateral.direction);
       const lateralCap = gear.tyreFrictionCoefficient * wheel.normalImpulse;
@@ -449,6 +515,15 @@ export function resolveGround(
       );
       push(wheel.lateral, lateral - wheel.lateralImpulse);
       wheel.lateralImpulse = lateral;
+
+      // Friction moved this contact point along the normal too — it changes both
+      // the CG velocity and the rates the point sees — so the normal is re-solved
+      // here, after the friction, inside the same sweep. Without it the plane's
+      // constraint would only hold *before* the friction, and the wheel would
+      // spend the step slightly through the plane or slightly off it depending on
+      // which came last. The sweep count stays what it was; this just puts the
+      // normal's answer at the end of the wheel's turn rather than before it.
+      solveNormal(wheel);
     }
   }
 

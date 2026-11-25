@@ -8,12 +8,17 @@ import { NEUTRAL_CONTROLS, thrustForce, type ControlInputs } from '../../src/cor
 import {
   FORWARD,
   add,
+  cross,
+  dot,
   magnitude,
   quatFromAxisAngle,
   rotateBodyToWorld,
+  rotateWorldToBody,
+  scale,
   sub,
   vec3,
   type Quat,
+  type Vec3,
 } from '../../src/core/frames';
 import {
   ROLLING_FREE,
@@ -399,7 +404,89 @@ function bankedAngle(state: FlightState): number {
   return Math.abs(Math.atan2(right.z, down.z));
 }
 
+/** Pitch and roll of an attitude, ignoring yaw: how far the airframe is off level. */
+function pitchAndRoll(state: FlightState): { pitch: number; roll: number } {
+  const forward = rotateBodyToWorld(state.attitude, FORWARD);
+  const right = rotateBodyToWorld(state.attitude, vec3(0, 1, 0));
+  const down = rotateBodyToWorld(state.attitude, vec3(0, 0, 1));
+  return {
+    pitch: Math.asin(Math.min(1, Math.max(-1, -forward.z))),
+    roll: Math.atan2(right.z, down.z),
+  };
+}
 
+/**
+ * One contact step's momentum, split along the contact normal.
+ *
+ * Linear momentum is exact and observable through the public interface: the
+ * impulses the solver applied are `m * (velocity after - velocity before)`, so
+ * their component along the contact normal is `m * dv . up`. The solver also
+ * reports the normal impulse it applied, `load . dt`. The two must be the same
+ * number: whatever is left over is friction pushing along the normal, and a tyre
+ * standing on a plane has nowhere to push except along it.
+ *
+ * The residual reported here is the plane constraint itself — how far the
+ * contact point's normal rate is from the `height / dt` the rigid wheel promises —
+ * read after the step, which is where the last friction of the last sweep would
+ * have broken it.
+ */
+function contactSplit(
+  aircraft: Aircraft,
+  state: FlightState,
+): { frictionAlongNormal: number; worstResidual: number } | null {
+  const contact = resolveGround(
+    aircraft,
+    {
+      position: state.position,
+      velocity: state.velocity,
+      attitude: state.attitude,
+      rates: state.rates,
+    },
+    ground(),
+    FIXED_STEP_SECONDS,
+  );
+  if (!contact.inContact) {
+    return null;
+  }
+
+  const up = rotateWorldToBody(state.attitude, vec3(0, 0, -1));
+  const deltaBody = rotateWorldToBody(
+    state.attitude,
+    sub(contact.velocity, state.velocity),
+  );
+  const normalImpulse =
+    (contact.loads.mainLeft + contact.loads.mainRight + contact.loads.nose) *
+    FIXED_STEP_SECONDS;
+  const alongNormal = aircraft.mass.allUpMass * dot(deltaBody, up);
+
+  const heights = clearances(aircraft, state);
+  const offsets = contactOffsets(aircraft);
+  let worstResidual = 0;
+  for (const id of WHEEL_IDS) {
+    if (contact.loads[id] <= 0) {
+      continue;
+    }
+    const point = add(
+      contact.velocity,
+      rotateBodyToWorld(state.attitude, cross(contact.rates, offsets[id])),
+    );
+    worstResidual = Math.max(
+      worstResidual,
+      Math.abs(-point.z + heights[id] / FIXED_STEP_SECONDS),
+    );
+  }
+
+  return { frictionAlongNormal: alongNormal - normalImpulse, worstResidual };
+}
+
+/**
+ * A direction with its component along `normal` removed: the tyre's own plane,
+ * derived by the test rather than read from the solver.
+ */
+function tangentTo(normal: Vec3, direction: Vec3): Vec3 {
+  const projected = sub(direction, scale(normal, dot(direction, normal)));
+  return scale(projected, 1 / magnitude(projected));
+}
 
 describe('determinism on the ground', () => {
   it('flies an identical trajectory from identical inputs', () => {
@@ -487,5 +574,220 @@ describe('an airborne airframe is not touched by any of this', () => {
     expect(contact.rates).toEqual(vec3(0, 0, 0));
     const wheels: readonly WheelId[] = WHEEL_IDS;
     expect(wheels.length).toBe(3);
+  });
+});
+
+describe('friction in the plane the tyre is standing on', () => {
+  /**
+   * Two rotations that keep the wheels carrying load: full back pressure from
+   * 11 m/s with the brakes on, and the same with the pedal down, which rolls the
+   * airframe as well as pitching it. Both are read through the public interface
+   * only — the momentum the contact step delivered and the loads it reported.
+   */
+  const ROTATIONS = [
+    { label: 'brakes on', rudder: 0, brakes: 0.5 },
+    { label: 'pedal down', rudder: 1, brakes: 0.2 },
+  ] as const;
+
+  it('never pushes along the contact normal while its axes project, and holds the plane constraint at the end of the sweep', () => {
+    const aircraft = load();
+    const stick = (rudder: number) => controls({ rudder, throttle: 0.9, elevator: 1 });
+    const steps = Math.round(2.5 * STEPS_PER_SECOND);
+
+    let worstFrictionAlongNormal = 0;
+    let worstResidual = 0;
+    let maxPitch = 0;
+    let maxRoll = 0;
+    let samples = 0;
+
+    for (const rotation of ROTATIONS) {
+      let state = rollingState(aircraft, 11);
+      const held = stick(rotation.rudder);
+      for (let index = 0; index < steps; index += 1) {
+        const { pitch, roll } = pitchAndRoll(state);
+        maxPitch = Math.max(maxPitch, Math.abs(pitch));
+        maxRoll = Math.max(maxRoll, Math.abs(roll));
+        const split = contactSplit(aircraft, state);
+        if (split !== null) {
+          samples += 1;
+          worstFrictionAlongNormal = Math.max(
+            worstFrictionAlongNormal,
+            Math.abs(split.frictionAlongNormal),
+          );
+          worstResidual = Math.max(worstResidual, split.worstResidual);
+        }
+        state = step(aircraft, state, held, STILL_AIR, rotation.brakes);
+      }
+    }
+
+    // The premise, so a level rollout cannot pass this test by accident: the
+    // airframe is genuinely pitched and genuinely rolled while the wheels carry
+    // load. Measured: 35.3 deg of pitch and 71.1 deg of roll, over 447 grounded
+    // steps of the two runs.
+    expect(maxPitch).toBeGreaterThan((10 * Math.PI) / 180);
+    expect(maxRoll).toBeGreaterThan((10 * Math.PI) / 180);
+    expect(samples).toBeGreaterThan(300);
+
+    // The rule: every newton-second of momentum the contact step delivered along
+    // the normal is the normal impulse the loads report, so the friction carried
+    // none of it. Body axes are not tangent to a pitched or banked plane — the
+    // solver used to work at up to 3.6 deg off it, pushing up to 3.6e-8 N s into
+    // the ground in a single step and 5.4e-3 N s over the braked run — and a tyre
+    // has no grip there. Measured after the fix: 2.7e-16 N s, which is
+    // floating-point arithmetic on two sums that are now equal. That is true
+    // wherever the projection exists, which is every pose these two runs pass
+    // through; where it does not exist the residue is not zero, and the test below
+    // measures exactly that case instead of pretending otherwise.
+    expect(worstFrictionAlongNormal).toBeLessThan(1e-12);
+
+    // And the plane constraint is satisfied *after* the friction, which is what
+    // re-solving the normal inside the sweep buys: a wheel that ends the step
+    // 1e-9 m/s off the rate the rigid contact promises is already 4e-12 m of
+    // penetration on the next one. Measured: 5.2e-17 m/s.
+    expect(worstResidual).toBeLessThan(1e-9);
+  });
+});
+
+describe('the tyre cap bounds the whole longitudinal demand', () => {
+  it('never asks a braked wheel for more forward impulse than mu * N', () => {
+    const aircraft = load();
+    const gear = aircraft.gear;
+
+    // One main compressed: 6 degrees of bank about the body X axis puts the right
+    // main alone on the plane, and the approach rate is a millimetre per second,
+    // so that wheel carries 0.27 N — light enough that the tyre is the limit and
+    // the brake is not. That is the state the defect needs and the state a
+    // rollout onto one wheel really passes through.
+    const attitude = quatFromAxisAngle(vec3(1, 0, 0), (6 * Math.PI) / 180);
+    const lowMain = rotateBodyToWorld(attitude, contactOffsets(aircraft).mainRight).z;
+    const motion = {
+      position: vec3(0, 0, -lowMain),
+      velocity: vec3(4, 0, 0.001),
+      attitude,
+      rates: vec3(0, 0, 0),
+    };
+    const contact = resolveGround(aircraft, motion, ground({ brakes: 1 }), FIXED_STEP_SECONDS);
+
+    // The premise: exactly one wheel is loaded and the brake asks for more than
+    // the tyre can give, so the cap — not the brake — decides the impulse.
+    expect(contact.inContact).toBe(true);
+    expect(contact.loads.mainLeft).toBe(0);
+    expect(contact.loads.nose).toBe(0);
+    expect(contact.loads.mainRight).toBeGreaterThan(0);
+    const normalImpulse = contact.loads.mainRight * FIXED_STEP_SECONDS;
+    const brakeImpulse = (gear.brakeTorquePerWheelNm / gear.wheelRadius) * FIXED_STEP_SECONDS;
+    expect(brakeImpulse).toBeGreaterThan(gear.tyreFrictionCoefficient * normalImpulse);
+
+    // The impulse the wheel applied, from the momentum it left behind: with one
+    // contact this is the whole impulse, so its part along the tyre's forward
+    // direction is the total longitudinal impulse — rolling resistance and brake
+    // together — for the assertion to compare against the cap.
+    const up = rotateWorldToBody(attitude, vec3(0, 0, -1));
+    const heading = tangentTo(up, FORWARD);
+    const impulse = scale(
+      rotateWorldToBody(attitude, sub(contact.velocity, motion.velocity)),
+      aircraft.mass.allUpMass,
+    );
+    const longitudinal = dot(impulse, heading);
+    const cap = gear.tyreFrictionCoefficient * normalImpulse;
+
+    // R3-003: the cap bounds the total, not each term. Rolling resistance and
+    // brake were two independent caps added together, which let the wheel ask for
+    // 1.05 times mu * N — 5 % over, on a wheel that has nothing more to give.
+    expect(Math.abs(longitudinal)).toBeLessThanOrEqual(cap * (1 + 1e-9));
+    // And it is at the cap, so it is the cap that decided this impulse.
+    expect(Math.abs(longitudinal) / cap).toBeCloseTo(1, 9);
+  });
+});
+
+describe('a wheel with no axis left to roll on', () => {
+  it('holds the plane constraint and keeps the residue along the normal inside its own cap', () => {
+    const aircraft = load();
+    const gear = aircraft.gear;
+
+    // 90 degrees of bank: the body's RIGHT axis *is* the plane normal, so the
+    // lateral projection has nothing to project and `tangentTo` keeps the body
+    // axis — the normal itself. The airframe is buried a millimetre so the low
+    // main carries load rather than merely touching, and it rolls forward at
+    // 3 m/s with the brakes on, which is a wingtip scrape with the strip coming
+    // up at you, not a landing.
+    const attitude = quatFromAxisAngle(vec3(1, 0, 0), Math.PI / 2);
+    const offsets = contactOffsets(aircraft);
+    const deepest = Math.max(
+      ...WHEEL_IDS.map((id) => rotateBodyToWorld(attitude, offsets[id]).z),
+    );
+    const position = vec3(0, 0, 0.001 - deepest);
+    const motion = { position, velocity: vec3(3, 0, 0), attitude, rates: vec3(0, 0, 0) };
+    const contact = resolveGround(aircraft, motion, ground({ brakes: 1 }), FIXED_STEP_SECONDS);
+
+    expect(contact.inContact).toBe(true);
+    // Only the buried main reaches the plane; the other two hang in the air.
+    expect(contact.loads.mainLeft).toBe(0);
+    expect(contact.loads.nose).toBe(0);
+    expect(contact.loads.mainRight).toBeGreaterThan(0);
+
+    let largest = 0;
+    for (const id of WHEEL_IDS) {
+      expect(Number.isFinite(contact.loads[id]), `load at ${id}`).toBe(true);
+      expect(contact.loads[id], `load at ${id}`).toBeGreaterThanOrEqual(0);
+      largest = Math.max(largest, contact.loads[id]);
+    }
+    // Finite has to mean finite: measured, this pose loads the main with 82.0 N
+    // on a 10.7 N airframe, because the normal and the degenerate lateral axis
+    // are the same line and the two solves pull against each other. The bound is
+    // wide on purpose and it is still a bound.
+    expect(largest).toBeLessThan(1e6);
+
+    // The plane constraint is the part that has to survive, and it does: the
+    // normal impulse re-solved after the friction is the answer to a friction that
+    // pushed along its own direction. Measured 5.6e-17 m/s.
+    const heights = clearances(aircraft, motion);
+    const point = add(
+      contact.velocity,
+      rotateBodyToWorld(attitude, cross(contact.rates, offsets.mainRight)),
+    );
+    expect(Math.abs(-point.z + heights.mainRight / FIXED_STEP_SECONDS)).toBeLessThan(1e-9);
+
+    // And the residue is real. With no tangent axis left, the friction carries
+    // momentum along the normal instead of none of it, so the momentum delivered
+    // along the normal is not the normal impulse the loads report. It is bounded
+    // by the same cap every friction impulse is bounded by — measured 0.196806
+    // N s, exactly `mu * N` of the 0.328010 N s normal impulse — and it is not
+    // zero. This assertion is what keeps the prose in `ground.ts` honest about it.
+    const up = rotateWorldToBody(attitude, vec3(0, 0, -1));
+    const normalImpulse = contact.loads.mainRight * FIXED_STEP_SECONDS;
+    const alongNormal =
+      aircraft.mass.allUpMass *
+      dot(rotateWorldToBody(attitude, sub(contact.velocity, motion.velocity)), up);
+    const residue = alongNormal - normalImpulse;
+    expect(Math.abs(residue)).toBeGreaterThan(1e-6);
+    expect(Math.abs(residue)).toBeLessThanOrEqual(
+      gear.tyreFrictionCoefficient * normalImpulse * (1 + 1e-9),
+    );
+
+    // A hundred real steps from that pose, with pedal and brakes on, stay finite:
+    // the degenerate geometry is bounded, not explosive.
+    let state = initialState({ position, velocity: vec3(3, 0, 0), attitude });
+    for (let index = 0; index < 100; index += 1) {
+      state = step(aircraft, state, controls({ rudder: 0.2 }), STILL_AIR, 1);
+    }
+    const numbers = [
+      state.position.x,
+      state.position.y,
+      state.position.z,
+      state.velocity.x,
+      state.velocity.y,
+      state.velocity.z,
+      state.rates.x,
+      state.rates.y,
+      state.rates.z,
+      state.attitude.w,
+      state.attitude.x,
+      state.attitude.y,
+      state.attitude.z,
+    ];
+    for (const number of numbers) {
+      expect(Number.isFinite(number)).toBe(true);
+    }
   });
 });
