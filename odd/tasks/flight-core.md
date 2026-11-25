@@ -41,6 +41,15 @@ Reference: `GLOSSARY.md` (vocabulary), `docs/calibration/ranger-v2-1220.md` (tar
 > "si es posible agregarlos sin afectar el plan hazlo, si no, quédate con las configuraciones de tren de aterrizaje"
 (se resolvió que sí afectan el plan: exigen superficie de agua, régimen hidrodinámico y una calibración sin verdad de referencia; ver `docs/plan.md` §1.)
 
+**S9 — A medio acelerador el avión vuela nivelado, sin trim de por medio.**
+> "el Ranger al 50% del acelerador debe de volar completamente nivelado, ni subir ni bajar. En condiciones de viento eso se soluciona con trim, pero en este caso no vamos a tomar en cuenta el trim, aun."
+
+Consecuencia técnica: el modelo necesita un punto de recorte propio, no un piloto sosteniendo
+elevador. Eso exige el término que faltaba: el momento de cabeceo a sustentación nula (`Cm0`)
+y la contribución de la propia ala a la rigidez de cabeceo. El requisito se cumple en aire
+quieto; con viento y ráfagas no, porque ahí recortar es trabajo del piloto y quedó explícito
+que el trim no entra todavía.
+
 ## Tasks
 
 | ID | Task | Specs | Route | Commit |
@@ -52,11 +61,15 @@ Reference: `GLOSSARY.md` (vocabulary), `docs/calibration/ranger-v2-1220.md` (tar
 | T2b | Caída de empuje derivada del paso de hélice y las RPM; el coeficiente escrito a mano apagaba el motor bajo la pérdida | S1, S2, S6 | inline | `—` |
 | T4 | Integrador 6DOF a paso fijo 1/250 s, determinista, sin reloj de pared en el core | S6 | inline | `e5ad42c` |
 | T5 | Atmósfera: viento constante + ráfagas desde generador sembrado (reproducible) | S7 | inline | `4541c7c` |
-| T6 | Escenarios de calibración contra `docs/calibration/ranger-v2-1220.md` §3: despegue y rodadura, ascenso, pérdida, viraje de 30°, planeo sin motor | S1, S2 | inline | — |
+| T6a | Balance de cabeceo completo y punto de recorte: `Cm_α` con la contribución del ala desde el CG publicado contra un centro aerodinámico al 25 % de la MAC, `Cm0` derivado del requisito S9, y `trimPoint(aircraft)` | S9, S6 | worker | `842f5fe` |
+| T6b | Escenarios de calibración contra `docs/calibration/ranger-v2-1220.md` §3: ascenso, pérdida, viraje de 30°, planeo sin motor (el despegue pasa a T6c) | S1, S2, S9 | worker | — |
+| T6c | Contacto con el suelo: plano, ruedas y prueba de aterrizaje, para poder medir la rodadura y el despegue | S1, S2 | — | — |
 | T7 | Telemetría: frame con magnitudes cerradas, ring buffer de 5 s a 100 Hz, replay desde un script de entradas | S6 | inline | — |
 | T8 | Documento de resultados: números logrados vs objetivos, y el cuestionario de verificación para que el dueño lo confronte con el avión real | S2 | inline | — |
 
-Dependencies: T1 → T2 → T3 → T3b → T4 → (T5, T6) → T7 → T8. All inline: each task depends on
+Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → T8. T6a va antes de T6b
+porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
+modelo. All inline: each task depends on
 the previous one, so there are no independent units to delegate.
 
 T3b was not in the original plan: assembling the moments for T4 needs the derivative set, and
@@ -129,6 +142,32 @@ Z abajo** (right-handed, alineado con NED), no Z arriba como decía el borrador 
 X adelante × Y derecha = Z abajo es lo único que cierra con mano derecha, y con Z abajo el
 ángulo de ataque sale α = atan2(w, u), positivo con el morro por encima de la trayectoria.
 Los tests de T1 fijan los signos para que nadie los mute en silencio.
+
+**L12**:
+> Okay antes de seguir, una anotación, el Ranger al 50% del acelerador debe de volar completamente nivelado, ni subir ni bajar. En condiciones de viento eso se soluciona con trim, pero en este caso no vamos a tomar en cuenta el trim, aun. Ahora si continúa con T6
+
+De ahí sale S9 y la partición T6 → T6a + T6b. El hallazgo de α = 0 que quedó anotado abajo
+es exactamente lo que este requisito prohíbe, así que deja de ser un pendiente y pasa a ser
+la tarea.
+
+- T6a → `842f5fe`, delegado a `gentle-ai-worker` en dos rondas. Primera entrega: recorte con
+  `L = W` y `T = D`, que dejaba un ascenso residual de 1.4 cm/s (0.456 m en 30 s). Se rechazó:
+  el requisito dice "ni subir ni bajar", y el presupuesto de 0.5 m lo había puesto el agente, no
+  el dueño. Segunda ronda: balance completo con `T cos α = D` y `L + T sin α = W`, más un
+  segundo error que el worker encontró solo (el arrastre inducido se calculaba con `CL = W/u`
+  en vez del `CL` equilibrado, 5.4e-4 N sin contabilizar).
+  Números: `Cm_α = -0.7225` (ala +0.0638, cola -0.7863), margen estático 16.06 % MAC,
+  `V* = 13.561 m/s`, `α* = 1.556°`, `CL* = 0.3722`, `Cm0 = +0.0196`.
+  **Verificado por el padre, no por el worker**: 60 s a 50 % exacto en aire quieto, manos fuera,
+  deriva de altitud 0.00000 m y velocidad constante al quinto decimal.
+- Simplificación declarada, no modelada ni omitida: la línea de empuje pasa por el CG. El motor
+  está 2 cm por encima, lo que agregaría 0.029 N·m de morro abajo en la velocidad de recorte
+  (~0.4° de ángulo de recorte), 0.1 N·m si la hélice diera el empuje estático. Registrado como
+  A15 en el documento de calibración.
+- Consecuencia de plan: **no hay modelo de suelo todavía**, así que el escenario "despegue y
+  rodadura" no se puede medir honestamente. Sale de T6b y queda como T6c, con contacto con el
+  plano y prueba de aterrizaje. Tampoco hay ruedas ni fricción: inventar un despegue ahora sería
+  calibrar contra una ficción.
 
 **Evidencia de implementación**:
 
