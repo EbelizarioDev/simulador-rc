@@ -1064,8 +1064,9 @@ function reportText(): string {
     'velocidad de despegue derivada. Esa velocidad 8.4–9.1 m/s es 1.15–1.25 × la pérdida de §3 (CL 0.98–0.83',
     'de CL_max), y la actitud 7.4–9.3° es la curva de sustentación a esas velocidades. Aterrizaje 0–1.0 m/s:',
     'el hundimiento máximo es el de §3 en mejor planeo, porque un flare que hunde más no frenó nada.',
-    'Giro 1.43–1.58 m: batalla / tan(20°) de la geometría del tren, ±5 %. Ninguna de estas bandas es una',
-    'medición del Ranger del dueño, y por eso 7.8 va con prov.: su §7.8 es el que las reemplaza.',
+    'Giro 0.37–0.41 m: batalla / tan(20°) de la geometría del tren (0.143 / tan 20° = 0.392 m), ±5 %.',
+    'Ninguna de estas bandas es una medición del Ranger del dueño, y por eso 7.8 va con prov.:',
+    'su §7.8 es el que las reemplaza.',
     'Un MISS no es un fallo del comando: esto es un informe, sale con 0, y el MISS es la',
     'información que el dueño lleva al campo.',
   ];
@@ -1252,17 +1253,18 @@ describe('sign-off report', () => {
   });
 
   it('agrees with the suite: 7.8 the takeoff run and rotation `tests/scenario/takeoff.test.ts` measures', () => {
-    // Measured 23.88 m, 2.916 s, 13.02 m/s and 3.93 deg with the slipstream and the
-    // thrust line in the model, against 27.43 m, 3.184 s, 13.44 m/s and 3.65 before
-    // them. Still 3.1x the derived run, which is the row's MISS.
-    expect(TAKEOFF.distanceM).toBeGreaterThan(23.5);
-    expect(TAKEOFF.distanceM).toBeLessThan(24.2);
-    expect(TAKEOFF.timeS).toBeGreaterThan(2.85);
-    expect(TAKEOFF.timeS).toBeLessThan(2.95);
-    expect(TAKEOFF.speedMs).toBeGreaterThan(12.9);
-    expect(TAKEOFF.speedMs).toBeLessThan(13.1);
-    expect(TAKEOFF.pitchDeg).toBeGreaterThan(3.85);
-    expect(TAKEOFF.pitchDeg).toBeLessThan(4.0);
+    // Measured 12.88 m, 2.008 s, 10.91 m/s and 4.48 deg on the factory lateral reference's mains'
+    // arm (0.023 m behind the CG); it was 24.25 m, 2.94 s, 13.07 m/s and 4.01 deg with the
+    // photograph-scaled 0.094 m, which put 43.9 % of the weight on a nose wheel the elevator had
+    // to unload. Still 1.7x the derived run, which is the row's MISS.
+    expect(TAKEOFF.distanceM).toBeGreaterThan(12.5);
+    expect(TAKEOFF.distanceM).toBeLessThan(13.1);
+    expect(TAKEOFF.timeS).toBeGreaterThan(1.9);
+    expect(TAKEOFF.timeS).toBeLessThan(2.1);
+    expect(TAKEOFF.speedMs).toBeGreaterThan(10.8);
+    expect(TAKEOFF.speedMs).toBeLessThan(11.0);
+    expect(TAKEOFF.pitchDeg).toBeGreaterThan(4.3);
+    expect(TAKEOFF.pitchDeg).toBeLessThan(4.6);
     expect(TAKEOFF.climbRate5sMs).toBeGreaterThan(0);
     expect(TAKEOFF.climbRate5sMs).toBeLessThan(TAKEOFF.speedMs);
     // The row's MISS: the airframe leaves the strip above the derived band, so
@@ -1288,18 +1290,23 @@ describe('sign-off report', () => {
     expect(LANDING.speedMs).toBeGreaterThan(STALL_G_SPEED);
     expect(LANDING.pitchDeg).toBeGreaterThan(5);
     expect(LANDING.pitchDeg).toBeLessThan(7);
-    // The rollout scales with the square of the touchdown speed from the
-    // contact-level 5.968 m stop, which the landing scenario asserts against.
+    // The contact-level stop the rollout scales from: 5.968 m from 6 m/s on the same brake the
+    // airframe lands with, so the rollout is that distance at the touchdown speed, ±5 %.
+    // 9.81 m against 9.63 m scaled: 1.02, where the 0.094 m arm's load transfer made it 1.22.
     const scaled = 5.968 * (LANDING.speedMs / 6) ** 2;
     expect(LANDING.rolloutM / scaled).toBeGreaterThan(0.95);
     expect(LANDING.rolloutM / scaled).toBeLessThan(1.05);
   });
 
   it('agrees with the suite: 7.8 the nosewheel authority `tests/scenario/rollout.test.ts` measures', () => {
-    // The linkage's own radius, within a per cent: the geometry is the limit at
-    // walking pace, not the rubber.
-    expect(NOSEWHEEL.radiusM / KINEMATIC_TURN_RADIUS_M).toBeGreaterThan(0.99);
-    expect(NOSEWHEEL.radiusM / KINEMATIC_TURN_RADIUS_M).toBeLessThan(1.05);
+    // The linkage's own radius is 0.392 m on the data's 0.143 m wheelbase, and the measured
+    // turn at walking pace is 0.62 m — 1.59 x it. With the mains 0.023 m behind the CG the
+    // nose carries 16.1 % of the weight, so its lateral grip is spent before the linkage reaches
+    // its stop: the linkage is the floor, not the number, and the row MISSes its band.
+    // It was 1.25 x when the 0.094 m arm carried 43.9 % on the steering wheel over a 0.586 m
+    // linkage radius.
+    expect(NOSEWHEEL.radiusM / KINEMATIC_TURN_RADIUS_M).toBeGreaterThan(1.5);
+    expect(NOSEWHEEL.radiusM / KINEMATIC_TURN_RADIUS_M).toBeLessThan(1.7);
     // The pedal that corrects the same 0.2 m / 3° entry: half the travel at taxi
     // speed, a little more at 8 m/s, less than the linkage's stop either way.
     for (const pedal of [NOSEWHEEL.pedalAtTaxi, NOSEWHEEL.pedalAtSpeed]) {

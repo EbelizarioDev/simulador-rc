@@ -75,6 +75,18 @@
  * brakes hold it at 0.000 m — and that is the model's honest answer rather than a
  * missing parking brake.
  *
+ * **A parked airframe is at rest, not creeping.** Three coplanar contacts cannot
+ * place an airframe on a plane exactly: the solve repairs each contact point's
+ * height through its normal rate, so the residues the arithmetic leaves — nine
+ * nanometres across the mains after a complete stop, measured — come back as
+ * *velocity*, and because they straddle the plane in opposite directions the
+ * answer is a rocking rather than a sink. A tyre's friction is static below its
+ * cap, so a contact set whose points are all inside `REST_SPEED_M` (10 µm/s) is
+ * held exactly still: zero velocity, zero rates, the same zero an untouched
+ * trajectory has. That is what makes a complete stop a stop, and it is what
+ * `forces.ts`'s zero-airspeed guard is written against — see `REST_SPEED_M` for
+ * the measurement and for the launch that the missing rule used to grow into.
+ *
  * Not modelled, deliberately: the friction circle (lateral and longitudinal
  * demand are each capped by `mu * N`, which over-states what a tyre can do in
  * combination), tyre slip ratio and slip angle, wheel spin-up inertia, and
@@ -186,14 +198,53 @@ const UP: Vec3 = vec3(0, 0, -1);
 const CONTACT_ENVELOPE_M = 0.005;
 
 /**
+ * The speed below which a grounded contact is at rest, m/s: ten micrometres per
+ * second, a centimetre every quarter of an hour.
+ *
+ * Three coplanar contacts cannot place an airframe on the plane exactly. The
+ * solve drives each contact point's normal rate to `-height / dt`, so the height
+ * it is repairing is *gone* at the end of the step, but the arithmetic cannot put
+ * all three heights at zero at once: measured after a complete stop on the strip,
+ * a main sits 3.3e-9 m above the plane and the other 4.1e-9 m below it. Those nine
+ * nanometres are not a gap and not a sink — nobody's strip is flat to nine
+ * nanometres — but the repair turns them into **velocity**: `4.1e-9 / 0.004` is
+ * 1.03e-6 m/s, and because the two mains straddle the plane in opposite
+ * directions the pair of repairs is a *rocking*, not a sink. Measured on the step
+ * after the airframe above came to rest: roll rate -7.27e-6 rad/s and a CG
+ * velocity of (1.0e-7, -9.65e-7, -8.5e-8) m/s, with all three contact points at
+ * rest — their tangential slips are 2.2e-9 to 9.0e-9 m/s, so the tyres see no
+ * slip and nothing in the friction damps the rocking. It persists: each step's
+ * heights straddle the plane again and each step repairs them by rocking.
+ *
+ * That is the seed the launch in `tests/scenario/rollout.test.ts` grows from, and
+ * the physical rule it breaks is simpler than the arithmetic: a parked airframe
+ * is **at rest**, because a tyre's friction is static below its cap. It is not
+ * "at rest to within a micrometre per second, rocking". So when every wheel in
+ * the contact set is on the plane and its contact point is inside this speed, the
+ * solve reports zero velocity and zero rates — the same zero an untouched
+ * trajectory has, which is what lets `forces.ts`'s own zero-airspeed guard do its
+ * job. Ten micrometres per second is picked from both sides of the gap it closes:
+ * a thousand times the rocking the repair manufactures (1.03e-6 m/s) and a
+ * thousandth of the slowest motion this model is asked to resolve — the
+ * 1.5 m/s walking pace of §7.8's steering and the 3 m/s taxi every rollout
+ * starts from. Measured on the stop above: the airframe settles to exactly
+ * (0, 0, 0) with p = q = r = 0, its pitch stays 0.00 degrees, and a 0.191
+ * throttle then accelerates it along the grass to 3.499 m/s in 2.8 s with no
+ * climb at all — against 16.7 m/s of climb and 90 degrees of pitch before it.
+ */
+const REST_SPEED_M = 1e-5;
+
+/**
  * Gauss-Seidel sweeps per step. Three contacts on one rigid body are coupled
  * through pitch and roll, so one pass leaves a residual rate and the loads do not
  * even sum to the weight. The residual falls by about five orders per ten sweeps:
- * measured over a ten-second rest, ten sweeps drift 4.17e-7 m and rotate the
- * airframe 1.40e-7 rad, twenty drift 9.20e-12 m with the attitude exactly
- * unchanged, and thirty drift 1.97e-16 m with the attitude still exactly
- * unchanged — the doubles' own last digit, which is where the study stops being
- * able to say anything. Thirty is that point, and a grounded step still costs
+ * measured over a ten-second rest, ten sweeps drift 2.97e-4 m and rotate the
+ * airframe 6.08e-4 rad, and from twenty sweeps up the resting rule above holds the
+ * airframe at **exactly** (0, 0, 0) — zero drift and zero rotation to the last
+ * digit, because the residual is inside `REST_SPEED_M` and a parked airframe is at
+ * rest rather than creeping. Twenty is that point and thirty is a sweep count that
+ * studies past it: below twenty the unconverged residual is larger than the
+ * resting resolution and the airframe creeps. A grounded step still costs
  * ~27-33 us over 20,000-step runs on this host (38-46 us measured independently on
  * another), which no scenario notices: a step taken in the air is 1.1-1.3 us,
  * because the airborne rejection below means it never runs a sweep at all.
@@ -638,6 +689,28 @@ export function resolveGround(
       // the sweep count stays what it was; this is not the first solve moved to
       // the end, it is a second one after the friction that needed the first.
       solveNormal(wheel);
+    }
+  }
+
+  // A parked airframe is at rest, not creeping. Every contact point is measured
+  // once more here: if all three wheels are in the set (so the airframe is on its
+  // three points and not pivoting on two) and every one of them is inside
+  // `REST_SPEED_M`, the tyres hold it — statically, the way a parked tyre does —
+  // and what a resting step reports is exactly the zero an untouched trajectory
+  // has. The comment on `REST_SPEED_M` is where the size of it and the nine
+  // nanometres of height residue it exists to absorb are written down.
+  if (wheels.length === WHEEL_IDS.length) {
+    let resting = true;
+    for (const wheel of wheels) {
+      const point = add(velocity, cross(rates, wheel.offset));
+      if (magnitude(point) > REST_SPEED_M) {
+        resting = false;
+        break;
+      }
+    }
+    if (resting) {
+      velocity = vec3(0, 0, 0);
+      rates = vec3(0, 0, 0);
     }
   }
 

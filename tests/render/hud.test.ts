@@ -13,7 +13,8 @@ import { describe, expect, it } from 'vitest';
 
 import { STILL_AIR } from '../../src/core/atmosphere';
 import { NEUTRAL_CONTROLS } from '../../src/core/forces';
-import { vec3 } from '../../src/core/frames';
+import { rotateBodyToWorld, vec3 } from '../../src/core/frames';
+import { contactOffsets } from '../../src/core/ground';
 import { initialState } from '../../src/core/simulation';
 import { AIRCRAFT, stripState, windyAir } from '../../src/app/flight';
 import { hudRows, type HudRow } from '../../src/app/hud';
@@ -63,15 +64,28 @@ describe('the HUD', () => {
     expect(airborne.value).toContain('AIRBORNE');
   });
 
-  it('reads "rotating" when only the nose wheel is off the plane', () => {    const state = initialState({
-      position: vec3(0, 0, -0.143),
+  it('reads "rotating" when only the nose wheel is off the plane', () => {
+    // 0.12 rad of nose-up, and the CG at the height that puts the MAINS on the
+    // plane rather than a hand-picked one. That derivation is not decoration: the
+    // state used to be written at z = -0.143 (the resting height plus a centimetre)
+    // and the nose 0.456 m ahead of the CG, which lifted the nose 55 mm and left
+    // the mains rolling; with the owner's 0.12 m nose arm the same attitude lifts it
+    // 14 mm, and the old height had the mains 8.2 mm off the plane — the HUD said
+    // AIRBORNE, which is the reading this test refuses to let it invent.
+    const pitch = 0.12;
+    // The quaternion takes the half angle, about +Y: nose up in body axes.
+    const attitude = { w: Math.cos(pitch / 2), x: 0, y: Math.sin(pitch / 2), z: 0 };
+    const plantedMainsZ = rotateBodyToWorld(attitude, contactOffsets(AIRCRAFT).mainLeft).z;
+    const state = initialState({
+      position: vec3(0, 0, -plantedMainsZ),
       velocity: vec3(9, 0, 0),
-      // 0.12 rad nose up: the quaternion takes the half angle.
-      attitude: { w: Math.cos(0.06), x: 0, y: Math.sin(0.06), z: 0 },
+      attitude,
     });
     const readings = readingsFrom(AIRCRAFT, state, NEUTRAL_CONTROLS, 0, STILL_AIR);
     expect(readings.wheels.nose).toBe(true);
     expect(readings.wheels.mainLeft).toBe(false);
+    expect(readings.wheels.mainRight).toBe(false);
+    expect(readings.airborne).toBe(false);
     const gear = row(hudRows(readings, 'chase'), 'Gear');
     expect(gear.value).toContain('ROTATING');
   });

@@ -281,7 +281,16 @@ function derivedRolloutDistanceM(touchdownSpeedMs: number): number {
 }
 
 const DERIVED_ROLLOUT_M = derivedRolloutDistanceM(LANDING.touchdownSpeedMs);
-/** Plus or minus a fifth: the derivation is an estimate built on estimated gear data. */
+/**
+ * Plus or minus a fifth: the derivation is an estimate built on estimated gear data.
+ *
+ * It is back to a fifth from the "+a fifth on the short side, +a third on the long one" the
+ * 0.094 m mains' arm forced. That arm put 43.9 % of the weight on the nose, so the mains
+ * unloaded under braking and the measured roll-out ran 25 % past the derivation (11.77 m
+ * against 9.39 m). With the mains 0.023 m behind the CG the brake loads the nose instead
+ * (16.1 % static), the mains keep their grip, and the roll-out is 9.81 m against a 9.39 m
+ * derivation — 4.5 %, inside the original band.
+ */
 const DERIVED_ROLLOUT_MIN_M = 0.8 * DERIVED_ROLLOUT_M;
 const DERIVED_ROLLOUT_MAX_M = 1.2 * DERIVED_ROLLOUT_M;
 
@@ -356,6 +365,9 @@ describe('landing from a best-glide approach', () => {
     // not, it is the speed they were taken at and not the brake.
     const scaledContactLevel =
       CONTACT_LEVEL_STOP_FROM_6_MS_M * (LANDING.touchdownSpeedMs / 6) ** 2;
+    // With the mains 0.023 m behind the CG the airframe-level rollout agrees with the
+    // contact-level scaling: 9.81 m against 9.63 m, 2 %. It was 22 % with the 0.094 m arm
+    // (11.77 m against 9.64 m), where the mains unloaded under the brake.
     expect(LANDING.rolloutDistanceM / scaledContactLevel).toBeGreaterThan(0.95);
     expect(LANDING.rolloutDistanceM / scaledContactLevel).toBeLessThan(1.05);
     // And it is the brake that does most of it: 5.97 m of a 8.12 m/s stop is the
