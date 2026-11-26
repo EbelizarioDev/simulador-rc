@@ -66,6 +66,46 @@ describe('the headless half stays headless', () => {
   });
 });
 
+/**
+ * A third boundary, because the repository's honesty rule has a third edge: it is
+ * text-only, and the owner's photographs of the real airframe are *evidence*, not
+ * build input. They sit untracked in his `Reference/` directory — capital R, on a
+ * case-sensitive filesystem — with Windows `*:Zone.Identifier` stubs beside them.
+ * A `.gitignore` pattern that only spells the lower-case directory would let a
+ * `git add -A` commit his photographs (and those stubs) into a text-only
+ * repository, so the pattern is checked against the paths that actually exist.
+ */
+describe('the owner\'s reference photographs stay out of the repository', () => {
+  it('ignores Reference/ as well as reference/, whatever the case', () => {
+    const gitignore = readFileSync(new URL('../../.gitignore', import.meta.url), 'utf8');
+    const pattern = gitignore
+      .split('\n')
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== '' && !entry.startsWith('#'))
+      // Locate the line by what it names, not by how it spells it: `[Rr]eference/`
+      // and `reference/` are the same subject with and without the character class.
+      .find((entry) => /reference/i.test(entry.replace(/\[([^\]]*)\]/g, '$1')));
+    expect(pattern, '.gitignore no longer mentions the reference directory').toBeDefined();
+
+    // The subset of the gitignore syntax this repository uses: `*`, `?` and a
+    // character class, anchored at the repository root, with a directory pattern
+    // covering everything under it.
+    const source = (pattern as string)
+      .replace(/[.+^$(){}|\\]/g, '\\$&')
+      .replace(/\*/g, '.*')
+      .replace(/\?/g, '.');
+    const ignore = new RegExp(`^${source}`);
+    for (const path of [
+      'reference/photo.jpg',
+      'Reference/Lateral.jpg',
+      'Reference/Tres cuartos - superior.jpg',
+      'Reference/Morro.jpg:Zone.Identifier',
+    ]) {
+      expect(ignore.test(path), `${path} is not matched by ${pattern}`).toBe(true);
+    }
+  });
+});
+
 describe('the browser half stays bundleable', () => {
   it('imports no node: builtin from src/render or src/app', () => {
     const nodeImport = /from\s+['"]node:[^'"]+['"]/;

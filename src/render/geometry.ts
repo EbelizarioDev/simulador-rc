@@ -1,12 +1,13 @@
 /**
  * The airframe as geometry, from the data file and from nothing else.
  *
- * S3 is the rule this file exists to keep: every dimension of the aircraft is a
- * number in `src/data/aircraft/ranger-v2-1220.json`, and the mesh is a function of
- * it. Nothing here reads the DOM, opens a WebGL context or draws: these are pure
- * functions returning `BufferGeometry`, so `tests/render/geometry.test.ts` can
- * measure the span, the tail area, the wheel radius, the track and the overall
- * length in Node and fail when the data and the mesh disagree.
+ * S2 is the rule this file exists to keep: every *published* dimension of the
+ * aircraft is a number in `src/data/aircraft/ranger-v2-1220.json`, and the mesh is
+ * a function of it. Nothing here reads the DOM, opens a WebGL context or draws:
+ * these are pure functions returning `BufferGeometry`, so
+ * `tests/render/geometry.test.ts` can measure the span, the tail area, the wheel
+ * radius, the track and the overall length in Node and fail when the data and the
+ * mesh disagree.
  *
  * **Local frame.** Every geometry is built in the airframe's own three axes:
  * `+x` forward (the nose points at +x), `+y` up, `+z` to the right wing. That is
@@ -17,31 +18,51 @@
  * **What is a data dimension and what is a shape ratio.** The spans, areas, the
  * overall length, the three gear stations, the wheel radius and the propeller's
  * diameter and pitch are read from the aircraft. The data file does not carry a
- * taper ratio, a thickness-to-chord ratio, a fin height or a fuselage width; those
- * are declared below as named ratios *of* a published dimension, so they can be
- * argued with and so that changing a published dimension still changes the mesh.
+ * taper ratio, a thickness-to-chord ratio, a dihedral angle, a tip rounding, a
+ * fuselage section or a tyre's proportions; those are declared below as named
+ * ratios *of* a published dimension, so they can be argued with and so that
+ * changing a published dimension still changes the mesh.
+ *
+ * **Why the shapes are what they are.** The owner rejected slice 1's model as
+ * "something that resembles an aeroplane" rather than his Ranger (S1 of
+ * `odd/tasks/airframe-fidelity.md`), and the aircraft is an EPO high-wing trainer
+ * that copies a Cessna 150/172: a rounded, tapering fuselage with a cabin under a
+ * wraparound glazing, a cowl and spinner ahead of it, a wing on struts with
+ * dihedral, rounded tips and ailerons, a tailplane with an elevator, a rounded fin
+ * with a dorsal fillet and a rudder, and the sprung steerable nose leg of the real
+ * model. Shape and proportion carry that reading; the repository is text-only, so
+ * there is no image anywhere and the livery is flat colour.
  *
  * **The one inconsistency the data file has, measured here.** The published
  * overall length is 0.947 m and the published wing chord is 0.208 m, so the wing's
- * leading edge sits 0.055 m ahead of the CG. The gear group puts the nose wheel
- * 0.456 m ahead of the CG and the tail group puts the tailplane's moment arm 0.55 m
- * behind it: those two numbers alone need 0.456 + 0.55 + a tail chord ≈ 1.09 m of
- * fuselage, and the spinner has to be in front of the nose wheel. They cannot all
- * be true at 0.947 m. This file obeys the **published** length — the extents are a
- * fact and the moment arm is an estimate — and places the tail surfaces as far aft
- * as the fuselage allows, which gives a visual tail arm of about 0.36 m instead of
- * the estimated 0.55 m. That is a finding for the owner's tape measure, not a
- * number to fudge: the physics still uses 0.55 m from the data file, and the
- * discrepancy is written down in `odd/tasks/render-3d.md`'s log.
+ * leading edge sits 0.055 m ahead of the CG, and the tail group puts the tailplane's
+ * moment arm 0.55 m behind it: that arm plus the tailplane's own root chord is more
+ * fuselage than the 0.947 m holds once the spinner, the cowl and the nose are in
+ * front of the wing. They cannot all be true at once. This file obeys the
+ * **published** length — the extents are a fact and the moment arm is an estimate —
+ * and places the tail surfaces as far aft as the fuselage allows. With the wing's
+ * leading edge on the roof's front station (0.3000 L, his latest correction) the
+ * visible tail arm is 0.549 m, which is the estimated 0.55 m to within half a per
+ * cent: the compromise is old but no longer large. What remains of it is the
+ * tailplane's own chord — the moment arm plus that chord is 0.657 m against the
+ * 0.608 m left behind the wing — and it is written down in `odd/tasks/render-3d.md`
+ * and `odd/tasks/airframe-fidelity.md` (L2), not fudged. The physics still uses
+ * 0.55 m from the data file.
  */
 
 import {
   BufferGeometry,
   CircleGeometry,
+  Color,
   CylinderGeometry,
+  ExtrudeGeometry,
   Float32BufferAttribute,
+  LatheGeometry,
   Quaternion,
+  Shape,
   SphereGeometry,
+  TorusGeometry,
+  Vector2,
   Vector3,
 } from 'three';
 
@@ -51,14 +72,46 @@ import { meanChord, type Aircraft } from '../core/aircraft';
 /* Shape ratios the data file does not carry                                   */
 /* -------------------------------------------------------------------------- */
 
-/** Wing tip chord over root chord. Cosmetic; the span and the area are the data. */
-export const WING_TAPER_RATIO = 0.7;
+/**
+ * Wing tip chord over root chord: **1** — the wing is a rectangle in plan.
+ *
+ * The owner: "El ala ya no es un rectángulo, lo cual debe de ser". The published area and span
+ * then give one chord for the whole span, `area / span`, and the squared tips keep only their
+ * small corner radius. The ailerons and the hinge ribbons follow the constant chord because
+ * they are built from the planform.
+ */
+export const WING_TAPER_RATIO = 1;
 
 /** Tailplane tip over root chord. */
 export const TAILPLANE_TAPER_RATIO = 0.6;
 
 /** Fin tip over root chord. */
 export const FIN_TAPER_RATIO = 0.5;
+
+/**
+ * Dihedral of the wing, radians.
+ *
+ * A declared shape angle, not a published one: the data file carries no dihedral, and
+ * `clBetaPerRad = -0.09` is a *coefficient*, not a measurement of the V.
+ *
+ * It is **zero**: the owner's requirement that the wing's highest point and the cabin's highest
+ * point are one level — "no debe de quedar por abajo de la cabina ni por arriba" — reaches the
+ * root as well as the tip, and a 2 deg V put the root 21 mm below the crown while the tip rose
+ * 21 mm above it, which is exactly what he saw. The shear machinery stays for a future angle.
+ */
+export const WING_DIHEDRAL_RAD = 0;
+
+/**
+ * The tip corner radius of a horizontal panel, over its tip chord.
+ *
+ * The owner's photographs corrected this: the Ranger's wingtips are **squared** —
+ * a straight leading edge, a mild taper, and gently rounded corners — and the
+ * ellipse slice 2 drew from the marketing text was the largest silhouette error in
+ * the model (`odd/tasks/airframe-fidelity.md`, L6). A corner of a fifth of the tip
+ * chord reads as "softly rounded" at this size and keeps 56 % of the chord at the
+ * very tip, where the ellipse kept 12 %.
+ */
+export const TIP_CORNER_TO_TIP_CHORD = 0.09;
 
 /** Wing section thickness over the mean chord: an EPO trainer is about a tenth. */
 export const WING_THICKNESS_TO_CHORD = 0.1;
@@ -69,14 +122,27 @@ export const TAILPLANE_THICKNESS_TO_CHORD = 0.08;
 /** Fin thickness over its mean chord. */
 export const FIN_THICKNESS_TO_CHORD = 0.06;
 
-/** Fuselage width as a fraction of the propeller diameter (the motor box). */
-export const FUSELAGE_WIDTH_TO_PROP_DIAMETER = 0.35;
+/**
+ * Fuselage width as a fraction of the propeller diameter (the motor box).
+ *
+ * `Morro.jpg` and `Tres cuartos lateral.jpg` show a cabin nearly as wide as it is
+ * deep; slice 2's 0.35 made a narrow tube. The data publishes a length and a wing,
+ * not a width, so this is a declared ratio of the published propeller diameter.
+ */
+export const FUSELAGE_WIDTH_TO_PROP_DIAMETER = 0.42;
 
 /** Fuselage height as a fraction of the mean wing chord. */
 export const FUSELAGE_HEIGHT_TO_WING_CHORD = 0.55;
 
-/** Fin height as a fraction of the tailplane span. */
-export const FIN_HEIGHT_TO_TAILPLANE_SPAN = 0.5;
+/**
+ * Fin height as a fraction of the tailplane span.
+ *
+ * With the published fin *area* (0.022 m²) this sets its silhouette: 0.56 of the
+ * tailplane's span gives a visible height of 1.6 cabin depths, which is what
+ * `Tres cuartos lateral.jpg` reads, and a narrower chord — the tall, slim fin of the
+ * real model, not the short broad one a tenth-of-a-span taller tail would give.
+ */
+export const FIN_HEIGHT_TO_TAILPLANE_SPAN = 0.56;
 
 /**
  * How far the spinner nose reaches ahead of the propeller disc, as a fraction of
@@ -92,8 +158,11 @@ export const PROP_HUB_TO_RADIUS = 0.12;
 /** Hub length as a fraction of the propeller pitch. */
 export const PROP_HUB_LENGTH_TO_PITCH = 0.25;
 
-/** Blade chord as a fraction of the propeller radius. */
+/** Blade chord at the root, as a fraction of the propeller radius. */
 export const PROP_BLADE_CHORD_TO_RADIUS = 0.18;
+
+/** Blade chord at the tip, over the root chord: the blades taper. */
+export const PROP_BLADE_TIP_CHORD_RATIO = 0.55;
 
 /** Blade thickness as a fraction of the propeller radius. */
 export const PROP_BLADE_THICKNESS_TO_RADIUS = 0.03;
@@ -104,6 +173,9 @@ export const PROP_BLADE_INCIDENCE_RADIUS_FRACTION = 0.75;
 /** Wheel width (the tyre's axial thickness) as a fraction of its radius. */
 export const WHEEL_WIDTH_TO_RADIUS = 0.9;
 
+/** Hub radius of a wheel, over the tyre radius. Big: these are pneumatic tyres. */
+export const WHEEL_HUB_RADIUS_TO_RADIUS = 0.55;
+
 /**
  * How many sides the tyre is drawn with. It matters to a test, not to the eye: a
  * polygon's bounding box is a shade smaller than the circle it stands in for, so
@@ -112,15 +184,146 @@ export const WHEEL_WIDTH_TO_RADIUS = 0.9;
  */
 export const WHEEL_SEGMENTS = 48;
 
+/**
+ * The cabin's front ramp begins this far behind the spinner, in fractions of the visible
+ * length: "donde comienza la rampa de la cabina, está como a 1/4 de la longitud".
+ */
+export const CANOPY_FRONT_TO_LENGTH = 0.25;
+
+/**
+ * The cabin ends here, and the wing's leading edge begins here: "acaba casi a la mitad del
+ * largo del avión … el frente del ala comienza justo donde acaba la rampa de la cabina".
+ *
+ * Superseded by the owner's airborne correction below: the wing now begins on the roof's front
+ * station, and this fraction is the reference *rear ramp's* end, not the leading edge's.
+ */
+export const CANOPY_REAR_TO_LENGTH = 0.48;
+
+/**
+ * Which cabin/wing layout the model builds.
+ *
+ * **Two station tables, one switch.** `'spoken'` is what the owner described in words over several
+ * rounds — the front ramp from 0.25 L, the flat roof exactly one wing chord from 0.2918 L to 0.5116 L,
+ * the rear ramp ending at 0.6040 L, and the wing's leading edge on the front ramp's top. `'reference'`
+ * is what the factory lateral reference measures (`/tmp/avifconvert/ranger-lateral-2.png`, 800×800,
+ * spinner at x≈15 px and tail tip at x≈770 px: the front ramp 0.25, its top 0.30, the roof 0.30–0.41,
+ * the rear ramp 0.41–0.50). Both tables put the wing's leading edge on the **roof's front** station,
+ * where the windshield ends — his correction from the air, "forzosamente el ala tiene que comenzar
+ * donde termina el windshield" — so the tables differ in the cabin, never in the wing's starting line.
+ *
+ * Flip it to `'spoken'` to see his spoken layout again; both tables stay below, each with its
+ * provenance.
+ */
+export type CabinLayout = 'reference' | 'spoken';
+
+/** The layout the model builds. `'reference'` until he says otherwise. */
+export const CABIN_LAYOUT: CabinLayout = 'reference';
+
+/**
+ * The two tables, in fractions of the visible length behind the spinner.
+ *
+ * `roofIsChord` is the coupling the owner asked for in the spoken layout — "la cabina … tiene como
+ * largo el tamaño del ala … el ancho de las mismas" — and it holds only there. It is also why the
+ * installed wing overhangs the cabin's rear under `'reference'` and cannot under `'spoken'`: a roof
+ * that is exactly one chord long has its rear edge on the wing's trailing edge, so the spoken table's
+ * rear ramp necessarily descends *aft* of the wing. The reference roof is 0.11 L (0.104 m) against the
+ * 0.2082 m chord and its rear ramp is the gentler of the two runs, so the wing's trailing edge lands
+ * 0.019 m — 9 % of the chord — aft of the cabin's rear: "tiene que quedar un poco 'volada' de la
+ * rampa trasera … una pequeña parte del ala quede volando sobre la rampa trasera". The cabin is the
+ * smaller of the two — smaller than the wing's chord, which is what makes that overhang appear — while
+ * its roof stays the longest of its three parts.
+ */
+export const CABIN_LAYOUTS: Record<
+  CabinLayout,
+  {
+    readonly frontRamp: number;
+    readonly roofFront: number;
+    readonly roofRear: number;
+    readonly rearRamp: number;
+    readonly wingLeadingEdge: number;
+    readonly roofIsChord: boolean;
+  }
+> = {
+  // The factory lateral reference, measured off the PNG, with the wing's leading edge moved onto the
+  // roof's front station as the owner asked: the roof 0.30–0.41 (0.104 m, still the longest part),
+  // the gentler rear ramp 0.41–0.50 ending 0.019 m ahead of the wing's trailing edge.
+  reference: {
+    frontRamp: 0.25,
+    roofFront: 0.3,
+    roofRear: 0.41,
+    rearRamp: 0.5,
+    wingLeadingEdge: 0.3,
+    roofIsChord: false,
+  },
+  // The owner's spoken instructions, unchanged.
+  spoken: {
+    frontRamp: 0.25,
+    roofFront: 0.2918,
+    roofRear: 0.5116,
+    rearRamp: 0.604,
+    wingLeadingEdge: 0.2918,
+    roofIsChord: true,
+  },
+};
+
 /** Canopy length as a fraction of the mean wing chord. */
 export const CANOPY_LENGTH_TO_WING_CHORD = 0.6;
 
 /**
- * The canopy's centre, ahead of the wing's leading edge, in mean chords. It is
- * the pilot's station: the cockpit camera is put inside it, so the two cannot
- * disagree about where the pilot sits.
+ * The canopy's centre, ahead of the wing's leading edge, in mean chords.
+ *
+ * The owner: "tiene que juntarse con las alas" — the cabin has to meet the wings. So
+ * the greenhouse's rear window now sits about where the wing's leading edge is
+ * (0.32 chords ahead of it puts the rear edge 4 mm ahead of the leading edge, which
+ * the uneditable geometry test requires and the photographs show). It is also the
+ * pilot's station, and the cockpit camera reads it from here.
  */
-export const CANOPY_STATION_TO_WING_CHORD = 0.6;
+export const CANOPY_STATION_TO_WING_CHORD = 0.32;
+
+/**
+ * How far the greenhouse's roof rises above the fuselage's deck, over the published
+ * cabin depth.
+ *
+ * The owner rejected "flush": "La cabina no tiene nada de profundidad, está pegada
+ * directamente al fuselaje. Tiene que estar más alta que el fuselaje". 0.42 of the
+ * cabin's depth is a step of 48 mm that reads at a glance in the side and front views.
+ */
+export const CABIN_RISE_TO_FUSELAGE_DEPTH = 0.42;
+
+/** The greenhouse's corner radius, over its half width: the same foamy family. */
+export const CABIN_CORNER_TO_HALF_WIDTH = 0.35;
+
+/** The glazing's lower edge above the deck, as a fraction of the greenhouse's height. */
+export const CABIN_SILL_TO_HEIGHT = 0.06;
+
+/** The fuselage's deck at the cabin, over its full half height. */
+export const CABIN_DECK_TO_FUSELAGE_TOP = 0.9;
+
+/**
+ * The cabin's front edge, ahead of the wing's leading edge.
+ *
+ * The owner: "el ala no debe de ir montada tan atrás … el ala debe de juntarse con la
+ * cabina hasta arriba". The wing keeps its published station (the CG-to-leading-edge
+ * relationship is published data), so the **cabin moves aft** — its station is the
+ * estimated one — until the wing's leading edge falls inside the cabin's roof span. The
+ * front edge lands 65 mm ahead of the leading edge, which puts the leading edge 19 % of
+ * the roof's length from the roof's rear.
+ */
+export const CABIN_FRONT_TO_WING_LEADING_EDGE = 0.065;
+
+/** The cabin's width, over the fuselage's width: its sides continue the hull's. */
+export const CABIN_WIDTH_TO_FUSELAGE_WIDTH = 0.98;
+
+/**
+ * The windshield's run, as a fraction of the **wing's chord**: the steep front ramp.
+ *
+ * Both runs are ratios of the chord rather than of the cabin's length, because the cabin's length
+ * is now *derived*: its flat roof is one chord, so a share of the length would be circular.
+ */
+export const CABIN_FRONT_SLOPE_TO_CHORD = 0.19;
+
+/** The rear transition's run, as a fraction of the wing's chord: the gentler curve. */
+export const CABIN_REAR_SLOPE_TO_CHORD = 0.42;
 
 /** Canopy width as a fraction of the fuselage width. */
 export const CANOPY_WIDTH_TO_FUSELAGE_WIDTH = 0.8;
@@ -128,8 +331,179 @@ export const CANOPY_WIDTH_TO_FUSELAGE_WIDTH = 0.8;
 /** Canopy height as a fraction of the fuselage height. */
 export const CANOPY_HEIGHT_TO_FUSELAGE_HEIGHT = 0.5;
 
-/** Gear leg (strut) radius, metres. Cosmetic, and deliberately thin. */
+/**
+ * Where the glazing's lower edge sits on the slab side, as a fraction of the slab's
+ * height above the belt line.
+ *
+ * `Morro.jpg` and `Tres cuartos lateral.jpg` show the windows occupying the upper
+ * part of a *flat* cabin side: the sill is above the belt, the pane is vertical, and
+ * the roof band caps it at the top of the section.
+ */
+export const CANOPY_SILL_FRACTION = 0.62;
+
+/** How far the windshield's top edge rakes aft, as a fraction of the canopy length. */
+export const WINDSCREEN_RAKE = 0.45;
+
+/**
+ * How proud of the fuselage the glazing stands.
+ *
+ * The owner: "la cabina queda al mismo nivel del fuselaje" — the canopy is flush in
+ * the roof, not raised on a hump, so the cabin's roof and the wing's top are one level (S13).
+ * profile. A fifth of a millimetre of skin is all the glazing gets: enough that the
+ * two surfaces cannot z-fight, and less than 1 % of the cabin's depth to the eye.
+ */
+export const CANOPY_PROUD_FACTOR = 1.005;
+
+/**
+ * There is no saddle any more.
+ *
+ * The owner: "el ala está sobre un pequeño cuadrado o rectángulo, la altura máxima de la
+ * cabina debe de ser la altura máxima del ala también". The cabin's roof now *is* the wing's top
+ * surface, so the wing fairings out of the cabin's roof instead of sitting on a pedestal: no
+ * separate part, no step between them, and the wing's root is inside the cabin's volume.
+ */
+
+/**
+ * The wingtip checker block, which is this aircraft's most identifiable marking.
+ * Geometry, never a texture: `Tres cuartos - superior.jpg` and the underside shot
+ * both show it on the upper and the lower surface of both tips.
+ */
+export const CHECKER_SPAN_TO_TIP_CHORD = 0.55;
+
+/** The checker block's chordwise share, from the trailing edge forward. */
+export const CHECKER_CHORD_FRACTION = 0.6;
+
+/** The checker grid: two chordwise rows by four spanwise columns, as photographed. */
+export const CHECKER_ROWS = 2;
+export const CHECKER_COLUMNS = 4;
+
+/** How far a painted band stands off the surface it is painted on, metres. */
+export const PAINT_PROUD_M = 0.0004;
+
+/**
+ * How much of the local panel chord a hinged surface may take.
+ *
+ * The data file's `controlSurfaceChordM` is an *estimate* used by the core to turn
+ * a published millimetre throw into a deflection angle. Used directly as a
+ * geometric chord it would make the Ranger's elevator 70 % of the stabiliser and
+ * its rudder 67 % of the fin — a different aircraft. So the hinge is placed where
+ * the data says, and clamped here at a share a general-aviation surface actually
+ * has: the surface geometry then follows the panel's own taper.
+ */
+export const CONTROL_SURFACE_CHORD_MAX_FRACTION = 0.45;
+
+/** Dorsal fillet run ahead of the fin's leading edge, in fin root chords. */
+export const DORSAL_FILLET_RUN_TO_FIN_CHORD = 0.45;
+
+/** How far the dorsal fillet rises above the fuselage at the fin's leading edge. */
+export const DORSAL_FILLET_RISE_TO_FIN_HEIGHT = 0.05;
+
+/**
+ * The two struts of a side's V meet one point on the wing; their roots sit this far
+ * fore and aft of it, in root chords.
+ *
+ * `Reference/Tres cuartos lateral.jpg` and `...-Vista inferior.jpg` show a pair a
+ * side, converging on the wing at about mid-span. The pair is near-vertical *in the
+ * side view* (a slim V); from the front each brace is a shallow diagonal, because
+ * mid-span is 0.30 m out from a 0.04 m-wide fuselage — geometry, not choice.
+ */
+export const WING_STRUT_ROOT_SEPARATION_TO_ROOT_CHORD = 0.18;
+
+/** How far the main leg's attachment sits aft of its axle: the legs rake forward. */
+export const MAIN_LEG_RAKE_TO_ROOT_CHORD = 0.22;
+
+/** How far the nose leg's attachment sits aft of its axle. */
+export const NOSE_LEG_RAKE_TO_ROOT_CHORD = 0.17;
+
+/** Wing strut radius, metres: the real model's plastic struts are flat, not rods. */
+export const WING_STRUT_HALF_WIDTH_M = 0.009;
+
+/** Wing strut thickness, metres (half of it). */
+export const WING_STRUT_HALF_THICKNESS_M = 0.0025;
+
+/** Where a wing strut meets the wing, as a fraction of the semi-span. */
+export const WING_STRUT_STATION_TO_HALF_SPAN = 0.55;
+
+/** Main gear leg half width, metres: CNC metal, flat and thin. */
+export const GEAR_LEG_HALF_WIDTH_M = 0.007;
+
+/** Main gear leg half thickness, metres. */
+export const GEAR_LEG_HALF_THICKNESS_M = 0.002;
+
+/** Gear leg (strut) radius, metres: the axles, and the nose leg's shaft. */
 export const GEAR_LEG_RADIUS_M = 0.004;
+
+/** Nose leg coil spring: rings, coil radius and wire radius, in wheel radii. */
+export const NOSE_SPRING_RINGS = 5;
+
+/** Coil radius of the nose spring, over the wheel radius. */
+export const NOSE_SPRING_RADIUS_TO_WHEEL_RADIUS = 0.3;
+
+/** Wire radius of the nose spring, over the wheel radius. */
+export const NOSE_SPRING_WIRE_TO_WHEEL_RADIUS = 0.06;
+
+/** Fork plate thickness, over the wheel radius. */
+export const NOSE_FORK_THICKNESS_TO_WHEEL_RADIUS = 0.12;
+
+/** How far the axle stub reaches past the wheel, over the tyre width. */
+export const AXLE_STUB_OVERSHOOT_TO_WHEEL_WIDTH = 0.15;
+
+/** Navigation light radius, over the wheel radius: the model's preinstalled LEDs. */
+export const NAV_LIGHT_RADIUS_TO_WHEEL_RADIUS = 0.12;
+
+/**
+ * The red original's palette, as the owner's photographs show it.
+ *
+ * `Lateral.jpg` and `Morro.jpg`: a red upper cowl, upper fuselage and fin; white
+ * beneath the belt line and under the wings; a dark blue accent stripe along the
+ * fuselage side; a dark canopy frame with a roof band; a black propeller with white
+ * tips; a light spinner and light wheel hubs. `Tres cuartos - superior.jpg` shows
+ * the wing's *upper* surface red and the underside white, which is what the vertex
+ * tints below carry. The "RANGER" lettering, the checkered markings and the fin's
+ * flag are images, so they are absent by rule.
+ *
+ * The hexes live here rather than in `airframe.ts` because the fuselage and the
+ * lifting surfaces are tinted *per vertex* in this file; `airframe.ts` builds its
+ * materials from the same table, so there is one red, not two.
+ */
+export const LIVERY = {
+  red: 0xb3261c,
+  white: 0xf7f6f0,
+  blue: 0x1c3f7a,
+  canopy: 0x1e2a33,
+  frame: 0x14161a,
+  spinner: 0xdcdcd8,
+  hub: 0xe8e8e4,
+  propeller: 0x141416,
+  propellerTip: 0xf4f4f0,
+  checkerDark: 0x17171a,
+  checkerLight: 0xf2f1ea,
+  hardwareDark: 0x2a2c30,
+  hardwareMetal: 0x8c9298,
+  hardwareLight: 0xdcdcd8,
+} as const;
+
+/**
+ * Points a fuselage section's ring is sampled with: three per flat run and three per
+ * corner radius, which is what makes the slab sides *flat* — the samples lie on a
+ * straight line, so no amount of sampling can round them off.
+ */
+export const FUSELAGE_SECTION_SAMPLES = 24;
+
+/** The right slab's top, middle and bottom in `fuselageRingPoints`'s order. */
+export const SECTION_RIGHT_SLAB_TOP = 5;
+export const SECTION_RIGHT_SLAB_MIDDLE = 6;
+export const SECTION_RIGHT_SLAB_BOTTOM = 7;
+
+/** The roof's right half and its centre. */
+export const SECTION_ROOF_CENTRE = 0;
+export const SECTION_ROOF_RIGHT = 2;
+
+/** The belly's centre. */
+export const SECTION_BELLY_CENTRE = 11;
+
+/** The factor a painted band stands off the skin by, so it cannot z-fight. */
+export const SECTION_PROUD_FACTOR = 1.012;
 
 /* -------------------------------------------------------------------------- */
 /* Dimensions                                                                  */
@@ -157,7 +531,7 @@ export interface FinDimensions {
   readonly area: number;
   readonly thickness: number;
   readonly leadingEdgeX: number;
-  /** Local y where the fin's root sits: the top of the fuselage. */
+  /** Local y where the fin's root sits: the top of the tail cone. */
   readonly baseY: number;
 }
 
@@ -200,6 +574,84 @@ export interface CanopyDimensions {
   readonly centreY: number;
 }
 
+/**
+ * A movable surface: where its hinge is and how much of the panel it takes.
+ *
+ * `chord` is the data file's own estimate, kept so a reader can see what the
+ * hinge was placed from; the surface's *geometry* follows the panel's taper.
+ */
+export interface SurfaceDimensions {
+  /** The data file's chord for this surface, metres. */
+  readonly chord: number;
+  /** Local x of the hinge line at the root of the surface. */
+  readonly hingeX: number;
+  /** Local x of the panel's chord forward of the hinge, metres. */
+  readonly fixedChord: number;
+  /** The surface's chord at its innermost station, over the local panel chord. */
+  readonly chordFraction: number;
+}
+
+/** The ailerons: one per wing, outboard, in metres from the centreline. */
+export interface AileronDimensions extends SurfaceDimensions {
+  readonly innerZ: number;
+  readonly outerZ: number;
+}
+
+/** A point in the airframe's local axes. */
+export interface Point3 {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/** One wing strut: its root on the lower fuselage and its tip under the wing. */
+export interface StrutDimensions {
+  readonly root: Point3;
+  readonly tip: Point3;
+}
+
+/**
+ * The cabin greenhouse: a distinct volume on the fuselage's deck.
+ *
+ * `deckY` is the fuselage's own top line under the cabin and `roofY` the greenhouse's
+ * roof; `height` is the step between them (0.42 of the published cabin depth). The
+ * greenhouse is narrower than the hull — it stands on the deck's flat run — so its
+ * sides are inboard of the hull's shoulders and the step reads from the front too.
+ */
+export interface CabinDimensions {
+  readonly stationX: number;
+  readonly length: number;
+  readonly deckY: number;
+  readonly roofY: number;
+  readonly height: number;
+  /** The greenhouse's half width at its base. */
+  readonly halfWidth: number;
+  /** The greenhouse's roof, flat between its shoulder radii. */
+  readonly roofHalfWidth: number;
+  readonly corner: number;
+  /** The glazing's lower edge. */
+  readonly sillY: number;
+  /** The cabin's front and rear edges. */
+  readonly frontX: number;
+  readonly rearX: number;
+  /** The flat roof's span, between the two slopes. */
+  readonly roofRearX: number;
+  readonly roofFrontX: number;
+  readonly roofLength: number;
+  /** The windshield's run and the rear transition's: the front is the steeper. */
+  readonly frontRun: number;
+  readonly rearRun: number;
+}
+
+/** A navigation light: a lens at the wingtip or on the tail. */
+export interface NavLightDimensions {
+  readonly name: 'left' | 'right' | 'tail';
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly radius: number;
+}
+
 /** Everything the meshes were built from, so a test can check the arithmetic. */
 export interface AirframeDimensions {
   readonly length: number;
@@ -215,8 +667,276 @@ export interface AirframeDimensions {
   readonly propeller: PropellerDimensions;
   readonly gear: GearDimensions;
   readonly canopy: CanopyDimensions;
+  readonly aileron: AileronDimensions;
+  readonly elevator: SurfaceDimensions;
+  readonly rudder: SurfaceDimensions;
+  readonly navLights: readonly NavLightDimensions[];
+  /** The wing struts: two per side, meeting the wing at one point. */
+  readonly struts: readonly StrutDimensions[];
+  /** The cabin greenhouse: the volume the wing fairings out of. */
+  readonly cabin: CabinDimensions;
   /** CG height above the strip with all three wheels on it, metres. */
   readonly restHeight: number;
+}
+
+/**
+ * One station of the fuselage's family of **rounded rectangles**, in fractions.
+ *
+ * This is the correction the owner's last message demands: "El fuselaje no es la
+ * forma de un misil, el fuselaje debe de ser acorde al real". A foam trainer's hull
+ * is not a tube of circles shrinking to a point — it is a shallow box with slab
+ * sides, a flat belly under the cabin, a blunt cowl face and a tail cone that steps
+ * down in section while keeping its flat sides. Each entry is the half width, the top
+ * and bottom lines and the corner radius, in fractions of the published width and
+ * height, so the whole family still scales with the data file.
+ */
+interface FuselageStation {
+  /** Fraction of the published length from the spinner tip. */
+  readonly t: number;
+  /** Half width, over the fuselage's half width. */
+  readonly halfWidth: number;
+  /** Top line, over the fuselage's half height: positive is up. */
+  readonly top: number;
+  /** Bottom line, over the fuselage's half height: negative is down. */
+  readonly bottom: number;
+  /** Corner radius, over the fuselage's half width: a modest, nearly constant share. */
+  readonly corner: number;
+}
+
+/**
+ * The station table, read off the photographs.
+ *
+ * The shapes it encodes, station by station: a small ring at the spinner's base
+ * (0.067), the **cowl's blunt forward face** one step out (0.072 — the face the
+ * spinner sits in the middle of, `Morro.jpg`), a cowl that is nearly full width by
+ * 0.12, the cabin at its full section from 0.36 to 0.62 with the **belly flat**, then
+ * a tail cone that rises off the belly while the top line gives up much less (0.72 to
+ * 1.0), ending as a small rounded rectangle at the fin instead of a point.
+ */
+const FUSELAGE_STATIONS: readonly FuselageStation[] = [
+  { t: 0.0, halfWidth: 0.02, top: 0.02, bottom: -0.02, corner: 0.01 },
+  { t: 0.02, halfWidth: 0.2, top: 0.16, bottom: -0.16, corner: 0.09 },
+  { t: 0.067, halfWidth: 0.3, top: 0.26, bottom: -0.26, corner: 0.12 },
+  // The cowl's forward face: one step out from the spinner's base, and blunt.
+  { t: 0.072, halfWidth: 0.88, top: 0.76, bottom: -0.76, corner: 0.3 },
+  { t: 0.12, halfWidth: 0.95, top: 0.86, bottom: -0.86, corner: 0.34 },
+  { t: 0.18, halfWidth: 0.99, top: 0.92, bottom: -0.92, corner: 0.35 },
+  { t: 0.26, halfWidth: 1.0, top: 0.94, bottom: -0.96, corner: 0.35 },
+  // The deck: the fuselage's top line under the cabin, where the greenhouse sits.
+  { t: 0.36, halfWidth: 1.0, top: 0.9, bottom: -1.0, corner: 0.35 },
+  { t: 0.5, halfWidth: 1.0, top: 0.9, bottom: -1.0, corner: 0.35 },
+  { t: 0.62, halfWidth: 1.0, top: 0.9, bottom: -0.99, corner: 0.35 },
+  { t: 0.72, halfWidth: 0.97, top: 0.93, bottom: -0.9, corner: 0.34 },
+  { t: 0.8, halfWidth: 0.88, top: 0.95, bottom: -0.76, corner: 0.31 },
+  { t: 0.88, halfWidth: 0.7, top: 0.88, bottom: -0.56, corner: 0.27 },
+  { t: 0.95, halfWidth: 0.44, top: 0.76, bottom: -0.36, corner: 0.19 },
+  { t: 1.0, halfWidth: 0.26, top: 0.66, bottom: -0.24, corner: 0.13 },
+];
+
+/** A fuselage section in metres: the rounded rectangle at one station. */
+export interface FuselageSection {
+  readonly halfWidth: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly corner: number;
+}
+
+/** The station table's entry at a fraction of the length, interpolated. */
+function stationAt(t: number): FuselageStation {
+  const clamped = Math.min(Math.max(t, 0), 1);
+  for (let index = 0; index < FUSELAGE_STATIONS.length - 1; index += 1) {
+    const current = FUSELAGE_STATIONS[index] as FuselageStation;
+    const next = FUSELAGE_STATIONS[index + 1] as FuselageStation;
+    if (clamped <= next.t) {
+      const span = next.t - current.t;
+      const blend = span > 0 ? (clamped - current.t) / span : 0;
+      return {
+        t: clamped,
+        halfWidth: current.halfWidth + (next.halfWidth - current.halfWidth) * blend,
+        top: current.top + (next.top - current.top) * blend,
+        bottom: current.bottom + (next.bottom - current.bottom) * blend,
+        corner: current.corner + (next.corner - current.corner) * blend,
+      };
+    }
+  }
+  const last = FUSELAGE_STATIONS[FUSELAGE_STATIONS.length - 1] as FuselageStation;
+  return { ...last, t: 1 };
+}
+
+/**
+ * What the section family needs from the airframe.
+ *
+ * A published width and height, the spinner's station and the length: the rest of
+ * `AirframeDimensions` is assignable to this, so every builder can hand the whole
+ * object in, and a test can hand in a moved dimension without building a whole
+ * airframe.
+ */
+export interface FuselageFrame {
+  readonly fuselageWidth: number;
+  readonly fuselageHeight: number;
+  readonly noseX: number;
+  readonly length: number;
+}
+
+/** The fuselage's section at a fraction of the length from the spinner. */
+export function fuselageShapeAt(frame: FuselageFrame, t: number): FuselageSection {
+  const station = stationAt(t);
+  return {
+    halfWidth: (frame.fuselageWidth / 2) * station.halfWidth,
+    top: (frame.fuselageHeight / 2) * station.top,
+    bottom: (frame.fuselageHeight / 2) * station.bottom,
+    corner: (frame.fuselageWidth / 2) * station.corner,
+  };
+}
+
+/**
+ * A section's ring, as a rounded rectangle with **flat** runs between the corners.
+ *
+ * Twenty-two points, built as **half the outline and its mirror image**, so the ring
+ * is symmetric in z to the last bit: the right half is emitted from the roof's centre
+ * round to the belly's centre, and the left half is that half mirrored and reversed.
+ * The order is fixed, and every band in this file addresses the ring through it:
+ *
+ * - 0 the roof's centre, 1-2 the roof's right half,
+ * - 3-4 the top-right corner, 5-6-7 the right slab (top, middle, bottom),
+ * - 8-9 the bottom-right corner, 10 the belly's right end, 11 the belly's centre,
+ * - 12 the belly's left end, 13-14 the bottom-left corner, 15-16-17 the left slab,
+ * - 18-19 the top-left corner, 20-21 the roof's left half.
+ *
+ * Three samples on each flat run and two on each corner radius: a slab side is a
+ * straight vertical run, and no amount of sampling can round it off.
+ */
+export function fuselageRingPoints(section: FuselageSection): { y: number; z: number }[] {
+  const { top, bottom } = section;
+  const halfWidth = section.halfWidth;
+  const cornerRadius = Math.min(section.corner, halfWidth * 0.9, ((top - bottom) * 0.9) / 2);
+  const slabTop = top - cornerRadius;
+  const slabBottom = bottom + cornerRadius;
+  const roofFlat = halfWidth - cornerRadius;
+  const bellyFlat = halfWidth - cornerRadius;
+
+  const right: { y: number; z: number }[] = [];
+  const push = (y: number, z: number): void => {
+    right.push({ y, z });
+  };
+  // 0-2: the roof, from its centre out to its right-hand end.
+  push(top, 0);
+  push(top, roofFlat / 2);
+  push(top, roofFlat);
+  // 3-4: the top-right corner, 60 and 30 degrees.
+  for (const degrees of [60, 30]) {
+    const angle = (degrees * Math.PI) / 180;
+    push(slabTop + cornerRadius * Math.sin(angle), halfWidth - cornerRadius + cornerRadius * Math.cos(angle));
+  }
+  // 5-7: the right slab, top to bottom.
+  push(slabTop, halfWidth);
+  push((slabTop + slabBottom) / 2, halfWidth);
+  push(slabBottom, halfWidth);
+  // 8-9: the bottom-right corner, -30 and -60 degrees.
+  for (const degrees of [-30, -60]) {
+    const angle = (degrees * Math.PI) / 180;
+    push(slabBottom + cornerRadius * Math.sin(angle), halfWidth - cornerRadius + cornerRadius * Math.cos(angle));
+  }
+  // 10-11: the belly, its right-hand end and its centre.
+  push(bottom, bellyFlat);
+  push(bottom, 0);
+
+  // The left half: the right half mirrored and reversed, without the two axis points.
+  const left = right
+    .slice(1)
+    .reverse()
+    .map((point) => ({ y: point.y, z: -point.z }));
+  return [...right, ...left];
+}
+
+/** The top of the fuselage at a local x: where the fin's root and the fillet sit. */
+export function fuselageTopAt(frame: FuselageFrame, x: number): number {
+  return fuselageShapeAt(frame, (frame.noseX - x) / frame.length).top;
+}
+
+/** The bottom of the fuselage at a local x: the belly line that sweeps up aft. */
+export function fuselageBottomAt(frame: FuselageFrame, x: number): number {
+  return fuselageShapeAt(frame, (frame.noseX - x) / frame.length).bottom;
+}
+
+/**
+ * How far a point is from the fuselage's skin at its own station, in metres:
+ * negative inside, positive outside, zero on the surface.
+ *
+ * The exact distance to a rounded rectangle, so "every part that hangs off the
+ * fuselage is on its skin" is a number a test can compare with a tolerance instead
+ * of an adjective.
+ */
+export function fuselageClearance(
+  frame: FuselageFrame,
+  point: { x: number; y: number; z: number },
+): number {
+  const section = fuselageShapeAt(frame, (frame.noseX - point.x) / frame.length);
+  const centreY = (section.top + section.bottom) / 2;
+  const halfHeight = (section.top - section.bottom) / 2;
+  const cornerRadius = Math.min(section.corner, section.halfWidth * 0.9, halfHeight * 0.9);
+  const dy = Math.abs(point.y - centreY) - (halfHeight - cornerRadius);
+  const dz = Math.abs(point.z) - (section.halfWidth - cornerRadius);
+  const outside = Math.hypot(Math.max(dy, 0), Math.max(dz, 0));
+  const inside = Math.min(Math.max(dy, dz), 0);
+  return outside + inside - cornerRadius;
+}
+
+/** A section's ring point, pushed out or pulled in from the section's centre. */
+function scaledPoint(
+  section: FuselageSection,
+  point: { y: number; z: number },
+  scale: number,
+): { y: number; z: number } {
+  const centreY = (section.top + section.bottom) / 2;
+  return { y: centreY + (point.y - centreY) * scale, z: point.z * scale };
+}
+
+/** One station of a panel's planform: where its leading edge is, and its chord. */
+export interface PanelPlanform {
+  readonly leadingX: number;
+  readonly chord: number;
+}
+
+/**
+ * A tapered panel's planform at an absolute spanwise station.
+ *
+ * The taper is linear to `panelRoundStart`, where the chord is the published tip
+ * chord, and the last stretch is the **corner**: the leading edge moves aft and the
+ * trailing edge forward along a circular arc, so the tip is squared with softly
+ * rounded corners rather than elliptical. That is what the owner's photographs show
+ * (`Reference/Tres cuartos - superior.jpg`), and a corner radius of
+ * `TIP_CORNER_TO_TIP_CHORD` of the tip chord is small enough to read as a radius and
+ * large enough to have vertices.
+ */
+export function panelPlanformAt(panel: PanelDimensions, absZ: number): PanelPlanform {
+  const cornerStart = panelRoundStart(panel);
+  const corner = panel.span / 2 - cornerStart;
+  if (absZ <= cornerStart) {
+    return {
+      leadingX: panel.leadingEdgeX,
+      chord: panel.rootChord + (panel.tipChord - panel.rootChord) * (absZ / cornerStart),
+    };
+  }
+  const u = Math.min(1, (absZ - cornerStart) / corner);
+  const inset = corner * (1 - Math.sqrt(Math.max(0, 1 - u * u)));
+  return { leadingX: panel.leadingEdgeX - inset, chord: panel.tipChord - 2 * inset };
+}
+
+/** The chord of a tapered panel at an absolute spanwise station, tip corner included. */
+export function panelChordAt(panel: PanelDimensions, absZ: number): number {
+  return panelPlanformAt(panel, absZ).chord;
+}
+
+/** The section thickness of a tapered panel at an absolute spanwise station. */
+function panelThicknessAt(panel: PanelDimensions, absZ: number): number {
+  const meanPanelChord = (panel.rootChord + panel.tipChord) / 2;
+  return panel.thickness * (panelChordAt(panel, absZ) / meanPanelChord);
+}
+
+/** Where a panel's tip corner begins, in metres from the centreline. */
+function panelRoundStart(panel: PanelDimensions): number {
+  return panel.span / 2 - panel.tipChord * TIP_CORNER_TO_TIP_CHORD;
 }
 
 /**
@@ -226,7 +946,7 @@ export interface AirframeDimensions {
  * here: the published length wins over the estimated tail arm.
  */
 export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
-  const { geometry, gear, prop, mass } = aircraft;
+  const { geometry, gear, prop, mass, control, derivatives } = aircraft;
   const chord = meanChord(aircraft);
 
   const fuselageWidth = prop.diameter * FUSELAGE_WIDTH_TO_PROP_DIAMETER;
@@ -234,19 +954,85 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
 
   const wingRootChord = (2 * chord) / (1 + WING_TAPER_RATIO);
   const wingTipChord = wingRootChord * WING_TAPER_RATIO;
+  const wingThickness = chord * WING_THICKNESS_TO_CHORD;
+  const propellerRadius = prop.diameter / 2;
+  const wingLeadingEdgeX = mass.cgFromLeadingEdge.nominal;
+
+  // The visible airframe is anchored on the selected table's station for the wing's leading edge —
+  // the roof's front, where the windshield ends — and the published CG-to-leading-edge relationship
+  // then fixes where the spinner sits relative to the CG.
+  // (The other reading — a CG 0.400 m behind the spinner — *adds* the 0.055 m instead of
+  // subtracting it, and would put the CG ahead of the wing's leading edge: a 0 %-MAC CG.)
+  // The layout in use: the wing's leading edge at its own fraction, and the cabin's stations round it.
+  const layout = CABIN_LAYOUTS[CABIN_LAYOUT];
+  const noseX = wingLeadingEdgeX + layout.wingLeadingEdge * geometry.overallLength;
+  const roofLength = layout.roofIsChord
+    ? chord
+    : (layout.roofRear - layout.roofFront) * geometry.overallLength;
+  const tailX = noseX - geometry.overallLength;
+  // The propeller disc sits one spinner cone behind the spinner's tip.
+  const propellerStationX = noseX - propellerRadius * SPINNER_LENGTH_TO_PROP_RADIUS;
+
+  // The cabin greenhouse on the deck, and the wing standing behind its rear ramp: the stack
+  // is fuselage deck -> raised cabin -> wing, one continuous structure.
+  const cabinFrontX = noseX - layout.frontRamp * geometry.overallLength;
+  const cabinRearX = noseX - layout.rearRamp * geometry.overallLength;
+  const cabinLength = cabinFrontX - cabinRearX;
+  const cabinStationX = cabinFrontX - cabinLength / 2;
+  const deckSection = fuselageShapeAt(
+    { fuselageWidth, fuselageHeight, noseX, length: geometry.overallLength },
+    (noseX - cabinStationX) / geometry.overallLength,
+  );
+  const cabinHeight = fuselageHeight * CABIN_RISE_TO_FUSELAGE_DEPTH;
+  // The cabin's wall is the fuselage's wall: the same half width and the same corner
+  // family, a millimetre inboard so the two surfaces cannot z-fight.
+  const cabinHalfWidth = deckSection.halfWidth * CABIN_WIDTH_TO_FUSELAGE_WIDTH;
+  const cabinCorner = deckSection.corner;
+  const frontX = cabinFrontX;
+  const rearX = cabinRearX;
+  const roofFrontX = noseX - layout.roofFront * geometry.overallLength;
+  const roofRearX = roofFrontX - roofLength;
+  const frontRun = frontX - roofFrontX;
+  const rearRun = roofRearX - rearX;
+  const cabin: CabinDimensions = {
+    stationX: cabinStationX,
+    length: cabinLength,
+    deckY: deckSection.top,
+    roofY: deckSection.top + cabinHeight,
+    height: cabinHeight,
+    halfWidth: cabinHalfWidth,
+    roofHalfWidth: cabinHalfWidth - cabinCorner,
+    corner: cabinCorner,
+    sillY: deckSection.top + cabinHeight * CABIN_SILL_TO_HEIGHT,
+    frontX,
+    rearX,
+    roofRearX,
+    roofFrontX,
+    roofLength: roofFrontX - roofRearX,
+    frontRun,
+    rearRun,
+  };
+
+  // The cabin's roof *is* the wing's top surface: the wing fairings out of the cabin, so its
+  // highest point and the cabin's highest point are one level and there is no pedestal. The
+  // wing's mid-plane therefore sits its own half thickness below that roof.
+  const wingRootThickness = wingThickness * (wingRootChord / ((wingRootChord + wingTipChord) / 2));
+  // The cabin's highest point is the wing's highest point, and with dihedral the wing's highest
+  // point is at its *tip*: so the cabin's roof is set to the tip's top skin and the wing's
+  // mid-plane sits below it by the tip's rise plus half the section's thickness. The root is
+  // then inside the cabin's volume, which is what "the wing fairings out of the roof" means.
+  const wingTopAboveMidPlane =
+    Math.tan(WING_DIHEDRAL_RAD) * (geometry.wingspan / 2) +
+    airfoilLowestHalfThickness(wingRootThickness);
   const wing: PanelDimensions = {
     span: geometry.wingspan,
     rootChord: wingRootChord,
     tipChord: wingTipChord,
     area: (geometry.wingspan * (wingRootChord + wingTipChord)) / 2,
-    thickness: chord * WING_THICKNESS_TO_CHORD,
-    leadingEdgeX: mass.cgFromLeadingEdge.nominal,
-    midPlaneY: fuselageHeight / 2,
+    thickness: wingThickness,
+    leadingEdgeX: wingLeadingEdgeX,
+    midPlaneY: cabin.roofY - wingTopAboveMidPlane,
   };
-
-  const propellerRadius = prop.diameter / 2;
-  const noseX = gear.noseWheelArmAheadOfCg + propellerRadius * SPINNER_LENGTH_TO_PROP_RADIUS;
-  const tailX = noseX - geometry.overallLength;
 
   const tailplaneMeanChord = geometry.horizontalTailArea / geometry.horizontalTailSpan;
   const tailplaneRootChord = (2 * tailplaneMeanChord) / (1 + TAILPLANE_TAPER_RATIO);
@@ -272,7 +1058,10 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     area: (finHeight * (finRootChord + finRootChord * FIN_TAPER_RATIO)) / 2,
     thickness: finMeanChord * FIN_THICKNESS_TO_CHORD,
     leadingEdgeX: tailX + finRootChord,
-    baseY: fuselageHeight / 2,
+    // The fin's plate starts at the *bottom* of the tail section, so its root is
+    // buried in the tail cone instead of hanging in the air, and its visible height
+    // is the whole published fin height.
+    baseY: (fuselageHeight / 2) * (FUSELAGE_STATIONS[FUSELAGE_STATIONS.length - 1] as FuselageStation).bottom,
   };
 
   const propeller: PropellerDimensions = {
@@ -292,7 +1081,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
       prop.pitch,
       2 * Math.PI * PROP_BLADE_INCIDENCE_RADIUS_FRACTION * propellerRadius,
     ),
-    stationX: gear.noseWheelArmAheadOfCg,
+    stationX: propellerStationX,
   };
 
   const gearDimensions: GearDimensions = {
@@ -305,14 +1094,93 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     axleY: -gear.axleHeightBelowCg,
   };
 
-  const canopyHeight = fuselageHeight * CANOPY_HEIGHT_TO_FUSELAGE_HEIGHT;
+  // The cockpit camera's eye reads the greenhouse: the same station, length, height and
+  // centre, so the camera and the geometry cannot disagree about where the cabin is.
+  const canopyHeight = cabin.height;
   const canopy: CanopyDimensions = {
-    stationX: wing.leadingEdgeX + chord * CANOPY_STATION_TO_WING_CHORD,
-    length: chord * CANOPY_LENGTH_TO_WING_CHORD,
-    width: fuselageWidth * CANOPY_WIDTH_TO_FUSELAGE_WIDTH,
+    stationX: cabin.stationX,
+    length: cabin.length,
+    width: cabin.halfWidth * 2,
     height: canopyHeight,
-    centreY: fuselageHeight / 2 - canopyHeight * 0.3,
+    centreY: cabin.deckY + canopyHeight / 2,
   };
+
+  // The ailerons start where the data's aileron span fraction says and end where
+  // the wing starts to round off; the hinge is a straight line, because a control
+  // surface is one rigid part.
+  const aileronInnerZ = (geometry.wingspan / 2) * (1 - derivatives.aileronSpanFraction);
+  const aileronOuterZ = panelRoundStart(wing);
+  const aileronChord = control.controlSurfaceChordM.aileron;
+  const aileronFixedChord = panelChordAt(wing, aileronInnerZ) - aileronChord;
+  const aileron: AileronDimensions = {
+    chord: aileronChord,
+    hingeX: wing.leadingEdgeX - aileronFixedChord,
+    fixedChord: aileronFixedChord,
+    chordFraction: aileronChord / panelChordAt(wing, aileronInnerZ),
+    innerZ: aileronInnerZ,
+    outerZ: aileronOuterZ,
+  };
+
+  // The elevator is one part across both halves of the tailplane, so its hinge is a
+  // straight line too, and the chord it takes is the data's chord at the root.
+  const elevatorChord = control.controlSurfaceChordM.elevator;
+  const elevatorFixedChord = tailplane.rootChord - elevatorChord;
+  const elevator: SurfaceDimensions = {
+    chord: elevatorChord,
+    hingeX: tailplane.leadingEdgeX - elevatorFixedChord,
+    fixedChord: elevatorFixedChord,
+    chordFraction: elevatorChord / tailplane.rootChord,
+  };
+
+  // The rudder hinges on a raked line (a vertically hinged tapered surface cannot
+  // keep a straight trailing edge), and its chord is a share of the fin's, so it
+  // tapers with the fin instead of vanishing at the tip.
+  const rudderChordFraction = Math.min(
+    CONTROL_SURFACE_CHORD_MAX_FRACTION,
+    control.controlSurfaceChordM.rudder / finMeanChord,
+  );
+  const rudder: SurfaceDimensions = {
+    chord: control.controlSurfaceChordM.rudder,
+    // The hinge at the fin's root: the data chord, clamped to the share above.
+    hingeX: fin.leadingEdgeX - finRootChord * (1 - rudderChordFraction),
+    fixedChord: finRootChord * (1 - rudderChordFraction),
+    chordFraction: rudderChordFraction,
+  };
+
+
+  // The wing struts: a pair per side from the lower fuselage to one point under
+  // the wing, as the photographs show them.
+  const strutTipZ = (geometry.wingspan / 2) * WING_STRUT_STATION_TO_HALF_SPAN;
+  const strutTipX = wing.leadingEdgeX - wing.rootChord * 0.3;
+  const strutTipY = panelUndersideY(wing, strutTipZ, true);
+  const strutRootX = wing.rootChord * WING_STRUT_ROOT_SEPARATION_TO_ROOT_CHORD;
+  const struts: StrutDimensions[] = [];
+  for (const side of [-1, 1]) {
+    for (const offset of [1, -1]) {
+      struts.push({
+        // On the flat slab side, where the real brace's fitting is bolted.
+        root: {
+          x: strutTipX + offset * strutRootX,
+          y: -fuselageHeight * 0.2,
+          z: side * (fuselageWidth / 2),
+        },
+        tip: { x: strutTipX, y: strutTipY, z: side * strutTipZ },
+      });
+    }
+  }
+
+  const lightRadius = gear.wheelRadius * NAV_LIGHT_RADIUS_TO_WHEEL_RADIUS;
+  const tipZ = geometry.wingspan / 2 - lightRadius;
+  const tipY = wing.midPlaneY + Math.tan(WING_DIHEDRAL_RAD) * tipZ;
+  const tipX = wing.leadingEdgeX - panelChordAt(wing, tipZ) * 0.4;
+  const finTopY = fin.baseY + fin.height;
+  const navLights: readonly NavLightDimensions[] = [
+    { name: 'left', x: tipX, y: tipY, z: -tipZ, radius: lightRadius },
+    { name: 'right', x: tipX, y: tipY, z: tipZ, radius: lightRadius },
+    // The tail light sits on the fin's trailing edge, not on the rudder: the lens
+    // and its wire stay with the airframe while the rudder swings.
+    { name: 'tail', x: tailX + lightRadius, y: finTopY - lightRadius * 2.5, z: 0, radius: lightRadius },
+  ];
 
   return {
     length: geometry.overallLength,
@@ -326,6 +1194,12 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     propeller,
     gear: gearDimensions,
     canopy,
+    aileron,
+    elevator,
+    rudder,
+    navLights,
+    struts,
+    cabin,
     restHeight: gear.axleHeightBelowCg + gear.wheelRadius,
   };
 }
@@ -349,7 +1223,7 @@ function finish(positions: readonly number[]): BufferGeometry {
  * Winding is derived rather than hand-written: a hand-written index list is how a
  * mesh ends up with one black face that nobody notices until the sun happens to be
  * behind the camera. Deriving it from the centroid of the solid cannot be wrong
- * for the convex hexahedra and the tube rings this file builds.
+ * for the convex volumes and the tube rings this file builds.
  */
 function pushTriangle(
   positions: number[],
@@ -380,6 +1254,73 @@ function pushQuad(
   pushTriangle(positions, a, c, d, inside);
 }
 
+/** The centre of a ring of points. */
+function centroid(points: readonly Vector3[]): Vector3 {
+  const centre = new Vector3();
+  for (const point of points) {
+    centre.add(point);
+  }
+  return centre.multiplyScalar(1 / points.length);
+}
+
+/**
+ * Loft a series of closed rings into a tube, optionally capping the ends with a
+ * fan from each ring's centre.
+ */
+function loftClosed(loops: readonly (readonly Vector3[])[], capEnds: boolean): number[] {
+  const positions: number[] = [];
+  const centres = loops.map((loop) => centroid(loop));
+
+  for (let index = 0; index < loops.length - 1; index += 1) {
+    const current = loops[index] as readonly Vector3[];
+    const next = loops[index + 1] as readonly Vector3[];
+    const inside = (centres[index] as Vector3)
+      .clone()
+      .add(centres[index + 1] as Vector3)
+      .multiplyScalar(0.5);
+    for (let side = 0; side < current.length; side += 1) {
+      const following = (side + 1) % current.length;
+      pushQuad(
+        positions,
+        current[side] as Vector3,
+        next[side] as Vector3,
+        next[following] as Vector3,
+        current[following] as Vector3,
+        inside,
+      );
+    }
+  }
+
+  if (capEnds) {
+    const first = loops[0] as readonly Vector3[];
+    const firstInside = centres[1] as Vector3;
+    const firstCentre = centres[0] as Vector3;
+    for (let side = 0; side < first.length; side += 1) {
+      pushTriangle(
+        positions,
+        firstCentre,
+        first[side] as Vector3,
+        first[(side + 1) % first.length] as Vector3,
+        firstInside,
+      );
+    }
+    const last = loops[loops.length - 1] as readonly Vector3[];
+    const lastInside = centres[centres.length - 2] as Vector3;
+    const lastCentre = centres[centres.length - 1] as Vector3;
+    for (let side = 0; side < last.length; side += 1) {
+      pushTriangle(
+        positions,
+        lastCentre,
+        last[side] as Vector3,
+        last[(side + 1) % last.length] as Vector3,
+        lastInside,
+      );
+    }
+  }
+
+  return positions;
+}
+
 /** The six faces of a hexahedron whose corners are the eight handed in. */
 const HULL_FACES: readonly (readonly [number, number, number, number])[] = [
   [0, 4, 5, 1], // top
@@ -396,11 +1337,7 @@ const HULL_FACES: readonly (readonly [number, number, number, number])[] = [
  * leading-edge bottom, then the same four at the tip.
  */
 function hullGeometry(corners: readonly Vector3[]): BufferGeometry {
-  const inside = new Vector3();
-  for (const corner of corners) {
-    inside.add(corner);
-  }
-  inside.multiplyScalar(1 / corners.length);
+  const inside = centroid(corners);
 
   const positions: number[] = [];
   for (const [a, b, c, d] of HULL_FACES) {
@@ -416,6 +1353,41 @@ function hullGeometry(corners: readonly Vector3[]): BufferGeometry {
   return finish(positions);
 }
 
+/** The palette's colours in three's working space, allocated once. */
+const TINT_RED = new Color(LIVERY.red);
+const TINT_WHITE = new Color(LIVERY.white);
+const TINT_SPINNER = new Color(LIVERY.spinner);
+
+/**
+ * Give a geometry per-vertex colours.
+ *
+ * This is how a text-only repository paints two tones on one surface: the owner's
+ * photographs show a red upper airframe and white beneath the belt line, and a
+ * texture at that boundary would be a binary asset. Flat materials, vertex colours
+ * and geometry only — the rule from S1 of the first render slice.
+ */
+function tinted(
+  geometry: BufferGeometry,
+  tintAt: (x: number, y: number, z: number) => Color,
+): BufferGeometry {
+  const positions = geometry.getAttribute('position');
+  const colours: number[] = [];
+  for (let index = 0; index < positions.count; index += 1) {
+    const colour = tintAt(positions.getX(index), positions.getY(index), positions.getZ(index));
+    colours.push(colour.r, colour.g, colour.b);
+  }
+  geometry.setAttribute('color', new Float32BufferAttribute(colours, 3));
+  return geometry;
+}
+
+/** Red above a surface's mid-plane, white below: the photographs' two-tone. */
+function tintLiftingSurface(
+  geometry: BufferGeometry,
+  midAt: (x: number, z: number) => number,
+): BufferGeometry {
+  return tinted(geometry, (x, y, z) => (y >= midAt(x, z) - 1e-9 ? TINT_RED : TINT_WHITE));
+}
+
 /** Concatenate position-only geometries; the normals are recomputed after. */
 function mergePositions(geometries: readonly BufferGeometry[]): BufferGeometry {
   const positions: number[] = [];
@@ -429,256 +1401,1528 @@ function mergePositions(geometries: readonly BufferGeometry[]): BufferGeometry {
   return finish(positions);
 }
 
-/** One half of a horizontal panel, from the centreline out to one tip. */
-function panelHalf(dimensions: PanelDimensions, side: 1 | -1): BufferGeometry {
-  const halfThickness = dimensions.thickness / 2;
-  const y = dimensions.midPlaneY;
-  const leading = dimensions.leadingEdgeX;
-  const tipZ = side * (dimensions.span / 2);
-  return hullGeometry([
-    new Vector3(leading, y + halfThickness, 0),
-    new Vector3(leading - dimensions.rootChord, y + halfThickness, 0),
-    new Vector3(leading - dimensions.rootChord, y - halfThickness, 0),
-    new Vector3(leading, y - halfThickness, 0),
-    new Vector3(leading, y + halfThickness, tipZ),
-    new Vector3(leading - dimensions.tipChord, y + halfThickness, tipZ),
-    new Vector3(leading - dimensions.tipChord, y - halfThickness, tipZ),
-    new Vector3(leading, y - halfThickness, tipZ),
-  ]);
+/** Chordwise stations of a lofted section, 0 = leading edge, 1 = trailing edge. */
+const CHORDWISE = [0, 0.2, 0.45, 0.7, 0.9, 1] as const;
+
+/** A symmetric NACA four-digit thickness distribution, normalised so the peak is 1. */
+function airfoilShape(u: number): number {
+  if (u <= 0 || u >= 1) {
+    return 0;
+  }
+  const root = Math.sqrt(u);
+  return 0.2969 * root - 0.126 * u - 0.3516 * u * u + 0.2843 * u ** 3 - 0.1015 * u ** 4;
 }
 
-/** A flat, tapered lifting surface: two halves, unswept, no dihedral. */
-function horizontalPanelGeometry(dimensions: PanelDimensions): BufferGeometry {
-  return mergePositions([panelHalf(dimensions, 1), panelHalf(dimensions, -1)]);
+/** Half thickness of a section at a chordwise fraction, for a given full thickness. */
+function airfoilHalfThickness(u: number, thickness: number): number {
+  // The classic NACA formula peaks at a tenth of the polynomial's scale, so
+  // 5 * thickness * shape is a section whose maximum total thickness is `thickness`.
+  return 5 * thickness * airfoilShape(u);
+}
+
+/**
+ * The lowest point of a lofted section's skin, which is the largest half thickness
+ * over the chordwise samples the loft actually draws — not half the nominal
+ * thickness, which the NACA polynomial never quite reaches at a sampled station.
+ * A strut, a saddle or a hinge fitting placed against "half the thickness" would
+ * float a fraction of a millimetre off the surface.
+ */
+function airfoilLowestHalfThickness(thickness: number): number {
+  let lowest = 0;
+  for (const u of CHORDWISE) {
+    lowest = Math.max(lowest, airfoilShape(u));
+  }
+  return 5 * thickness * lowest;
+}
+
+/** One closed section outline, leading edge first along the upper surface. */
+function sectionOutline(spec: {
+  /** Local x at the section's chordwise zero. */
+  leadingX: number;
+  chord: number;
+  thickness: number;
+  /** Chordwise fraction the section starts and ends at: 0 and 1 for a full panel. */
+  u0: number;
+  u1: number;
+  y: number;
+  z: number;
+}): Vector3[] {
+  const { leadingX, chord, thickness, u0, u1, y, z } = spec;
+  const points: Vector3[] = [];
+  for (const fraction of CHORDWISE) {
+    const u = u0 + (u1 - u0) * fraction;
+    points.push(new Vector3(leadingX - u * chord, y + airfoilHalfThickness(u, thickness), z));
+  }
+  for (let index = CHORDWISE.length - 2; index >= 1; index -= 1) {
+    const u = u0 + (u1 - u0) * (CHORDWISE[index] as number);
+    points.push(new Vector3(leadingX - u * chord, y - airfoilHalfThickness(u, thickness), z));
+  }
+  return points;
+}
+
+/** Where the wing's mid-plane is at an absolute spanwise station. */
+function wingMidPlaneY(absZ: number, midPlaneY: number): number {
+  return midPlaneY + Math.tan(WING_DIHEDRAL_RAD) * absZ;
+}
+
+/** A lifting surface's lower side at an absolute spanwise station. */
+function panelUndersideY(panel: PanelDimensions, absZ: number, dihedral: boolean): number {
+  const midPlane = dihedral ? wingMidPlaneY(absZ, panel.midPlaneY) : panel.midPlaneY;
+  return midPlane - airfoilLowestHalfThickness(panelThicknessAt(panel, absZ));
+}
+
+/** One station of a lofted panel: where it is in the span, and what it covers. */
+interface PanelStation {
+  readonly z: number;
+  readonly u0: number;
+  readonly u1: number;
+}
+
+/** The loops of a tapered horizontal panel, per side, with an optional notch. */
+function panelLoops(
+  panel: PanelDimensions,
+  stations: readonly PanelStation[],
+  dihedral: boolean,
+): Vector3[][] {
+  return stations.map((station) => {
+    const absZ = Math.abs(station.z);
+    const planform = panelPlanformAt(panel, absZ);
+    return sectionOutline({
+      leadingX: planform.leadingX,
+      chord: planform.chord,
+      thickness: panelThicknessAt(panel, absZ),
+      u0: station.u0,
+      u1: station.u1,
+      y: dihedral ? wingMidPlaneY(absZ, panel.midPlaneY) : panel.midPlaneY,
+      z: station.z,
+    });
+  });
+}
+
+/**
+ * The wing's spanwise stations: root to tip, with a notch where the aileron sits.
+ *
+ * The two stations at the aileron's outer end are deliberate: between a reduced
+ * chord and a full one at the same z the loft builds the wall the aileron's tip
+ * closes against, which is what a real wing's aileron bay looks like.
+ */
+function wingStations(dimensions: AirframeDimensions, side: 1 | -1): PanelStation[] {
+  const wing = dimensions.wing;
+  const semi = wing.span / 2;
+  const inner = dimensions.aileron.innerZ;
+  const outer = dimensions.aileron.outerZ;
+
+  // One complete rectangle plus the ailerons: the panel carries its full chord at every station,
+  // so its trailing edge is one straight line from root to tip. The owner's last round of
+  // corrections: "justo antes de comenzar los alerones se hacen como un corte que va hacia
+  // arriba del ala … debe continuar junto a los alerones, es un rectángulo completo más los
+  // alerones". The ailerons are separate surfaces laid on that trailing edge, a fraction of a
+  // millimetre proud of it.
+  const stations: PanelStation[] = [];
+  for (const absZ of [0, semi * 0.2, semi * 0.4, inner]) {
+    stations.push({ z: side * absZ, u0: 0, u1: 1 });
+  }
+  for (const fraction of [0.25, 0.5, 0.75]) {
+    const absZ = inner + (outer - inner) * fraction;
+    stations.push({ z: side * absZ, u0: 0, u1: 1 });
+  }
+  stations.push({ z: side * outer, u0: 0, u1: 1 });
+  // The squared tip's corner: the arc of `panelPlanformAt` sampled twice, then the
+  // straight tip itself.
+  for (const fraction of [0.45, 0.8]) {
+    stations.push({ z: side * (outer + (semi - outer) * fraction), u0: 0, u1: 1 });
+  }
+  stations.push({ z: side * semi, u0: 0, u1: 1 });
+  return stations;
 }
 
 /**
  * The wing.
  *
- * **No dihedral**, deliberately. The data file has no dihedral angle, and the
- * `clBetaPerRad = -0.09` in its lateral group is a *coefficient*, not a
- * measurement of the V: deriving an angle from it would invent a geometry that
- * the physics does not read, which is exactly the second source of truth this
- * project refuses. A flat high wing is what the data supports.
+ * Dihedral is applied as a shear, so the model's projected span stays exactly the
+ * published wingspan; see `WING_DIHEDRAL_RAD`. Each half is lofted separately, so
+ * the two-piece wing keeps the seam it has on the real model.
  */
 export function wingGeometry(dimensions: AirframeDimensions): BufferGeometry {
-  return horizontalPanelGeometry(dimensions.wing);
+  const halves = [1, -1].map((side) =>
+    finish(loftClosed(panelLoops(dimensions.wing, wingStations(dimensions, side as 1 | -1), true), true)),
+  );
+  // Red on top, white underneath (`Tres cuartos - superior.jpg` shows the red upper
+  // surface; the underside view shows the pale one).
+  return tintLiftingSurface(mergePositions(halves), (x, z) =>
+    wingMidPlaneY(Math.abs(z), dimensions.wing.midPlaneY),
+  );
 }
 
-/** The tailplane. */
+/** The tailplane: the same loft, flat, its trailing edge at the tail tip. */
 export function tailplaneGeometry(dimensions: AirframeDimensions): BufferGeometry {
-  return horizontalPanelGeometry(dimensions.tailplane);
+  const panel = dimensions.tailplane;
+  const semi = panel.span / 2;
+  const outer = panelRoundStart(panel);
+  const fixedChord = dimensions.elevator.fixedChord;
+  const coverage = (absZ: number): number => Math.min(1, fixedChord / panelChordAt(panel, absZ));
+
+  const right: PanelStation[] = [];
+  for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+    const absZ = outer * fraction;
+    right.push({ z: absZ, u0: 0, u1: coverage(absZ) });
+  }
+  // The second station at the same z closes the elevator bay: full chord from here
+  // out, so the loft builds the wall the elevator's tip fairs into.
+  right.push({ z: outer, u0: 0, u1: 1 });
+  for (const fraction of [0.45, 0.8, 1]) {
+    right.push({ z: outer + (semi - outer) * fraction, u0: 0, u1: 1 });
+  }
+  const left: PanelStation[] = [...right]
+    .map((station) => ({ ...station, z: -station.z }))
+    .reverse();
+
+  return tintLiftingSurface(
+    mergePositions([
+      finish(loftClosed(panelLoops(panel, right, false), true)),
+      finish(loftClosed(panelLoops(panel, left, false), true)),
+    ]),
+    () => panel.midPlaneY,
+  );
 }
 
-/** The fin: the same tapered panel, standing up, its root on the fuselage top. */
-export function finGeometry(dimensions: AirframeDimensions): BufferGeometry {
-  const { fin } = dimensions;
-  const halfThickness = fin.thickness / 2;
-  const leading = fin.leadingEdgeX;
-  const base = fin.baseY;
-  const top = fin.baseY + fin.height;
-  return hullGeometry([
-    new Vector3(leading, base, halfThickness),
-    new Vector3(leading - fin.rootChord, base, halfThickness),
-    new Vector3(leading - fin.rootChord, base, -halfThickness),
-    new Vector3(leading, base, -halfThickness),
-    new Vector3(leading, top, halfThickness),
-    new Vector3(leading - fin.tipChord, top, halfThickness),
-    new Vector3(leading - fin.tipChord, top, -halfThickness),
-    new Vector3(leading, top, -halfThickness),
-  ]);
+/* -------------------------------------------------------------------------- */
+/* Hinged surfaces                                                             */
+/* -------------------------------------------------------------------------- */
+
+/** A part that swings about a hinge: its geometry, and where the hinge is. */
+export interface HingedGeometry {
+  readonly geometry: BufferGeometry;
+  /** A point on the hinge line, in the airframe's local axes. */
+  readonly origin: Vector3;
+  /** The rotation carrying the hinge-local axes into the airframe's. */
+  readonly orientation: Quaternion;
 }
-
-/** The fuselage's cross-section profile, as fractions of its width and height. */
-const FUSELAGE_PROFILE: readonly { t: number; halfWidth: number; halfHeight: number }[] = [
-  { t: 0.045, halfWidth: 0.55, halfHeight: 0.55 },
-  { t: 0.16, halfWidth: 0.9, halfHeight: 0.9 },
-  { t: 0.38, halfWidth: 1.0, halfHeight: 1.0 },
-  { t: 0.62, halfWidth: 0.92, halfHeight: 0.95 },
-  { t: 0.82, halfWidth: 0.62, halfHeight: 0.66 },
-  { t: 1.0, halfWidth: 0.24, halfHeight: 0.3 },
-];
-
-/** How round the fuselage is: ten sides is smooth at the size it is drawn. */
-const FUSELAGE_SIDES = 10;
 
 /**
- * The fuselage: a tapered, lofted tube from the spinner to the rudder.
+ * Move a set of loops into a hinge frame, where the hinge is the local z (or y)
+ * axis, and return the rotation that puts them back.
+ *
+ * A hinge on a tapered surface is a straight but *swept* line, so the surface is
+ * built in the airframe's axes and then expressed around that line: rotating the
+ * part about its own local axis is then a rotation about the real hinge, with no
+ * translation at the ends. The axis is flipped to the nearer direction so the
+ * placement is the smaller of the two rotations, which keeps the deflection signs
+ * the same on both sides of the aircraft.
+ */
+function hingeFrame(
+  loops: readonly (readonly Vector3[])[],
+  origin: Vector3,
+  axis: Vector3,
+  align: 'z' | 'y',
+): { loops: Vector3[][]; orientation: Quaternion } {
+  const direction = axis.clone().normalize();
+  const dominant = align === 'z' ? direction.z : direction.y;
+  if (dominant < 0) {
+    direction.negate();
+  }
+  const from = align === 'z' ? new Vector3(0, 0, 1) : new Vector3(0, 1, 0);
+  const orientation = new Quaternion().setFromUnitVectors(from, direction);
+  const inverse = orientation.clone().invert();
+  return {
+    loops: loops.map((loop) =>
+      loop.map((point) => point.clone().sub(origin).applyQuaternion(inverse)),
+    ),
+    orientation,
+  };
+}
+
+/** The aileron: the aft slice of one wing outboard, hinged on a straight line. */
+export function aileronGeometry(
+  dimensions: AirframeDimensions,
+  side: 1 | -1,
+): HingedGeometry {
+  const wing = dimensions.wing;
+  const { innerZ, outerZ, fixedChord } = dimensions.aileron;
+  const stations: PanelStation[] = [];
+  for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+    const absZ = innerZ + (outerZ - innerZ) * fraction;
+    const chord = panelChordAt(wing, absZ);
+    // From the hinge to a millimetre past the panel's own trailing edge, and proud of it, so the
+    // surface reads as a separate part laid on a complete wing rather than as a plug in a bay.
+    stations.push({ z: side * absZ, u0: fixedChord / chord, u1: 1 + 0.001 / chord });
+  }
+  const loops = panelLoops(wing, stations, true).map((loop) =>
+    loop.map((point) => {
+      // Thicken the surface by 0.6 mm so it cannot z-fight with the wing under it.
+      const mid = wingMidPlaneY(Math.abs(point.z), wing.midPlaneY);
+      return new Vector3(point.x, mid + (point.y - mid) * 1.06, point.z);
+    }),
+  );
+
+  const hingeAt = (absZ: number): Vector3 =>
+    new Vector3(
+      dimensions.aileron.hingeX,
+      wingMidPlaneY(absZ, wing.midPlaneY),
+      side * absZ,
+    );
+  const origin = hingeAt(innerZ);
+  const axis = hingeAt(outerZ).sub(origin);
+  const framed = hingeFrame(loops, origin, axis, 'z');
+  return {
+    // In the hinge frame the section's mid-plane *is* the hinge line, so the tint is
+    // the same red-over-white as the wing it belongs to.
+    geometry: tintLiftingSurface(finish(loftClosed(framed.loops, true)), () => 0),
+    origin,
+    orientation: framed.orientation,
+  };
+}
+
+/** The elevator: one part across the tail, hinged on a straight line. */
+export function elevatorGeometry(dimensions: AirframeDimensions): HingedGeometry {
+  const panel = dimensions.tailplane;
+  const semi = panel.span / 2;
+  const outer = panelRoundStart(panel);
+  const fixedChord = dimensions.elevator.fixedChord;
+
+  // The elevator stops where the tip starts to round off, like the aileron, so
+  // every one of its stations has a chord left to give it.
+  const stations: PanelStation[] = [];
+  for (const fraction of [0, 0.25, 0.5, 0.75, 1, -0.25, -0.5, -0.75, -1]) {
+    const absZ = outer * fraction;
+    const chord = panelChordAt(panel, Math.abs(absZ));
+    stations.push({ z: absZ, u0: Math.min(1, fixedChord / chord), u1: 1 });
+  }
+  stations.sort((a, b) => a.z - b.z);
+  const loops = panelLoops(panel, stations, false);
+  const origin = new Vector3(dimensions.elevator.hingeX, panel.midPlaneY, 0);
+  const framed = hingeFrame(loops, origin, new Vector3(0, 0, 1), 'z');
+  return {
+    geometry: tintLiftingSurface(finish(loftClosed(framed.loops, true)), () => 0),
+    origin,
+    orientation: framed.orientation,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Vertical surfaces: plates with a rounded, faired outline                    */
+/* -------------------------------------------------------------------------- */
+
+/** The fin's chord at a height fraction `v` of its height. */
+export function finChordAt(fin: FinDimensions, v: number): number {
+  return fin.rootChord + (fin.tipChord - fin.rootChord) * v;
+}
+
+/**
+ * The fin's leading edge at a height fraction.
+ *
+ * `Reference/Tres cuartos lateral.jpg` and `Tres cuartos - superior.jpg` show a
+ * **swept** leading edge on a squared fin, not the vertical one slice 2 drew. The
+ * sweep is exactly the chord the tip loses, which is what keeps the trailing edge —
+ * and so the rudder's hinge — a straight vertical line.
+ */
+export function finLeadingEdgeAt(fin: FinDimensions, v: number): number {
+  return fin.leadingEdgeX - (fin.rootChord - fin.tipChord) * v;
+}
+
+/**
+ * The fin's trailing edge at a height fraction: the published tail tip, at every
+ * height. Written as "leading edge minus chord" rather than as a constant so the
+ * sweep and the taper have to stay in step for it to be vertical.
+ */
+export function finTrailingEdgeAt(fin: FinDimensions, v: number): number {
+  return finLeadingEdgeAt(fin, v) - finChordAt(fin, v);
+}
+
+/** A point on a quarter arc, for the rounded corners and the tip of a plate. */
+function arcPoint(
+  centreX: number,
+  centreY: number,
+  radius: number,
+  fromDegrees: number,
+  toDegrees: number,
+  steps: number,
+): { x: number; y: number }[] {
+  const points: { x: number; y: number }[] = [];
+  for (let step = 0; step <= steps; step += 1) {
+    const angle = ((fromDegrees + ((toDegrees - fromDegrees) * step) / steps) * Math.PI) / 180;
+    points.push({ x: centreX + radius * Math.cos(angle), y: centreY + radius * Math.sin(angle) });
+  }
+  return points;
+}
+
+/** Extrude a closed 2D outline in the x-y plane into a plate of the given thickness. */
+function plateGeometry(
+  outline: readonly { x: number; y: number }[],
+  thickness: number,
+  bevel: number,
+): BufferGeometry {
+  // Consecutive duplicate points (an arc repeated where an edge already ended)
+  // would give the triangulator a zero-length edge to divide by.
+  const points = outline.filter((point, index) => {
+    const previous = outline[index === 0 ? outline.length - 1 : index - 1] as {
+      x: number;
+      y: number;
+    };
+    return Math.hypot(point.x - previous.x, point.y - previous.y) > 1e-6;
+  });
+
+  const shape = new Shape();
+  const first = points[0] as { x: number; y: number };
+  shape.moveTo(first.x, first.y);
+  for (const point of points.slice(1)) {
+    shape.lineTo(point.x, point.y);
+  }
+  shape.closePath();
+
+  const geometry = new ExtrudeGeometry(shape, {
+    depth: Math.max(thickness - 2 * bevel, thickness * 0.2),
+    bevelEnabled: bevel > 0,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    // The bevel widens the mid-depth contour by `bevelSize`, which would make the
+    // plate's silhouette `bevelSize` bigger than the outline it was given; a
+    // negative offset puts the widest contour back on the outline, so the shape a
+    // test measures is the shape this function was handed.
+    bevelOffset: -bevel,
+    bevelSegments: 1,
+    curveSegments: 1,
+  });
+  // ExtrudeGeometry builds from z = -bevelThickness to depth + bevelThickness, so
+  // centring is half the depth — not half the total, which would leave the plate
+  // a bevel proud of its own centreline.
+  geometry.translate(0, 0, -Math.max(thickness - 2 * bevel, thickness * 0.2) / 2);
+  geometry.computeBoundingBox();
+  return geometry;
+}
+
+/**
+ * The fin: a rounded plate with a dorsal fillet, its trailing edge on the rudder's
+ * hinge line.
+ *
+ * `baseY` is the fuselage top at the *aft* end of the tail, and the plate's bottom
+ * edge runs along that line, so the part of the fin below the fuselage surface is
+ * buried instead of hanging in the air — which is what slice 1's tapered fuselage
+ * did to it. The fillet is the fairing that runs forward from the leading edge
+ * along the fuselage top, the way it does on the Cessna the model copies.
+ */
+export function finGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const { fin } = dimensions;
+  const baseY = fin.baseY;
+  const topY = baseY + fin.height;
+  const leading = finLeadingEdgeAt(fin, 0);
+  const leadingTop = finLeadingEdgeAt(fin, 1);
+  const hinge = (v: number): number =>
+    finTrailingEdgeAt(fin, v) + finChordAt(fin, v) * dimensions.rudder.chordFraction;
+  // The tip's rounding has to fit inside the *fixed* part of the fin, not the whole
+  // chord: the rudder owns the aft share.
+  const corner = Math.min((leadingTop - hinge(1)) * 0.4, fin.height * 0.12);
+
+  const filletRun = fin.rootChord * DORSAL_FILLET_RUN_TO_FIN_CHORD;
+  const filletTopY =
+    fuselageTopAt(dimensions, leading) + fin.height * DORSAL_FILLET_RISE_TO_FIN_HEIGHT;
+
+  const outline: { x: number; y: number }[] = [];
+  // Bottom edge, aft to forward, along the line the tail cone rises above.
+  outline.push({ x: hinge(0), y: baseY });
+  outline.push({ x: leading + filletRun, y: baseY });
+  // The dorsal fillet: a ridge that runs forward along the fuselage top and down
+  // to it, instead of a fairing that dives under the surface. The part of the
+  // outline below the fuselage top is buried inside the tail cone.
+  const filletRise = filletTopY - fuselageTopAt(dimensions, leading);
+  for (const distance of [1, 0.85, 0.6, 0.35, 0.15, 0]) {
+    const x = leading + filletRun * distance;
+    outline.push({
+      x,
+      y: fuselageTopAt(dimensions, x) + filletRise * (1 - distance) ** 1.5,
+    });
+  }
+  // Leading edge up, the rounded tip, then the trailing edge back down. A corner
+  // arc's centre sits *inside* the material, so rounding removes the corner
+  // instead of growing a spur forward of the leading edge.
+  outline.push({ x: leadingTop, y: topY - corner });
+  outline.push(...arcPoint(leadingTop - corner, topY - corner, corner, 0, 90, 3));
+  outline.push(...arcPoint(hinge(1) + corner, topY - corner, corner, 90, 180, 3));
+  outline.push({ x: hinge(0.8), y: baseY + fin.height * 0.8 });
+  outline.push({ x: hinge(0.4), y: baseY + fin.height * 0.4 });
+
+  return plateGeometry(outline, fin.thickness, fin.thickness * 0.25);
+}
+
+/**
+ * The rudder: the aft share of the fin, hinged on a raked line and swinging about
+ * its own local +y axis.
+ */
+export function rudderGeometry(dimensions: AirframeDimensions): HingedGeometry {
+  const { fin } = dimensions;
+  const fraction = dimensions.rudder.chordFraction;
+  const baseY = fin.baseY;
+  const topY = baseY + fin.height;
+
+  /** The hinge x at a height fraction, from the fin's own taper. */
+  const hingeAt = (v: number): number => finTrailingEdgeAt(fin, v) + finChordAt(fin, v) * fraction;
+  /** The rudder's trailing edge at a height fraction: the fin's vertical trailing edge. */
+  const trailingAt = (v: number): number => finTrailingEdgeAt(fin, v);
+  const corner = Math.min((hingeAt(1) - trailingAt(1)) * 0.4, fin.height * 0.12);
+
+  const outline: { x: number; y: number }[] = [];
+  outline.push({ x: hingeAt(0), y: baseY });
+  outline.push({ x: trailingAt(0), y: baseY });
+  for (const v of [0.33, 0.66]) {
+    outline.push({ x: trailingAt(v), y: baseY + fin.height * v });
+  }
+  // Rounded aft-top corner, the top edge, then the rounded hinge-top corner.
+  outline.push({ x: trailingAt(1), y: topY - corner });
+  outline.push(...arcPoint(trailingAt(1) + corner, topY - corner, corner, 180, 90, 3));
+  outline.push(...arcPoint(hingeAt(1) - corner, topY - corner, corner, 90, 0, 3));
+  for (const v of [0.66, 0.33]) {
+    outline.push({ x: hingeAt(v), y: baseY + fin.height * v });
+  }
+
+  const plate = plateGeometry(outline, fin.thickness * 0.72, fin.thickness * 0.16);
+  const origin = new Vector3(hingeAt(0), baseY, 0);
+  const axis = new Vector3(hingeAt(1) - hingeAt(0), fin.height, 0);
+  const orientation = new Quaternion().setFromUnitVectors(
+    new Vector3(0, 1, 0),
+    axis.clone().normalize(),
+  );
+  // Express the plate around its own hinge: subtract the hinge's base point, then
+  // turn the raked hinge line onto the local +y axis, so a deflection is a
+  // rotation about the hinge itself and not about a vertical through its root.
+  plate.translate(-origin.x, -origin.y, -origin.z);
+  plate.applyQuaternion(orientation.clone().invert());
+  plate.computeBoundingBox();
+  return { geometry: plate, origin, orientation };
+}
+
+/* -------------------------------------------------------------------------- */
+/* The fuselage, the cabin and the lights                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The fuselage: a lofted, rounded EPO body from the spinner to the rudder.
  *
  * The nose is a point at `noseX` (the spinner cone) and the tail is a flat cap at
  * `tailX`, so the model's own length is exactly the published `overallLength` —
- * the test measures that on the assembled group.
+ * the test measures that on the assembled group. The section is a superellipse, so
+ * the cabin has shoulders instead of being a tube.
  */
 export function fuselageGeometry(dimensions: AirframeDimensions): BufferGeometry {
-  const halfWidth = dimensions.fuselageWidth / 2;
-  const halfHeight = dimensions.fuselageHeight / 2;
-  const rings = FUSELAGE_PROFILE.map((station) => {
+  const rings = FUSELAGE_STATIONS.map((station) => {
+    const section = fuselageShapeAt(dimensions, station.t);
     const x = dimensions.noseX - station.t * dimensions.length;
-    const points: Vector3[] = [];
-    for (let side = 0; side < FUSELAGE_SIDES; side += 1) {
-      const angle = (2 * Math.PI * side) / FUSELAGE_SIDES;
-      points.push(
-        new Vector3(
-          x,
-          halfHeight * station.halfHeight * Math.cos(angle),
-          halfWidth * station.halfWidth * Math.sin(angle),
-        ),
-      );
-    }
-    return { x, points };
+    return fuselageRingPoints(section).map((point) => new Vector3(x, point.y, point.z));
   });
 
+  // One loft through the whole family, closed at the spinner's rounded tip and at the
+  // tail. The step from the spinner's base ring (t = 0.067) to the cowl's face
+  // (t = 0.072) is the blunt forward face the spinner sits in the middle of.
+  const positions = loftClosed(rings, true);
+
+  // Red above the belt line, white below it, and a light spinner ahead of the
+  // propeller disc: `Lateral.jpg` and `Morro.jpg`.
+  return tinted(finish(positions), (x, y) =>
+    x > dimensions.propeller.stationX - 0.001
+      ? TINT_SPINNER
+      : y > 1e-9
+        ? TINT_RED
+        : TINT_WHITE,
+  );
+}
+
+/**
+ * The cabin glazing: the wraparound greenhouse of a Cessna-shaped trainer, built as
+ * a lofted band over the fuselage's own section so it cannot float off it.
+ *
+ * It is a *shell* rather than a bubble: the windshield, the side windows and the
+ * skylight are one transparent surface whose lower edge sits on the fuselage side,
+ * which is what the real cabin looks like from outside. No frame and no glass
+ * texture — the repository is text-only, so the shape and the dark smoke tint do
+ * the work.
+ */
+/** One greenhouse section: a rounded rectangle from the deck up to a local top. */
+function cabinSectionAt(cabin: CabinDimensions, top: number): FuselageSection {
+  return { halfWidth: cabin.halfWidth, top, bottom: cabin.deckY, corner: cabin.corner };
+}
+
+/**
+ * The greenhouse's stations, front to rear, with the local top line: a low front edge
+ * (the windshield's lower frame), the roof, the roof again, and a lower rear edge (the
+ * rear window's slope).
+ */
+function cabinStations(cabin: CabinDimensions): { x: number; top: number }[] {
+  return [
+    // The windshield's base, one steep run up to the roof.
+    { x: cabin.frontX, top: cabin.deckY + cabin.height * 0.16 },
+    { x: cabin.roofFrontX, top: cabin.roofY },
+    // The flat roof, shorter than the cabin's base.
+    { x: cabin.roofRearX, top: cabin.roofY },
+    // The rear transition: two gentler runs down to the deck.
+    { x: cabin.rearX + cabin.rearRun * 0.42, top: cabin.deckY + cabin.height * 0.52 },
+    { x: cabin.rearX, top: cabin.deckY + cabin.height * 0.1 },
+  ];
+}
+
+/**
+ * The greenhouse's own top line at a station, interpolated across `cabinStations` and clamped at
+ * both ends of the cabin.
+ *
+ * The glazing and its frame take their heads from this, not from the front ramp's line extended
+ * past its own top. That was the defect in the round where the side panes ran aft to the wing's
+ * leading edge under the flat roof: the ramp's line, extrapolated past its own top, keeps climbing
+ * instead of flattening, and it put the pane's head 0.1611 m above the CG against a 0.0999 m roof,
+ * i.e. **0.0572 m above the cabin's own crown**, a pane floating out of the body and through the
+ * wing (L21's round). The wing's leading edge is now the roof's front station, so the panes end
+ * there and every head is on the ramp, below the crown; on the ramp itself this interpolates the
+ * same line the ramp always had.
+ */
+function cabinTopAt(cabin: CabinDimensions, x: number): number {
+  const stations = cabinStations(cabin);
+  const front = stations[0] as { x: number; top: number };
+  const rear = stations[stations.length - 1] as { x: number; top: number };
+  if (x >= front.x) {
+    return front.top;
+  }
+  if (x <= rear.x) {
+    return rear.top;
+  }
+  for (let index = 0; index < stations.length - 1; index += 1) {
+    const a = stations[index] as { x: number; top: number };
+    const b = stations[index + 1] as { x: number; top: number };
+    if (x <= a.x && x >= b.x) {
+      const run = Math.max(1e-9, a.x - b.x);
+      return a.top + ((b.top - a.top) * (a.x - x)) / run;
+    }
+  }
+  return front.top;
+}
+
+/**
+ * The cabin greenhouse: a **volume** that rises out of the fuselage's deck.
+ *
+ * The owner: "La cabina no tiene nada de profundidad, está pegada directamente al
+ * fuselaje. Tiene que estar más alta que el fuselaje y tiene que juntarse con las
+ * alas." So this is a closed lofted solid — its own base on the deck's section, its
+ * own shoulders in the foam family's rounded rectangles, its own roof — and the saddle
+ * and the wing stand on that roof. The roof band is dark as every photograph shows;
+ * the pillars between the windows are the upper airframe's red, so the glazing can sit
+ * *in* the sides rather than be painted on the hull.
+ */
+export function cabinGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const { cabin } = dimensions;
+  const rings = cabinStations(cabin).map(({ x, top }) => {
+    const section = cabinSectionAt(cabin, top);
+    return fuselageRingPoints(section).map((point) => new Vector3(x, point.y, point.z));
+  });
+  // The whole greenhouse is the body: "los pilares, el alero y el techo llevan el color
+  // del fuselaje" — the dark belongs to the panes, not to the volume.
+  return tinted(finish(loftClosed(rings, true)), () => TINT_RED);
+}
+
+/**
+ * The glazing: the panes *in* the greenhouse's sides.
+ *
+ * A windshield on the front slope, two side windows a side (split by the mullion) on
+ * the flat sides, and a rear window on the aft slope. They are thin panes a fraction
+ * of a millimetre proud of the cabin's own skin, which is what makes them read as
+ * glass set into the greenhouse rather than as a sticker on the fuselage.
+ */
+export function canopyGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const { cabin, wing } = dimensions;
+  const stations = cabinStations(cabin);
+  const windshieldBase = stations[0] as { x: number; top: number };
+  const roofFront = stations[1] as { x: number; top: number };
+  const zPane = cabin.halfWidth + 0.0006;
+  const zInset = cabin.halfWidth - cabin.corner * 0.5;
+  const sill = cabin.sillY;
+  // With the wing's leading edge at the roof's front station the glass lives on the front
+  // ramp, ahead of the wing: the windshield on the slope and two panes a side on its flanks.
+  const paneFront = cabin.frontX - 0.005;
+  const paneRear = Math.max(wing.leadingEdgeX + 0.004, cabin.rearX);
+  const mullionX = (paneFront + paneRear) / 2;
+  /**
+   * The pane's head at a station: the greenhouse's own top line, 4 mm inside its skin — the ramp
+   * on the windshield's slope, the flat roof over the panes' aft run. Never above the crown.
+   */
+  const paneTop = (x: number): number => cabinTopAt(cabin, x) - 0.004;
   const positions: number[] = [];
-  for (let ring = 0; ring < rings.length - 1; ring += 1) {
-    const current = rings[ring] as (typeof rings)[number];
-    const next = rings[ring + 1] as (typeof rings)[number];
-    const inside = new Vector3((current.x + next.x) / 2, 0, 0);
-    for (let side = 0; side < FUSELAGE_SIDES; side += 1) {
-      const following = (side + 1) % FUSELAGE_SIDES;
-      pushQuad(
-        positions,
-        current.points[side] as Vector3,
-        next.points[side] as Vector3,
-        next.points[following] as Vector3,
-        current.points[following] as Vector3,
-        inside,
+  const quad = (a: Vector3, b: Vector3, c: Vector3, d: Vector3): void => {
+    pushQuad(positions, a, b, c, d, new Vector3(cabin.stationX, cabin.deckY + cabin.height / 2, 0));
+  };
+
+  // The windshield: the front ramp's slope, inside its frame.
+  quad(
+    new Vector3(windshieldBase.x - 0.004, windshieldBase.top + 0.004, zInset),
+    new Vector3(roofFront.x + 0.004, cabin.roofY - 0.005, zInset),
+    new Vector3(roofFront.x + 0.004, cabin.roofY - 0.005, -zInset),
+    new Vector3(windshieldBase.x - 0.004, windshieldBase.top + 0.004, -zInset),
+  );
+  // The side panes: two a side on the ramp's flanks, split by the mullion, their heads on the
+  // ramp's slope so they read as windows in the cabin's side.
+  for (const side of [1, -1] as const) {
+    const z = side * zPane;
+    const runs: [number, number][] = [
+      [paneRear, mullionX - 0.004],
+      [mullionX + 0.004, paneFront],
+    ];
+    for (const [x0, x1] of runs) {
+      if (x1 - x0 < 0.004) {
+        continue;
+      }
+      quad(
+        new Vector3(x0, sill, z),
+        new Vector3(x1, sill, z),
+        new Vector3(x1, paneTop(x1), z),
+        new Vector3(x0, paneTop(x0), z),
       );
     }
   }
-
-  // The spinner: a fan from the point at noseX to the first ring.
-  const first = rings[0] as (typeof rings)[number];
-  const spinnerTip = new Vector3(dimensions.noseX, 0, 0);
-  const spinnerInside = new Vector3(first.x, 0, 0);
-  for (let side = 0; side < FUSELAGE_SIDES; side += 1) {
-    const following = (side + 1) % FUSELAGE_SIDES;
-    pushTriangle(
-      positions,
-      spinnerTip,
-      first.points[side] as Vector3,
-      first.points[following] as Vector3,
-      spinnerInside,
-    );
-  }
-
-  // The tail: a flat cap, so the model is closed and looks solid from behind.
-  const last = rings[rings.length - 1] as (typeof rings)[number];
-  const tailInside = new Vector3(last.x + 0.05, 0, 0);
-  for (let side = 0; side < FUSELAGE_SIDES; side += 1) {
-    const following = (side + 1) % FUSELAGE_SIDES;
-    pushTriangle(
-      positions,
-      new Vector3(last.x, 0, 0),
-      last.points[side] as Vector3,
-      last.points[following] as Vector3,
-      tailInside,
-    );
-  }
-
   return finish(positions);
 }
 
-/** The canopy bubble: an ellipsoid hint at the pilot's station. */
-export function canopyGeometry(dimensions: AirframeDimensions): BufferGeometry {
-  const { canopy } = dimensions;
-  const geometry = new SphereGeometry(1, 20, 14);
-  geometry.scale(canopy.length / 2, canopy.height, canopy.width / 2);
-  geometry.translate(canopy.stationX, canopy.centreY, 0);
+/**
+ * The greenhouse's dark frame: a sill trim along each side, the mullion between the
+ * side windows, the windshield's header and the rear post, and a drip rail across the
+ * flat roof. Thin raised quads on the cabin's own skin, so nothing reads as paint on
+ * the fuselage.
+ */
+export function canopyFrameGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const { cabin, wing } = dimensions;
+  const stations = cabinStations(cabin);
+  const roofFront = stations[1] as { x: number; top: number };
+  const zFrame = cabin.halfWidth + 0.0012;
+  const sill = cabin.sillY;
+  const paneFront = cabin.frontX - 0.005;
+  const paneRear = Math.max(wing.leadingEdgeX + 0.004, cabin.rearX);
+  const mullionX = (paneFront + paneRear) / 2;
+  const positions: number[] = [];
+  const quad = (a: Vector3, b: Vector3, c: Vector3, d: Vector3): void => {
+    pushQuad(positions, a, b, c, d, new Vector3(cabin.stationX, cabin.deckY + cabin.height / 2, 0));
+  };
+  /** A member across the cabin: its two ends take the greenhouse's own top line. */
+  const post = (x: number): void => {
+    for (const side of [1, -1] as const) {
+      const z = side * zFrame;
+      quad(
+        new Vector3(x - 0.004, sill - 0.004, z),
+        new Vector3(x + 0.004, sill - 0.004, z),
+        new Vector3(x + 0.004, cabinTopAt(cabin, x) + 0.002, z),
+        new Vector3(x - 0.004, cabinTopAt(cabin, x) + 0.002, z),
+      );
+    }
+  };
+  /** The sill trim, following the ramp's slope so it cannot sink into the cabin. */
+  for (const side of [1, -1] as const) {
+    const z = side * zFrame;
+    quad(
+      new Vector3(paneRear - 0.004, sill - 0.005, z),
+      new Vector3(paneFront, sill - 0.005, z),
+      new Vector3(paneFront, sill - 0.001, z),
+      new Vector3(paneRear - 0.004, sill - 0.001, z),
+    );
+  }
+  post(paneRear - 0.004);
+  post(mullionX);
+  post(paneFront);
+  // The drip rail along the roof's front edge, where the windshield meets the roof.
+  const zRail = cabin.roofHalfWidth + 0.0012;
+  quad(
+    new Vector3(roofFront.x + 0.004, cabin.roofY + 0.0012, zRail),
+    new Vector3(roofFront.x - 0.004, cabin.roofY + 0.0012, zRail),
+    new Vector3(roofFront.x - 0.004, cabin.roofY + 0.0012, -zRail),
+    new Vector3(roofFront.x + 0.004, cabin.roofY + 0.0012, -zRail),
+  );
+  return finish(positions);
+}
+
+/**
+ * The dark blue accent stripe along the fuselage side.
+ *
+ * `Lateral.jpg` and `Morro.jpg` put a thin navy band along the belt line, under the
+ * red and over the white. With the section now a rounded rectangle the band lies on a
+ * **flat** slab side, which is why it reads as a painted stripe and not as a smear
+ * round a tube. It straddles the belt line so no white seam shows between the red and
+ * the blue.
+ */
+export function fuselageStripeGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const stations = [0.12, 0.2, 0.28, 0.36, 0.44, 0.52, 0.6, 0.68, 0.76, 0.84, 0.91, 0.97];
+  const from = -0.004;
+  const to = 0.009;
+  const parts: BufferGeometry[] = [];
+  for (const side of [1, -1] as const) {
+    const rings = stations.map((t) => {
+      const x = dimensions.noseX - t * dimensions.length;
+      const section = fuselageShapeAt(dimensions, t);
+      const slab = section.halfWidth * SECTION_PROUD_FACTOR;
+      return [
+        new Vector3(x, from, side * slab),
+        new Vector3(x, to, side * slab),
+      ];
+    });
+    const positions: number[] = [];
+    for (let index = 0; index < rings.length - 1; index += 1) {
+      const current = rings[index] as Vector3[];
+      const next = rings[index + 1] as Vector3[];
+      pushQuad(
+        positions,
+        current[0] as Vector3,
+        next[0] as Vector3,
+        next[1] as Vector3,
+        current[1] as Vector3,
+        new Vector3(
+          ((current[0] as Vector3).x + (next[0] as Vector3).x) / 2,
+          0,
+          0,
+        ),
+      );
+    }
+    parts.push(finish(positions));
+  }
+  return mergePositions(parts);
+}
+
+/** A navigation light's lens: a small sphere, shared by all three lights. */
+export function navLightGeometry(radius: number): BufferGeometry {
+  const geometry = new SphereGeometry(radius, 12, 8);
   geometry.computeBoundingBox();
   return geometry;
 }
 
-/** One tyre: a cylinder with its axis along local +z, centred on the origin. */
+/* -------------------------------------------------------------------------- */
+/* Wheels and gear                                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * One tyre: a pneumatic profile revolved about the axle (local +z).
+ *
+ * The shoulder is rounded and the tread is the published radius, because the tyre
+ * the owner flies is the oversized pneumatic one, not the stock foam wheel — and
+ * because a test measures the model's lowest point against that radius.
+ */
 export function wheelGeometry(gear: GearDimensions): BufferGeometry {
+  const radius = gear.wheelRadius;
+  const halfWidth = gear.wheelWidth / 2;
+  const profile = [
+    new Vector2(radius * WHEEL_HUB_RADIUS_TO_RADIUS, -halfWidth),
+    new Vector2(radius * 0.86, -halfWidth),
+    new Vector2(radius * 0.97, -halfWidth * 0.55),
+    new Vector2(radius, 0),
+    new Vector2(radius * 0.97, halfWidth * 0.55),
+    new Vector2(radius * 0.86, halfWidth),
+    new Vector2(radius * WHEEL_HUB_RADIUS_TO_RADIUS, halfWidth),
+  ];
+  const tyre = new LatheGeometry(profile, WHEEL_SEGMENTS);
+  // A lathe is built about +y; the axle is along +z (to the right).
+  tyre.rotateX(Math.PI / 2);
+
+  // The sidewall relief a pneumatic tyre shows: a bead ring on each side, inside the
+  // tread radius so the measured wheel is still exactly the published one.
+  const beads = [1, -1].map((side) => {
+    const bead = new TorusGeometry(radius * 0.87, radius * 0.055, 4, 32);
+    bead.rotateX(Math.PI / 2);
+    bead.translate(0, 0, side * halfWidth * 0.55);
+    return bead;
+  });
+  return mergePositions([tyre, ...beads]);
+}
+
+/** The hub that shows through the tyre: the wheel's visible centre. */
+export function wheelHubGeometry(gear: GearDimensions): BufferGeometry {
   const geometry = new CylinderGeometry(
-    gear.wheelRadius,
-    gear.wheelRadius,
-    gear.wheelWidth,
-    WHEEL_SEGMENTS,
+    gear.wheelRadius * WHEEL_HUB_RADIUS_TO_RADIUS,
+    gear.wheelRadius * WHEEL_HUB_RADIUS_TO_RADIUS,
+    gear.wheelWidth * 1.04,
+    16,
     1,
   );
-  // A cylinder is built along +y; the axle is along +z (to the right).
   geometry.rotateX(Math.PI / 2);
-  geometry.computeBoundingBox();
-  return geometry;
+
+  // The hub's bolts: small studs on both faces, the detail that makes a wheel read
+  // as a wheel at a distance.
+  const bolts: BufferGeometry[] = [];
+  for (let index = 0; index < 5; index += 1) {
+    const angle = (2 * Math.PI * index) / 5;
+    const across = gear.wheelRadius * 0.3;
+    for (const side of [1, -1]) {
+      const stud = new CylinderGeometry(
+        gear.wheelRadius * 0.055,
+        gear.wheelRadius * 0.055,
+        gear.wheelWidth * 0.1,
+        6,
+        1,
+      );
+      stud.rotateX(Math.PI / 2);
+      stud.translate(
+        Math.cos(angle) * across,
+        Math.sin(angle) * across,
+        side * ((gear.wheelWidth * 1.04) / 2),
+      );
+      bolts.push(stud);
+    }
+  }
+  return mergePositions([geometry, ...bolts]);
 }
 
-/** A unit-radius strut from `from` to `to`. */
+/**
+ * A flat strut from `from` to `to`: a rectangular section, the wide side fore-and-aft.
+ *
+ * A strut on this aeroplane is a streamline: wide in the chordwise direction and thin
+ * across, never a rod, and never the other way round — a strut framed the wrong way is
+ * a 9 mm-thick blade hanging under the wing.
+ */
+function flatStrut(
+  from: Vector3,
+  to: Vector3,
+  halfWidth: number,
+  halfThickness: number,
+): BufferGeometry {
+  const axis = new Vector3().subVectors(to, from);
+  const direction = axis.clone().normalize();
+  const hint = Math.abs(direction.x) > 0.9 ? new Vector3(0, 0, 1) : new Vector3(1, 0, 0);
+  const wide = new Vector3()
+    .copy(hint)
+    .addScaledVector(direction, -hint.dot(direction))
+    .normalize()
+    .multiplyScalar(halfWidth);
+  const thick = new Vector3().crossVectors(direction, wide).normalize().multiplyScalar(halfThickness);
+  const corners: Vector3[] = [];
+  for (const base of [from, to]) {
+    corners.push(
+      base.clone().add(wide).add(thick),
+      base.clone().sub(wide).add(thick),
+      base.clone().sub(wide).sub(thick),
+      base.clone().add(wide).sub(thick),
+    );
+  }
+  return hullGeometry(corners);
+}
+
+/** A cylinder from `from` to `to`: the axles and the nose leg's shaft. */
 function strut(from: Vector3, to: Vector3, radius: number): BufferGeometry {
   const direction = new Vector3().subVectors(to, from);
   const length = direction.length();
-  const geometry = new CylinderGeometry(radius, radius, length, 8, 1);
+  const geometry = new CylinderGeometry(radius, radius, length, 10, 1);
   geometry.translate(0, length / 2, 0);
   geometry.applyQuaternion(
-    new Quaternion().setFromUnitVectors(
-      new Vector3(0, 1, 0),
-      direction.clone().normalize(),
-    ),
+    new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), direction.clone().normalize()),
   );
   geometry.translate(from.x, from.y, from.z);
   return geometry;
 }
 
-/** The three gear legs, from the fuselage side down and out to each axle. */
-export function gearLegGeometry(dimensions: AirframeDimensions): BufferGeometry {
+/**
+ * The two main legs, in the airframe's axes: a flat CNC leg each, plus the axle
+ * stub that shows through the hub. Merged into one geometry, because the two legs
+ * are the repetition S5 is about.
+ */
+export function mainGearGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const { gear, fuselageHeight, fuselageWidth } = dimensions;
-  const top = new Vector3(0, -fuselageHeight * 0.25, 0);
-  const legs: BufferGeometry[] = [];
-  for (const side of [-1, 1]) {
-    legs.push(
+  const parts: BufferGeometry[] = [];
+  // The legs rake forward and outward down to their axles, as the side view and the
+  // underside view both show: the attachment is aft of the axle and inboard of it.
+  const rake = dimensions.wing.rootChord * MAIN_LEG_RAKE_TO_ROOT_CHORD;
+  for (const side of [-1, 1] as const) {
+    const top = new Vector3(
+      gear.mainStationX - rake,
+      -fuselageHeight * 0.18,
+      side * fuselageWidth * 0.4,
+    );
+    const axle = new Vector3(
+      gear.mainStationX,
+      gear.axleY,
+      side * (gear.halfTrack - gear.wheelWidth * 0.35),
+    );
+    parts.push(flatStrut(top, axle, GEAR_LEG_HALF_WIDTH_M, GEAR_LEG_HALF_THICKNESS_M));
+    parts.push(
       strut(
-        new Vector3(gear.mainStationX, top.y, side * fuselageWidth * 0.4),
-        new Vector3(gear.mainStationX, gear.axleY, side * gear.halfTrack),
-        GEAR_LEG_RADIUS_M,
+        axle,
+        new Vector3(
+          gear.mainStationX,
+          gear.axleY,
+          side * (gear.halfTrack + gear.wheelWidth * AXLE_STUB_OVERSHOOT_TO_WHEEL_WIDTH),
+        ),
+        GEAR_LEG_RADIUS_M * 0.8,
+      ),
+    );
+    // The fittings the owner asked for: a collar where the leg meets the belly, one
+    // at the axle end, and one round the axle itself.
+    const direction = new Vector3().subVectors(axle, top).normalize();
+    parts.push(
+      strut(
+        top.clone().addScaledVector(direction, -0.002),
+        top.clone().addScaledVector(direction, 0.008),
+        GEAR_LEG_RADIUS_M * 1.9,
+      ),
+    );
+    parts.push(
+      strut(
+        axle.clone().addScaledVector(direction, -0.01),
+        axle.clone().addScaledVector(direction, -0.001),
+        GEAR_LEG_RADIUS_M * 1.7,
+      ),
+    );
+    parts.push(
+      strut(
+        new Vector3(gear.mainStationX, gear.axleY, side * (gear.halfTrack - gear.wheelWidth * 0.5)),
+        new Vector3(gear.mainStationX, gear.axleY, side * (gear.halfTrack - gear.wheelWidth * 0.2)),
+        GEAR_LEG_RADIUS_M * 1.6,
       ),
     );
   }
-  legs.push(
+  return mergePositions(parts);
+}
+
+/**
+ * The nose leg: the real model's spring-cushioned steerable leg, in its own frame
+ * (the origin is the steering axis at the nose station, so the assembly can turn
+ * about y without moving).
+ *
+ * A shaft, a visible coil spring, a fork that straddles the tyre and the axle. It
+ * is deliberately *not* merged with the main legs: it steers, so it has to be its
+ * own part.
+ */
+export function noseLegGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const { gear, fuselageHeight } = dimensions;
+  const radius = gear.wheelRadius;
+  const coilRadius = radius * NOSE_SPRING_RADIUS_TO_WHEEL_RADIUS;
+  const wireRadius = radius * NOSE_SPRING_WIRE_TO_WHEEL_RADIUS;
+  const forkThickness = radius * NOSE_FORK_THICKNESS_TO_WHEEL_RADIUS;
+
+  // The nose leg is long and rakes forward: its attachment is aft of the axle, which
+  // stays on the contact point the core derives.
+  const rake = dimensions.wing.rootChord * NOSE_LEG_RAKE_TO_ROOT_CHORD;
+  const top = new Vector3(-rake, -fuselageHeight * 0.12, 0);
+  const springTop = new Vector3(-rake * 0.75, -fuselageHeight * 0.28, 0);
+  const springBottom = new Vector3(-rake * 0.2, gear.axleY + radius * 1.4, 0);
+  const axle = new Vector3(0, gear.axleY, 0);
+
+  const parts: BufferGeometry[] = [
+    strut(top, new Vector3(-rake * 0.75, springTop.y + wireRadius * 2, 0), GEAR_LEG_RADIUS_M),
+    flatStrut(
+      new Vector3(-rake * 0.15, springBottom.y - wireRadius * 2, 0),
+      new Vector3(0, axle.y + radius * 1.1, 0),
+      GEAR_LEG_HALF_WIDTH_M,
+      GEAR_LEG_HALF_THICKNESS_M,
+    ),
+  ];
+
+  // The coil: stacked rings, which is what a spring looks like at this size.
+  const span = springTop.y - springBottom.y;
+  for (let ring = 0; ring < NOSE_SPRING_RINGS; ring += 1) {
+    const y =
+      springTop.y - (span * (ring + 0.5)) / NOSE_SPRING_RINGS;
+    const torus = new TorusGeometry(coilRadius, wireRadius, 4, 12);
+    torus.rotateX(Math.PI / 2);
+    torus.translate(-rake * (0.75 - 0.55 * ((ring + 0.5) / NOSE_SPRING_RINGS)), y, 0);
+    parts.push(torus);
+  }
+
+  // The fork: two plates straddling the tyre, and the axle through it.
+  const halfSpace = gear.wheelWidth / 2 + forkThickness;
+  for (const side of [-1, 1] as const) {
+    parts.push(
+      flatStrut(
+        new Vector3(0, axle.y + radius * 0.5, side * gear.wheelWidth * 0.25),
+        new Vector3(0, axle.y, side * halfSpace),
+        forkThickness,
+        GEAR_LEG_HALF_THICKNESS_M,
+      ),
+    );
+  }
+  parts.push(
     strut(
-      new Vector3(gear.noseStationX, top.y, 0),
-      new Vector3(gear.noseStationX, gear.axleY, 0),
-      GEAR_LEG_RADIUS_M,
+      new Vector3(0, axle.y, -halfSpace - forkThickness),
+      new Vector3(0, axle.y, halfSpace + forkThickness),
+      GEAR_LEG_RADIUS_M * 0.7,
     ),
   );
-  return mergePositions(legs);
+
+  // The fittings: a collar at the trunnion, one under the coil, and the steering arm
+  // the pull-pull from the rudder servo drives — visible on the real model's leg.
+  parts.push(
+    strut(
+      new Vector3(top.x, top.y, 0),
+      new Vector3(top.x - 0.004, top.y - 0.012, 0),
+      GEAR_LEG_RADIUS_M * 1.9,
+    ),
+  );
+  parts.push(
+    strut(
+      new Vector3(-rake * 0.2, springBottom.y + 0.004, 0),
+      new Vector3(-rake * 0.15, springBottom.y - 0.006, 0),
+      GEAR_LEG_RADIUS_M * 1.7,
+    ),
+  );
+  parts.push(
+    flatStrut(
+      new Vector3(-rake * 0.1, axle.y + radius * 1.15, 0),
+      new Vector3(0.026, axle.y + radius * 1.25, radius * 0.5),
+      0.004,
+      0.0022,
+    ),
+  );
+  parts.push(
+    strut(
+      new Vector3(0.026, axle.y + radius * 1.25, radius * 0.5),
+      new Vector3(0.026, axle.y + radius * 1.25, radius * 0.5),
+      0.0035,
+    ),
+  );
+
+  return mergePositions(parts);
 }
+
+/**
+ * The whole gear as one object: the two main legs plus the nose leg moved to its
+ * station. The model mounts the nose leg separately (it steers), so this exists for
+ * the geometry test, which measures the three legs as one airframe part.
+ */
+export function gearLegGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const nose = noseLegGeometry(dimensions);
+  nose.translate(dimensions.gear.noseStationX, 0, 0);
+  return mergePositions([mainGearGeometry(dimensions), nose]);
+}
+
+/**
+ * The wing struts: the plastic V-braces of a high-wing trainer, from the lower
+ * fuselage to mid-span, merged into one part.
+ */
+export function wingStrutGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const parts: BufferGeometry[] = [];
+  for (const strut of dimensions.struts) {
+    const root = new Vector3(strut.root.x, strut.root.y, strut.root.z);
+    const tip = new Vector3(strut.tip.x, strut.tip.y, strut.tip.z);
+    parts.push(flatStrut(root, tip, WING_STRUT_HALF_WIDTH_M, WING_STRUT_HALF_THICKNESS_M));
+    // Fittings: a shoe where the brace meets the wing's underside, and one where it
+    // meets the fuselage's side.
+    const direction = new Vector3().subVectors(tip, root).normalize();
+    for (const end of [tip, root]) {
+      const inward = end === tip ? -1 : 1;
+      parts.push(
+        flatStrut(
+          end.clone().addScaledVector(direction, inward * 0.001),
+          end.clone().addScaledVector(direction, inward * 0.011),
+          WING_STRUT_HALF_WIDTH_M * 1.7,
+          WING_STRUT_HALF_THICKNESS_M * 2.1,
+        ),
+      );
+    }
+  }
+  return mergePositions(parts);
+}
+
+/* -------------------------------------------------------------------------- */
+/* The painted markings and the finished detail                                  */
+/* -------------------------------------------------------------------------- */
+
+/** A point on a lifting surface's skin at a chordwise fraction and a span station. */
+function panelSurfacePoint(
+  panel: PanelDimensions,
+  z: number,
+  u: number,
+  surface: 1 | -1,
+  dihedral: boolean,
+  proud: number,
+): Vector3 {
+  // The station is the *magnitude* of z; the sign is only the side of the aircraft.
+  // Passing a signed station into the planform extrapolated the taper past the root
+  // and pushed the left wing's checkers off its trailing edge — the misplaced sticker.
+  const station = Math.abs(z);
+  const planform = panelPlanformAt(panel, station);
+  const thickness = panelThicknessAt(panel, station);
+  const midPlane = dihedral ? wingMidPlaneY(station, panel.midPlaneY) : panel.midPlaneY;
+  return new Vector3(
+    planform.leadingX - u * planform.chord,
+    midPlane + surface * (airfoilHalfThickness(u, thickness) + proud),
+    z,
+  );
+}
+
+/** A rounded rectangle in a plane, counter-clockwise: x fore-and-aft, y lateral. */
+function roundedRectangle(
+  halfLength: number,
+  halfWidth: number,
+  corner: number,
+): { x: number; y: number }[] {
+  const radius = Math.min(corner, halfLength * 0.9, halfWidth * 0.9);
+  const points: { x: number; y: number }[] = [];
+  const corners = [
+    { cx: halfLength - radius, cy: halfWidth - radius, from: 0 },
+    { cx: -(halfLength - radius), cy: halfWidth - radius, from: 90 },
+    { cx: -(halfLength - radius), cy: -(halfWidth - radius), from: 180 },
+    { cx: halfLength - radius, cy: -(halfWidth - radius), from: 270 },
+  ];
+  for (const entry of corners) {
+    for (let step = 0; step <= 2; step += 1) {
+      const angle = ((entry.from + step * 30) * Math.PI) / 180;
+      points.push({
+        x: entry.cx + radius * Math.cos(angle),
+        y: entry.cy + radius * Math.sin(angle),
+      });
+    }
+  }
+  return points;
+}
+
+/**
+ * The wingtip checker block, in geometry.
+ *
+ * This is the most identifiable marking the Ranger carries: a black-and-white
+ * checkerboard on both tips, upper and lower surface (`Tres cuartos - superior.jpg`,
+ * `Tren de aterrizaje-Vista inferior.jpg`). It is cut into a grid of small quads laid
+ * on the wing's own skin, each cell a flat colour, so it is geometry and not a
+ * texture — the repository stays text-only.
+ */
+export function wingTipCheckersGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const wing = dimensions.wing;
+  const semi = wing.span / 2;
+  const blockSpan = wing.tipChord * CHECKER_SPAN_TO_TIP_CHORD;
+  const innerZ = semi - blockSpan;
+  const dark = new Color(LIVERY.checkerDark);
+  const light = new Color(LIVERY.checkerLight);
+  const positions: number[] = [];
+  const colours: number[] = [];
+
+  for (const side of [1, -1] as const) {
+    for (const surface of [1, -1] as const) {
+      for (let row = 0; row < CHECKER_ROWS; row += 1) {
+        for (let column = 0; column < CHECKER_COLUMNS; column += 1) {
+          const u0 = 1 - CHECKER_CHORD_FRACTION + (CHECKER_CHORD_FRACTION * row) / CHECKER_ROWS;
+          const u1 = 1 - CHECKER_CHORD_FRACTION + (CHECKER_CHORD_FRACTION * (row + 1)) / CHECKER_ROWS;
+          const z0 = side * (innerZ + (blockSpan * column) / CHECKER_COLUMNS);
+          const z1 = side * (innerZ + (blockSpan * (column + 1)) / CHECKER_COLUMNS);
+          const colour = (row + column) % 2 === 0 ? dark : light;
+          const cells = [
+            [u0, z0],
+            [u1, z0],
+            [u1, z1],
+            [u0, z1],
+          ] as const;
+          const corners = cells.map(([u, z]) =>
+            panelSurfacePoint(wing, z, u, surface, true, PAINT_PROUD_M),
+          ) as Vector3[];
+          // A cell is a quad on the skin: wound from the cell's own normal against
+          // the side of the wing it is painted on, so neither the mirrored wing nor
+          // the underside ends up inside out.
+          const first = corners[0] as Vector3;
+          const along = new Vector3().subVectors(corners[1] as Vector3, first);
+          const across = new Vector3().subVectors(corners[2] as Vector3, first);
+          const normal = new Vector3().crossVectors(along, across);
+          const order =
+            normal.y * surface < 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3];
+          for (const index of order) {
+            const corner = corners[index] as Vector3;
+            positions.push(corner.x, corner.y, corner.z);
+            colours.push(colour.r, colour.g, colour.b);
+          }
+        }
+      }
+    }
+  }
+
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new Float32BufferAttribute(colours, 3));
+  geometry.computeVertexNormals();
+  geometry.computeBoundingBox();
+  return geometry;
+}
+
+/** Merge geometry pieces that carry their own flat colour. */
+function mergeTinted(pieces: readonly { geometry: BufferGeometry; colour: Color }[]): BufferGeometry {
+  const positions: number[] = [];
+  const colours: number[] = [];
+  for (const piece of pieces) {
+    const source = piece.geometry.index === null ? piece.geometry : piece.geometry.toNonIndexed();
+    const attribute = source.getAttribute('position');
+    for (let index = 0; index < attribute.count; index += 1) {
+      positions.push(attribute.getX(index), attribute.getY(index), attribute.getZ(index));
+      colours.push(piece.colour.r, piece.colour.g, piece.colour.b);
+    }
+  }
+  const geometry = finish(positions);
+  geometry.setAttribute('color', new Float32BufferAttribute(colours, 3));
+  return geometry;
+}
+
+/** The saddle's own roof line, the fuselage's seams and the doors: panel lines. */
+export function panelLinesGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const parts: BufferGeometry[] = [];
+  const halfWidthX = 0.0012;
+
+  /** A painted band between two x stations across a run of the section's ring. */
+  const band = (
+    x: number,
+    run: (ring: { y: number; z: number }[]) => { y: number; z: number }[],
+    closed = false,
+  ): BufferGeometry => {
+    const section = fuselageShapeAt(dimensions, (dimensions.noseX - x) / dimensions.length);
+    const ring = fuselageRingPoints(section);
+    const points = run(ring).map((point) => scaledPoint(section, point, SECTION_PROUD_FACTOR));
+    const positions: number[] = [];
+    const steps = closed ? points.length : points.length - 1;
+    const centreY = (section.top + section.bottom) / 2;
+    for (let index = 0; index < steps; index += 1) {
+      const from = points[index] as { y: number; z: number };
+      const to = points[(index + 1) % points.length] as { y: number; z: number };
+      pushQuad(
+        positions,
+        new Vector3(x - halfWidthX, from.y, from.z),
+        new Vector3(x + halfWidthX, from.y, from.z),
+        new Vector3(x + halfWidthX, to.y, to.z),
+        new Vector3(x - halfWidthX, to.y, to.z),
+        new Vector3(x, centreY, 0),
+      );
+    }
+    return finish(positions);
+  };
+
+  // The two-section fuselage's seam under the cabin, and the cowl's panel line: each
+  // a band that goes all the way round the hull.
+  for (const fraction of [0.62, 0.2]) {
+    parts.push(band(dimensions.noseX - fraction * dimensions.length, (ring) => ring, true));
+  }
+
+  // The cabin door's outline on each side: a post fore and aft on the flat slab.
+  const doorFront = dimensions.canopy.stationX + dimensions.canopy.length * 0.45;
+  const doorRear = dimensions.canopy.stationX - dimensions.canopy.length * 0.55;
+  for (const x of [doorFront, doorRear]) {
+    for (const side of [1, -1] as const) {
+      parts.push(
+        band(x, (ring) => {
+          const halfWidth = (ring[SECTION_RIGHT_SLAB_TOP] as { y: number; z: number }).z;
+          const slabTop = (ring[SECTION_RIGHT_SLAB_TOP] as { y: number; z: number }).y;
+          return [
+            { y: slabTop, z: side * halfWidth },
+            { y: -0.02, z: side * halfWidth },
+          ];
+        }),
+      );
+    }
+  }
+
+  // The aileron's and the elevator's hinge lines, drawn on the skin of the fixed
+  // surface they hinge off, on both faces.
+  const hingeRibbon = (
+    panel: PanelDimensions,
+    dihedral: boolean,
+    fixed: number,
+    from: number,
+    to: number,
+  ): BufferGeometry => {
+    const positions: number[] = [];
+    const stations = 5;
+    for (const surface of [1, -1] as const) {
+      for (const side of [1, -1] as const) {
+        for (let index = 0; index < stations; index += 1) {
+          const z0 = side * (from + ((to - from) * index) / stations);
+          const z1 = side * (from + ((to - from) * (index + 1)) / stations);
+          const corners = [
+            panelSurfacePoint(panel, Math.abs(z0), fixed - 0.02, surface, dihedral, PAINT_PROUD_M),
+            panelSurfacePoint(panel, Math.abs(z0), fixed + 0.004, surface, dihedral, PAINT_PROUD_M),
+            panelSurfacePoint(panel, Math.abs(z1), fixed + 0.004, surface, dihedral, PAINT_PROUD_M),
+            panelSurfacePoint(panel, Math.abs(z1), fixed - 0.02, surface, dihedral, PAINT_PROUD_M),
+          ].map((point) => new Vector3(point.x, point.y, Math.sign(z0) * Math.abs(point.z)));
+          for (const corner of [0, 1, 2, 0, 2, 3]) {
+            const point = corners[corner] as Vector3;
+            positions.push(point.x, point.y, point.z);
+          }
+        }
+      }
+    }
+    return finish(positions);
+  };
+  const aileronFixed = 1 - dimensions.aileron.chordFraction;
+  parts.push(
+    hingeRibbon(
+      dimensions.wing,
+      true,
+      dimensions.aileron.fixedChord / panelChordAt(dimensions.wing, dimensions.aileron.innerZ),
+      dimensions.aileron.innerZ,
+      dimensions.aileron.outerZ,
+    ),
+  );
+  void aileronFixed;
+  parts.push(
+    hingeRibbon(
+      dimensions.tailplane,
+      false,
+      dimensions.elevator.fixedChord / dimensions.tailplane.rootChord,
+      0.02,
+      panelRoundStart(dimensions.tailplane),
+    ),
+  );
+
+  // The rudder's hinge line: a thin bar down the fin's trailing edge.
+  const rudderRings: Vector3[][] = [];
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) {
+    const x = finTrailingEdgeAt(dimensions.fin, v) + dimensions.rudder.chordFraction * finChordAt(dimensions.fin, v);
+    const y = dimensions.fin.baseY + dimensions.fin.height * v;
+    const halfThickness = (dimensions.fin.thickness / 2) * 0.72 + PAINT_PROUD_M;
+    rudderRings.push([
+      new Vector3(x - halfWidthX, y, halfThickness),
+      new Vector3(x + halfWidthX, y, halfThickness),
+      new Vector3(x + halfWidthX, y, -halfThickness),
+      new Vector3(x - halfWidthX, y, -halfThickness),
+    ]);
+  }
+  parts.push(finish(loftClosed(rudderRings, true)));
+
+  return mergePositions(parts);
+}
+
+/**
+ * The finished hardware the photographs show: the spinner's backplate, the cowl's
+ * cooling intake and its exhaust stub, a pitot under the wing, the antenna on the
+ * cabin roof, and a fairing behind each navigation lens.
+ *
+ * One mesh with per-vertex colours instead of six draw calls (the batching decision
+ * S5 asks for): dark for the aerodynamic bits, light metal for the spinner's plate
+ * and the lens fairings.
+ */
+export function externalHardwareGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const { wing, fuselageWidth, fuselageHeight, propeller } = dimensions;
+  const dark = new Color(LIVERY.hardwareDark);
+  const metal = new Color(LIVERY.hardwareMetal);
+  const light = new Color(LIVERY.hardwareLight);
+  const pieces: { geometry: BufferGeometry; colour: Color }[] = [];
+
+  // The spinner's backplate: the plate the propeller bolts to, just behind the disc.
+  const backplate = new CylinderGeometry(0.024, 0.024, 0.003, 18);
+  backplate.rotateZ(Math.PI / 2);
+  backplate.translate(propeller.stationX + 0.003, 0, 0);
+  pieces.push({ geometry: backplate, colour: light });
+
+  // The cowl's cooling intake, sunk into the underside of the cowl.
+  const intake = new CylinderGeometry(0.013, 0.011, 0.012, 12);
+  intake.rotateZ(Math.PI / 2);
+  intake.scale(1, 0.6, 1);
+  intake.translate(propeller.stationX + 0.03, -fuselageHeight * 0.28, 0);
+  pieces.push({ geometry: intake, colour: dark });
+
+  // The exhaust stub, out of the cowl's lower right side.
+  const exhaust = new CylinderGeometry(0.0035, 0.0045, 0.03, 8);
+  exhaust.rotateZ(Math.PI / 2);
+  exhaust.rotateY(-0.5);
+  exhaust.translate(propeller.stationX - 0.06, -fuselageHeight * 0.2, fuselageWidth * 0.3);
+  pieces.push({ geometry: exhaust, colour: metal });
+
+  // The pitot: a tube under the left wing, ahead of the leading edge.
+  // At a station the wing's loft actually draws, so the tube hangs off a real skin
+  // instead of a gap between two sections.
+  const pitotZ = -wing.span * 0.2;
+  const pitotY = panelUndersideY(wing, Math.abs(pitotZ), true) - 0.004;
+  const pitot = new CylinderGeometry(0.0008, 0.0008, 0.05, 6);
+  pitot.rotateZ(Math.PI / 2);
+  pitot.translate(wing.leadingEdgeX + 0.016, pitotY, pitotZ);
+  pieces.push({ geometry: pitot, colour: dark });
+
+  // The antenna: a blade on the fuselage's top, a hand's width aft of the cabin's rear ramp.
+  const antennaX = dimensions.cabin.rearX - 0.1;
+  const antennaBase = fuselageTopAt(dimensions, antennaX) - 0.002;
+  pieces.push({
+    geometry: plateGeometry(
+      [
+        { x: antennaX + 0.008, y: antennaBase },
+        { x: antennaX - 0.008, y: antennaBase },
+        { x: antennaX - 0.002, y: antennaBase + 0.018 },
+        { x: antennaX + 0.002, y: antennaBase + 0.018 },
+      ],
+      0.0016,
+      0.0004,
+    ),
+    colour: dark,
+  });
+
+  // A fairing behind each navigation lens, in light metal. The tail lens sits on the
+  // fin's trailing edge, which is the aft-most point of the aircraft, so its fairing
+  // goes forward into the fin instead of aft past the published length.
+  for (const light_ of dimensions.navLights) {
+    const fairing = new CylinderGeometry(light_.radius * 1.7, light_.radius * 1.2, 0.007, 10);
+    fairing.rotateZ(Math.PI / 2);
+    const along = light_.name === 'tail' ? 0.0045 : -0.0045;
+    fairing.translate(light_.x + along, light_.y, light_.z * 0.995);
+    pieces.push({ geometry: fairing, colour: light });
+  }
+
+  return mergeTinted(pieces);
+}
+
+/* -------------------------------------------------------------------------- */
+/* The propeller                                                               */
+/* -------------------------------------------------------------------------- */
 
 /**
  * The propeller blades and hub, built around the local origin so the caller can
  * put them at `dimensions.propeller.stationX` and spin them about +x.
  *
- * The blades are twisted by `incidenceRad`, which comes from the published pitch:
- * a propeller with a coarse pitch has its blades at a bigger angle, and the
- * geometry follows the data file on that too.
+ * The blades taper and are twisted by `incidenceRad`, which comes from the
+ * published pitch: a propeller with a coarse pitch has its blades at a bigger
+ * angle, and the geometry follows the data file on that too.
  */
 export function propellerGeometry(dimensions: PropellerDimensions): BufferGeometry {
-  const { hubRadius, hubLength, bladeLength, bladeChord, bladeThickness, incidenceRad } =
-    dimensions;
+  const { hubRadius, hubLength } = dimensions;
   const parts: BufferGeometry[] = [];
 
   const hub = new CylinderGeometry(hubRadius, hubRadius * 0.9, hubLength, 12, 1);
   hub.rotateZ(Math.PI / 2); // axis +y -> +x, the thrust axis
   parts.push(hub);
 
-  for (let blade = 0; blade < dimensions.blades; blade += 1) {
-    const geometry = hullGeometry([
-      new Vector3(bladeThickness / 2, hubRadius, bladeChord / 2),
-      new Vector3(bladeThickness / 2, hubRadius, -bladeChord / 2),
-      new Vector3(-bladeThickness / 2, hubRadius, -bladeChord / 2),
-      new Vector3(-bladeThickness / 2, hubRadius, bladeChord / 2),
-      new Vector3(bladeThickness / 2, hubRadius + bladeLength, bladeChord / 2),
-      new Vector3(bladeThickness / 2, hubRadius + bladeLength, -bladeChord / 2),
-      new Vector3(-bladeThickness / 2, hubRadius + bladeLength, -bladeChord / 2),
-      new Vector3(-bladeThickness / 2, hubRadius + bladeLength, bladeChord / 2),
-    ]);
-    // Incidence: rotate the blade about its own radial (+y) axis.
-    geometry.rotateY(incidenceRad);
-    // The next blade goes around the disc.
-    geometry.rotateX((2 * Math.PI * blade) / dimensions.blades);
-    parts.push(geometry);
-  }
+  parts.push(...bladeHulls(dimensions, 0, 1, 1));
 
   return mergePositions(parts);
+}
+
+/** Where the propeller's white tip marking starts, as a fraction of the blade. */
+export const PROP_TIP_MARK_FROM = 0.9;
+
+/**
+ * The white tips of the propeller: the outer tenth of each blade, emitted just
+ * inside the blade's own skin so the marking covers the black instead of z-fighting
+ * with it. `Lateral.jpg` and `Morro.jpg` both show black blades with white ends.
+ */
+export function propellerTipsGeometry(dimensions: PropellerDimensions): BufferGeometry {
+  return mergePositions(bladeHulls(dimensions, PROP_TIP_MARK_FROM, 1, 1.06));
+}
+
+/**
+ * The blade hulls between two fractions of the blade's length, each already swept to
+ * its place around the disc and left un-twisted for the caller, so the black blade
+ * and its white tip cannot disagree about where the tip is.
+ */
+function bladeHulls(
+  dimensions: PropellerDimensions,
+  from: number,
+  to: number,
+  inflate: number,
+): BufferGeometry[] {
+  const { hubRadius, bladeLength, bladeChord, bladeThickness } = dimensions;
+  const radiusAt = (fraction: number): number => hubRadius + bladeLength * fraction;
+  const chordAt = (fraction: number): number =>
+    bladeChord * (1 - (1 - PROP_BLADE_TIP_CHORD_RATIO) * fraction) * inflate;
+  const thicknessAt = (fraction: number): number => bladeThickness * (1 - 0.4 * fraction) * inflate;
+
+  const hulls: BufferGeometry[] = [];
+  for (let blade = 0; blade < dimensions.blades; blade += 1) {
+    const rootRadius = radiusAt(from);
+    const tipRadius = radiusAt(to);
+    const rootChord = chordAt(from);
+    const tipChord = chordAt(to);
+    const rootThickness = thicknessAt(from);
+    const tipThickness = thicknessAt(to);
+    const hull = hullGeometry([
+      // Corners in `hullGeometry`'s order: root top/aft/bottom/forward, then the tip.
+      new Vector3(rootThickness / 2, rootRadius, rootChord / 2),
+      new Vector3(rootThickness / 2, rootRadius, -rootChord / 2),
+      new Vector3(-rootThickness / 2, rootRadius, -rootChord / 2),
+      new Vector3(-rootThickness / 2, rootRadius, rootChord / 2),
+      new Vector3(tipThickness / 2, tipRadius, tipChord / 2),
+      new Vector3(tipThickness / 2, tipRadius, -tipChord / 2),
+      new Vector3(-tipThickness / 2, tipRadius, -tipChord / 2),
+      new Vector3(-tipThickness / 2, tipRadius, tipChord / 2),
+    ]);
+    // Incidence first, about the blade's own radial (+y) axis, then the blade goes
+    // around the disc — the order matters: sweeping first would tilt the twist.
+    hull.rotateY(dimensions.incidenceRad);
+    hull.rotateX((2 * Math.PI * blade) / dimensions.blades);
+    hulls.push(hull);
+  }
+  return hulls;
 }
 
 /** The propeller disc: a thin circle in the plane the blades sweep. */

@@ -2,99 +2,217 @@
  * The aircraft as a scene object: named parts, materials, and the state → mesh
  * transform.
  *
- * There is exactly **one** animation path in this file, and it is the last part of
- * it: the propeller spins at the airframe's own design rpm times the throttle and
- * the wheels turn at the ground speed over the tyre radius. The airframe's
+ * Slice 1 established the honesty rule this file still keeps: the airframe's
  * attitude and position are copied from `FlightState` and from nothing else, which
- * is S2's honesty requirement made structural: if the model rotates late and flat
- * on takeoff — the known MISS of `docs/calibration/ranger-v2-1220.md` §7.8 — the
- * mesh shows it rotating late and flat, and there is no place here to add a
- * nose-up flourish that would hide it.
+ * is S2's requirement made structural — if the model rotates late and flat on
+ * takeoff (the known MISS of `docs/calibration/ranger-v2-1220.md` §7.8), the mesh
+ * shows it rotating late and flat, and there is no place here to add a nose-up
+ * flourish that would hide it. The owner then rejected the *shape* (S1 of
+ * `odd/tasks/airframe-fidelity.md`), and this slice answers that with geometry, not
+ * with animation: `geometry.ts` builds a Ranger, and this file mounts it.
+ *
+ * **There are exactly three moving paths**, and all of them are the pilot's:
+ *
+ * 1. the attitude and position, from `FlightState`;
+ * 2. the hinged surfaces — ailerons, elevator, rudder — at the throws the core
+ *    derives from the published millimetre throws and the estimated chords
+ *    (`flownDeflectionRad`), plus the nose wheel at the core's own `steerAngle`;
+ * 3. the propeller at the airframe's design rpm times the throttle and the wheels
+ *    at the ground speed over the tyre radius.
+ *
+ * **The per-frame path allocates nothing.** The frame turn is taken once from the
+ * canonical helper at module load, so `update` copies into preallocated scratch
+ * objects and assigns plain numbers; `tests/render/airframe.test.ts` guards the
+ * block between the `per-frame` markers against a `new`, and the repository's own
+ * clock guard (`tests/unit/simulation.test.ts`) covers the wall clock.
  *
  * Materials are plain, untextured colours: the shapes carry the model, and a
- * texture would be a binary asset in a repository that stays text-only.
+ * texture would be a binary asset in a repository that stays text-only. The
+ * livery is the red original of the owner's photographs — red over the belt line,
+ * white beneath it, a navy stripe, a black propeller with white tips — and the
+ * markings that are images (the "RANGER" lettering, the fin's flag) are absent by
+ * the repository's own rule.
  */
 
 import {
   DoubleSide,
   Group,
+  Matrix4,
   Mesh,
   MeshStandardMaterial,
+  Quaternion,
   type BufferGeometry,
   type Material,
 } from 'three';
 
-import type { Aircraft } from '../core/aircraft';
+import { flownDeflectionRad, type Aircraft } from '../core/aircraft';
+import { steerAngle } from '../core/ground';
+import { vec3 } from '../core/frames';
+import type { ControlInputs } from '../core/forces';
 import type { FlightState } from '../core/simulation';
 import {
+  aileronGeometry,
   airframeDimensions,
+  cabinGeometry,
+  canopyFrameGeometry,
   canopyGeometry,
+  elevatorGeometry,
+  externalHardwareGeometry,
   finGeometry,
   fuselageGeometry,
-  gearLegGeometry,
+  fuselageStripeGeometry,
+  mainGearGeometry,
+  navLightGeometry,
+  noseLegGeometry,
+  panelLinesGeometry,
   propellerDiscGeometry,
   propellerGeometry,
+  propellerTipsGeometry,
+  rudderGeometry,
   tailplaneGeometry,
   wheelGeometry,
+  wheelHubGeometry,
+  LIVERY,
   wingGeometry,
+  wingStrutGeometry,
+  wingTipCheckersGeometry,
   type AirframeDimensions,
+  type HingedGeometry,
+  type NavLightDimensions,
 } from './geometry';
-import { attitudeToThree, nedToThree } from './frame';
+import { nedToThree } from './frame';
 
 /** The named parts a test — and a reader — can look up by name. */
 export type AirframePartName =
   | 'fuselage'
   | 'wing'
-  | 'tailplane'
-  | 'fin'
   | 'canopy'
+  | 'aileronLeft'
+  | 'aileronRight'
+  | 'wingStruts'
+  | 'tailplane'
+  | 'elevator'
+  | 'fin'
+  | 'rudder'
+  | 'mainGear'
+  | 'fuselageStripe'
+  | 'canopyFrame'
+  | 'propellerTips'
+  | 'cabin'
+  | 'wingTipCheckers'
+  | 'panelLines'
+  | 'externalHardware'
+  | 'navLightLeft'
+  | 'navLightRight'
+  | 'navLightTail'
   | 'propellerDisc';
 
 /** The three wheels, named the way the ground model names them. */
 export type WheelName = 'mainLeft' | 'mainRight' | 'nose';
 
-/** The assembled model and the two controls it has over itself. */
+/** The hinged surfaces: their own rotation *is* the deflection. */
+export type SurfaceName = 'aileronLeft' | 'aileronRight' | 'elevator' | 'rudder';
+
+/** The assembled model and the controls it has over itself. */
 export interface AirframeModel {
   readonly group: Group;
   readonly dimensions: AirframeDimensions;
   readonly parts: Readonly<Record<AirframePartName, Mesh>>;
+  /** The tyres. Each hub is a child of its tyre, so it turns with it. */
   readonly wheels: Readonly<Record<WheelName, Mesh>>;
+  readonly wheelHubs: Readonly<Record<WheelName, Mesh>>;
+  readonly surfaces: Readonly<Record<SurfaceName, Mesh>>;
+  /** The nose leg and the nose wheel: the assembly the rudder steers. */
+  readonly steer: Group;
   /** The rotating assembly: hub and blades, at the propeller's station. */
   readonly propeller: Group;
   /**
-   * Place the model from the core's state and spin what spins.
-   * `dt` is the real time since the last call; `throttle` is the stick's lever.
+   * Place the model from the core's state, deflect the surfaces and spin what
+   * spins. `dt` is the real time since the last call and `controls` is the stick
+   * the core was handed — the same object, not a copy of its intent.
    */
-  update(state: FlightState, dt: number, throttle: number): void;
+  update(state: FlightState, dt: number, controls: ControlInputs): void;
 }
 
-/** The trainer's livery: white foam, a red fin, a dark canopy, black rubber. */
+/**
+ * The trainer's livery: the **red original**, from the owner's photographs.
+ *
+ * `Reference/Lateral.jpg` and `Reference/Morro.jpg` settle it — a red upper cowl,
+ * upper fuselage and fin; white beneath the belt line and under the wings; a dark
+ * blue accent stripe along the fuselage side; a dark canopy frame with a roof band;
+ * a black propeller with white tips; a light spinner and light hubs. The two-tone
+ * surfaces carry their boundary as *vertex colours* (`geometry.ts` tints them), so
+ * those materials are white with `vertexColors`, because three multiplies the two.
+ * The "RANGER" lettering, the checkered markings and the fin's flag are images, so
+ * they are absent by the repository's own rule.
+ */
 interface Livery {
+  /** Two-tone by vertex colour: white here, red-over-white in the geometry. */
   readonly fuselage: Material;
   readonly wing: Material;
   readonly tailplane: Material;
   readonly fin: Material;
+  /** The ailerons and the elevator: two-tone like the surfaces they belong to. */
+  readonly trim: Material;
   readonly canopy: Material;
+  readonly canopyFrame: Material;
+  readonly stripe: Material;
   readonly propeller: Material;
+  readonly propellerTip: Material;
   readonly disc: Material;
   readonly tyre: Material;
+  readonly hub: Material;
   readonly leg: Material;
+  /** The struts of the real model are black plastic. */
+  readonly strut: Material;
+  /** The painted markings: checkers, in flat black and white per vertex. */
+  readonly detail: Material;
+  /** Panel lines, seams and hinge fairings: a dark line on the skin. */
+  readonly panelLine: Material;
+  /** Pitot, antenna, exhaust, backplate: per-vertex dark and light metal. */
+  readonly hardware: Material;
+  readonly navLightLeft: Material;
+  readonly navLightRight: Material;
+  readonly navLightTail: Material;
 }
 
 function livery(): Livery {
+  const matte = (color: number, roughness: number, metalness = 0): Material =>
+    new MeshStandardMaterial({ color, roughness, metalness });
+  /** A surface whose colours come from its own vertices: white, so they show as tinted. */
+  const tinted = (roughness: number): Material =>
+    new MeshStandardMaterial({ color: 0xffffff, roughness, metalness: 0, vertexColors: true });
+  const light = (color: number): Material =>
+    new MeshStandardMaterial({
+      color,
+      emissive: color,
+      emissiveIntensity: 0.9,
+      roughness: 0.3,
+      metalness: 0,
+    });
   return {
-    fuselage: new MeshStandardMaterial({ color: 0xf2f1ea, roughness: 0.55, metalness: 0 }),
-    wing: new MeshStandardMaterial({ color: 0xf7f6f0, roughness: 0.5, metalness: 0 }),
-    tailplane: new MeshStandardMaterial({ color: 0xf7f6f0, roughness: 0.5, metalness: 0 }),
-    fin: new MeshStandardMaterial({ color: 0xd93b2b, roughness: 0.5, metalness: 0 }),
+    fuselage: tinted(0.55),
+    wing: tinted(0.5),
+    tailplane: tinted(0.5),
+    fin: matte(LIVERY.red, 0.5),
+    trim: tinted(0.5),
+    // The glazing is the black of the real model's windshield: dark, and nearly opaque, so no
+    // body colour shows through it. `opacity` stays below 1 only so the tinted material is drawn
+    // in the transparent pass, where its double side sorts against the cabin's roof.
     canopy: new MeshStandardMaterial({
-      color: 0x2a3d4d,
-      roughness: 0.15,
+      color: 0x0b0f13,
+      roughness: 0.12,
       metalness: 0.1,
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.97,
+      side: DoubleSide,
     }),
-    propeller: new MeshStandardMaterial({ color: 0x1b1b1e, roughness: 0.6, metalness: 0 }),
+    // The cabin's pillars, sill and roof rail carry the body colour: the dark belongs to
+    // the panes and to the canopy's own frame edge, not to the greenhouse's volume.
+    canopyFrame: matte(LIVERY.red, 0.5),
+    stripe: matte(LIVERY.blue, 0.5),
+    propeller: matte(LIVERY.propeller, 0.6),
+    propellerTip: matte(LIVERY.propellerTip, 0.55),
     disc: new MeshStandardMaterial({
       color: 0xdfe6ea,
       roughness: 1,
@@ -103,8 +221,26 @@ function livery(): Livery {
       depthWrite: false,
       side: DoubleSide,
     }),
-    tyre: new MeshStandardMaterial({ color: 0x191919, roughness: 0.95, metalness: 0 }),
-    leg: new MeshStandardMaterial({ color: 0x9aa2a8, roughness: 0.4, metalness: 0.6 }),
+    tyre: matte(0x191919, 0.95),
+    hub: matte(LIVERY.hub, 0.45, 0.05),
+    leg: matte(0xb8bec4, 0.35, 0.65),
+    strut: matte(0x23252a, 0.6),
+    detail: new MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.55,
+      metalness: 0,
+      vertexColors: true,
+    }),
+    panelLine: matte(0x2b2e33, 0.6),
+    hardware: new MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.45,
+      metalness: 0.5,
+      vertexColors: true,
+    }),
+    navLightLeft: light(0xd0342c),
+    navLightRight: light(0x2fbf4a),
+    navLightTail: light(0xf4f4f0),
   };
 }
 
@@ -113,6 +249,55 @@ function mesh(geometry: BufferGeometry, material: Material): Mesh {
   part.castShadow = true;
   part.receiveShadow = true;
   return part;
+}
+
+/** Mount a hinged surface on its own hinge, so its rotation is the deflection. */
+function hinge(part: HingedGeometry, surface: Mesh, name: string): Group {
+  const pivot = new Group();
+  pivot.name = `hinge-${name}`;
+  pivot.position.copy(part.origin);
+  pivot.quaternion.copy(part.orientation);
+  surface.name = name;
+  pivot.add(surface);
+  return pivot;
+}
+
+/**
+ * The frame turn — the NED-into-Y-up rotation of `frame.ts` — taken from that
+ * module's own position mapping instead of being written a second time.
+ *
+ * `attitudeToThree` *conjugates* by this rotation, so the rotation itself is not
+ * observable through it (`attitudeToThree(identity)` is the identity). It is
+ * observable through `nedToThree`, which applies it to a vector: the images of the
+ * three axes are its columns. Everything per-frame then conjugates in place, with
+ * no allocation; `tests/render/airframe.test.ts` pins the result against
+ * `attitudeToThree` on a set of attitudes so the two cannot drift.
+ */
+const FRAME_TURN = new Quaternion().setFromRotationMatrix(
+  new Matrix4().makeBasis(nedToThree(vec3(1, 0, 0)), nedToThree(vec3(0, 1, 0)), nedToThree(vec3(0, 0, 1))),
+);
+const FRAME_TURN_INVERSE = FRAME_TURN.clone().invert();
+
+/** Scratch objects for the per-frame path; the allocation happens here, once. */
+const SCRATCH_ATTITUDE = new Quaternion();
+
+/** The three wheels, in one place so the per-frame loop allocates nothing. */
+const WHEEL_NAMES: readonly WheelName[] = ['mainLeft', 'mainRight', 'nose'];
+
+function clampStick(value: number): number {
+  return Math.max(-1, Math.min(1, value));
+}
+
+/**
+ * A deflection angle, with `-0` normalised to `+0`.
+ *
+ * A negated zero is numerically neutral but not *the same value* as zero, and a
+ * part that reports `-0` at centre is a part a reader cannot tell from a part that
+ * is off by a rounding error. The two additions cost nothing and are not there to
+ * please a test: they say what neutral means.
+ */
+function angle(value: number): number {
+  return value + 0;
 }
 
 /** Build the whole airframe from the airframe's own data file. */
@@ -132,52 +317,172 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
   fin.name = 'fin';
   const canopy = mesh(canopyGeometry(dimensions), materials.canopy);
   canopy.name = 'canopy';
-  const propellerDisc = mesh(
-    propellerDiscGeometry(dimensions.propeller),
-    materials.disc,
-  );
-  propellerDisc.name = 'propellerDisc';
-  propellerDisc.position.set(dimensions.propeller.stationX, 0, 0);
-  propellerDisc.castShadow = false;
+  canopy.castShadow = false;
+  const canopyFrame = mesh(canopyFrameGeometry(dimensions), materials.canopyFrame);
+  canopyFrame.name = 'canopyFrame';
+  // The greenhouse: the cabin's volume, tinted red with the roof band dark, so the
+  // stack reads deck -> raised cabin -> saddle -> wing.
+  const cabin = mesh(cabinGeometry(dimensions), materials.fuselage);
+  cabin.name = 'cabin';
+  // The dark blue accent stripe along the belt line (`Lateral.jpg`).
+  const fuselageStripe = mesh(fuselageStripeGeometry(dimensions), materials.stripe);
+  fuselageStripe.name = 'fuselageStripe';
+  fuselageStripe.castShadow = false;
 
-  const legs = new Mesh(gearLegGeometry(dimensions), materials.leg);
-  legs.name = 'gearLegs';
-  legs.castShadow = true;
+  const wingStruts = mesh(wingStrutGeometry(dimensions), materials.strut);
+  wingStruts.name = 'wingStruts';
+  // The wingtip checker block, and the painted lines on the skin.
+  const wingTipCheckers = mesh(wingTipCheckersGeometry(dimensions), materials.detail);
+  wingTipCheckers.name = 'wingTipCheckers';
+  wingTipCheckers.castShadow = false;
+  const panelLines = mesh(panelLinesGeometry(dimensions), materials.panelLine);
+  panelLines.name = 'panelLines';
+  panelLines.castShadow = false;
+  const externalHardware = mesh(externalHardwareGeometry(dimensions), materials.hardware);
+  externalHardware.name = 'externalHardware';
+  const mainGear = mesh(mainGearGeometry(dimensions), materials.leg);
+  mainGear.name = 'mainGear';
 
-  const propeller = new Group();
-  propeller.name = 'propeller';
-  propeller.position.set(dimensions.propeller.stationX, 0, 0);
-  const blades = new Mesh(propellerGeometry(dimensions.propeller), materials.propeller);
-  blades.castShadow = true;
-  propeller.add(blades);
+  // The hinged surfaces. Each is a child of its own pivot, so the deflection is
+  // the mesh's own rotation about the hinge and nothing else moves.
+  const aileronLeftPart = aileronGeometry(dimensions, -1);
+  const aileronRightPart = aileronGeometry(dimensions, 1);
+  const elevatorPart = elevatorGeometry(dimensions);
+  const rudderPart = rudderGeometry(dimensions);
+  const aileronLeftMesh = mesh(aileronLeftPart.geometry, materials.trim);
+  const aileronRightMesh = mesh(aileronRightPart.geometry, materials.trim);
+  const elevatorMesh = mesh(elevatorPart.geometry, materials.trim);
+  const rudderMesh = mesh(rudderPart.geometry, materials.trim);
+  const aileronLeft = hinge(aileronLeftPart, aileronLeftMesh, 'aileronLeft');
+  const aileronRight = hinge(aileronRightPart, aileronRightMesh, 'aileronRight');
+  const elevator = hinge(elevatorPart, elevatorMesh, 'elevator');
+  const rudder = hinge(rudderPart, rudderMesh, 'rudder');
 
-  const parts: Record<AirframePartName, Mesh> = {
+  group.add(
     fuselage,
+    fuselageStripe,
     wing,
     tailplane,
     fin,
     canopy,
+    canopyFrame,
+    cabin,
+    wingStruts,
+    wingTipCheckers,
+    panelLines,
+    externalHardware,
+    mainGear,
+    aileronLeft,
+    aileronRight,
+    elevator,
+    rudder,
+  );
+
+  // The navigation lights: red left, green right, white on the tail. One geometry
+  // for all three, and the lens sits inboard by its own radius so a wingtip light
+  // cannot push the model past the published wingspan.
+  const lightGeometry = navLightGeometry(
+    (dimensions.navLights[0] as NavLightDimensions).radius,
+  );
+  const lightMeshes: Record<string, Mesh> = {};
+  for (const light of dimensions.navLights) {
+    const lens = navLight(light, lightGeometry, materials);
+    lightMeshes[light.name] = lens;
+    group.add(lens);
+  }
+
+  // The gear: the two main legs are one merged mesh; the nose leg steers, so it
+  // lives inside the assembly that turns with the rudder.
+  const steer = new Group();
+  steer.name = 'noseSteer';
+  steer.position.set(dimensions.gear.noseStationX, 0, 0);
+  const noseLeg = mesh(noseLegGeometry(dimensions), materials.leg);
+  noseLeg.name = 'noseLeg';
+  steer.add(noseLeg);
+
+  // The wheels. One tyre geometry and one hub geometry, shared by all three, and
+  // each hub is a child of its tyre so a rolling tyre cannot leave its hub behind.
+  const tyreGeometry = wheelGeometry(dimensions.gear);
+  const hubGeometry = wheelHubGeometry(dimensions.gear);
+  const tyres = {} as Record<WheelName, Mesh>;
+  const hubs = {} as Record<WheelName, Mesh>;
+  for (const name of WHEEL_NAMES) {
+    const tyre = mesh(tyreGeometry, materials.tyre);
+    tyre.name = `wheel-${name}`;
+    const hub = mesh(hubGeometry, materials.hub);
+    hub.name = `hub-${name}`;
+    tyre.add(hub);
+    tyres[name] = tyre;
+    hubs[name] = hub;
+  }
+  tyres.mainLeft.position.set(
+    dimensions.gear.mainStationX,
+    dimensions.gear.axleY,
+    -dimensions.gear.halfTrack,
+  );
+  tyres.mainRight.position.set(
+    dimensions.gear.mainStationX,
+    dimensions.gear.axleY,
+    dimensions.gear.halfTrack,
+  );
+  // Inside the steering assembly, whose origin is the steering axis.
+  tyres.nose.position.set(0, dimensions.gear.axleY, 0);
+  steer.add(tyres.nose);
+  group.add(tyres.mainLeft, tyres.mainRight, steer);
+
+  const propellerDisc = mesh(propellerDiscGeometry(dimensions.propeller), materials.disc);
+  propellerDisc.name = 'propellerDisc';
+  propellerDisc.position.set(dimensions.propeller.stationX, 0, 0);
+  propellerDisc.castShadow = false;
+
+  const propeller = new Group();
+  propeller.name = 'propeller';
+  propeller.position.set(dimensions.propeller.stationX, 0, 0);
+  const blades = mesh(propellerGeometry(dimensions.propeller), materials.propeller);
+  blades.name = 'propellerBlades';
+  const propellerTips = mesh(propellerTipsGeometry(dimensions.propeller), materials.propellerTip);
+  propellerTips.name = 'propellerTips';
+  propellerTips.castShadow = false;
+  propeller.add(blades, propellerTips);
+  group.add(propellerDisc, propeller);
+
+  const parts: Record<AirframePartName, Mesh> = {
+    fuselage,
+    fuselageStripe,
+    canopyFrame,
+    cabin,
+    propellerTips,
+    wing,
+    canopy,
+    aileronLeft: aileronLeftMesh,
+    aileronRight: aileronRightMesh,
+    wingStruts,
+    wingTipCheckers,
+    panelLines,
+    externalHardware,
+    tailplane,
+    elevator: elevatorMesh,
+    fin,
+    rudder: rudderMesh,
+    mainGear,
+    navLightLeft: lightMeshes.left as Mesh,
+    navLightRight: lightMeshes.right as Mesh,
+    navLightTail: lightMeshes.tail as Mesh,
     propellerDisc,
   };
 
-  const wheelMeshes: Record<WheelName, Mesh> = {
-    mainLeft: mesh(wheelGeometry(dimensions.gear), materials.tyre),
-    mainRight: mesh(wheelGeometry(dimensions.gear), materials.tyre),
-    nose: mesh(wheelGeometry(dimensions.gear), materials.tyre),
+  const surfaces: Record<SurfaceName, Mesh> = {
+    aileronLeft: parts.aileronLeft,
+    aileronRight: parts.aileronRight,
+    elevator: parts.elevator,
+    rudder: parts.rudder,
   };
-  const wheelStations: Record<WheelName, readonly [number, number, number]> = {
-    mainLeft: [dimensions.gear.mainStationX, dimensions.gear.axleY, -dimensions.gear.halfTrack],
-    mainRight: [dimensions.gear.mainStationX, dimensions.gear.axleY, dimensions.gear.halfTrack],
-    nose: [dimensions.gear.noseStationX, dimensions.gear.axleY, 0],
-  };
-  for (const name of ['mainLeft', 'mainRight', 'nose'] as const) {
-    const wheel = wheelMeshes[name];
-    wheel.name = `wheel-${name}`;
-    wheel.position.set(...wheelStations[name]);
-  }
 
-  group.add(fuselage, wing, tailplane, fin, canopy, propellerDisc, legs, propeller);
-  group.add(wheelMeshes.mainLeft, wheelMeshes.mainRight, wheelMeshes.nose);
+  // The throws are the core's own derivation from the published millimetre
+  // throws: this file does not own a second set of angles.
+  const aileronThrow = flownDeflectionRad(aircraft, 'aileron');
+  const elevatorThrow = flownDeflectionRad(aircraft, 'elevator');
+  const rudderThrow = flownDeflectionRad(aircraft, 'rudder');
 
   let wheelAngle = 0;
   let propellerAngle = 0;
@@ -186,27 +491,81 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
     group,
     dimensions,
     parts,
-    wheels: wheelMeshes,
+    wheels: tyres,
+    wheelHubs: hubs,
+    surfaces,
+    steer,
     propeller,
-    update(state: FlightState, dt: number, throttle: number): void {
-      group.position.copy(nedToThree(state.position));
-      group.quaternion.copy(attitudeToThree(state.attitude));
+    update(state: FlightState, dt: number, controls: ControlInputs): void {
+      // per-frame start
+      group.position.set(state.position.x, -state.position.z, state.position.y);
+      SCRATCH_ATTITUDE.set(
+        state.attitude.x,
+        state.attitude.y,
+        state.attitude.z,
+        state.attitude.w,
+      );
+      SCRATCH_ATTITUDE.premultiply(FRAME_TURN).multiply(FRAME_TURN_INVERSE).normalize();
+      group.quaternion.copy(SCRATCH_ATTITUDE);
+
+      // The stick, clamped the way the core clamps it at use, so a caller cannot
+      // ask the model for more than the airframe's own throws.
+      const aileron = clampStick(controls.aileron);
+      const elevator = clampStick(controls.elevator);
+      const rudder = clampStick(controls.rudder);
+      // Stick right raises the right aileron and lowers the left: a positive
+      // rotation about +z drops a trailing edge behind the hinge.
+      surfaces.aileronRight.rotation.z = angle(-aileron * aileronThrow);
+      surfaces.aileronLeft.rotation.z = angle(aileron * aileronThrow);
+      // Pull raises the elevator's trailing edge; a right pedal swings the
+      // rudder's trailing edge right.
+      surfaces.elevator.rotation.z = angle(-elevator * elevatorThrow);
+      surfaces.rudder.rotation.y = angle(rudder * rudderThrow);
+      // The nose wheel steers with the pedal, at the linkage's own stop; the
+      // assembly's +y rotation turns a forward-pointing wheel to the left, so the
+      // core's positive-to-the-right angle is negated.
+      steer.rotation.y = angle(-steerAngle(aircraft, rudder));
 
       if (!(dt > 0)) {
         return;
       }
       // The propeller turns at the airframe's own design rpm, so a throttle
       // change is the only thing that changes it — no invented idle, no blur.
-      const revolutionsPerSecond = (aircraft.thrust.designRpm / 60) * throttle;
+      const revolutionsPerSecond = (aircraft.thrust.designRpm / 60) * controls.throttle;
       propellerAngle -= 2 * Math.PI * revolutionsPerSecond * dt;
       propeller.rotation.x = propellerAngle;
 
       // A tyre on the ground turns at the ground speed over its own radius.
       const groundSpeed = Math.hypot(state.velocity.x, state.velocity.y);
       wheelAngle -= (groundSpeed / dimensions.gear.wheelRadius) * dt;
-      for (const name of ['mainLeft', 'mainRight', 'nose'] as const) {
-        wheelMeshes[name].rotation.z = wheelAngle;
+      for (const name of WHEEL_NAMES) {
+        tyres[name].rotation.z = wheelAngle;
       }
+      // per-frame end
     },
   };
+}
+
+/** A navigation light: a glowing lens, in one colour each. */
+function navLight(
+  light: NavLightDimensions,
+  geometry: BufferGeometry,
+  materials: Livery,
+): Mesh {
+  const material =
+    light.name === 'left'
+      ? materials.navLightLeft
+      : light.name === 'right'
+        ? materials.navLightRight
+        : materials.navLightTail;
+  const lens = mesh(geometry, material);
+  lens.name =
+    light.name === 'left'
+      ? 'navLightLeft'
+      : light.name === 'right'
+        ? 'navLightRight'
+        : 'navLightTail';
+  lens.position.set(light.x, light.y, light.z);
+  lens.castShadow = false;
+  return lens;
 }

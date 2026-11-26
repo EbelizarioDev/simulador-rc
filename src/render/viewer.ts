@@ -15,6 +15,7 @@
 import { PCFSoftShadowMap, WebGLRenderer, type DirectionalLight, type Scene } from 'three';
 
 import type { Aircraft } from '../core/aircraft';
+import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
 import type { FlightState } from '../core/simulation';
 import { buildAirframe, type AirframeModel } from './airframe';
 import { CameraRig, type CameraMode } from './cameras';
@@ -31,6 +32,24 @@ export class Viewer {
   readonly airframe: AirframeModel;
 
   private readonly sun: DirectionalLight;
+
+  /**
+   * The stick the model draws with, allocated once.
+   *
+   * `render` accepts either the whole stick the core was handed — which is what
+   * `src/app/main.ts` passes now, so the ailerons, the elevator, the rudder and the
+   * nose wheel follow the pilot in the browser — or a bare throttle, for a caller
+   * that has nothing but a lever. A bare throttle is written into this object, so
+   * the fallback costs no allocation on the per-frame path either, and
+   * `tests/render/airframe.test.ts` pins that `main.ts` keeps passing the whole
+   * stick (`odd/tasks/airframe-fidelity.md`, L4).
+   */
+  private readonly stick: { aileron: number; elevator: number; rudder: number; throttle: number } = {
+    aileron: NEUTRAL_CONTROLS.aileron,
+    elevator: NEUTRAL_CONTROLS.elevator,
+    rudder: NEUTRAL_CONTROLS.rudder,
+    throttle: NEUTRAL_CONTROLS.throttle,
+  };
 
   constructor(canvas: HTMLCanvasElement, aircraft: Aircraft) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true });
@@ -59,9 +78,28 @@ export class Viewer {
     return this.cameras.cycle();
   }
 
-  /** Draw one frame from the core's state. `dt` is real seconds since the last. */
-  render(state: FlightState, dt: number, throttle: number): void {
-    this.airframe.update(state, dt, throttle);
+  /**
+   * Draw one frame from the core's state. `dt` is real seconds since the last.
+   *
+   * The third argument is the stick the core was handed, or a bare throttle for a
+   * caller that only has one; see `stick`.
+   */
+  render(
+    state: FlightState,
+    dt: number,
+    throttleOrControls: number | ControlInputs,
+  ): void {
+    let controls: ControlInputs;
+    if (typeof throttleOrControls === 'number') {
+      this.stick.throttle = throttleOrControls;
+      this.stick.aileron = NEUTRAL_CONTROLS.aileron;
+      this.stick.elevator = NEUTRAL_CONTROLS.elevator;
+      this.stick.rudder = NEUTRAL_CONTROLS.rudder;
+      controls = this.stick;
+    } else {
+      controls = throttleOrControls;
+    }
+    this.airframe.update(state, dt, controls);
     this.cameras.update(state, dt);
 
     const { position } = this.airframe.group;

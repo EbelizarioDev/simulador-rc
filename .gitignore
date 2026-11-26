@@ -20,3 +20,8 @@ build/
 .venv/
 __pycache__/
 *.py[cod]
+
+# Local aircraft reference photographs
+# Kept out of the text-only repository: never committed, never build input.
+# The owner's own directory is capital-R (`Reference/`), so the pattern covers both.
+[Rr]eference/

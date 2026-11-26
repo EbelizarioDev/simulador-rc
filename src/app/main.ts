@@ -144,7 +144,7 @@ export function startViewer(host: FrameHost): void {
     viewer.render(
       flight.state,
       Math.min(Math.max(elapsed, 0), MAX_FRAME_SECONDS),
-      flight.controls.throttle,
+      flight.controls,
     );
 
     if (now - lastHud >= HUD_PERIOD_MS) {
