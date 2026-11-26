@@ -22,8 +22,10 @@
  *
  * Keys are the terminal demo's (`W`/`S` throttle, arrows for elevator and aileron,
  * `A`/`D` rudder and nose wheel, `B` brakes, `G` wind, `R` reset) plus `C` for the
- * camera cycle. Key repeats are dropped: the ramp in `input.ts` already covers a
- * held key, and counting the browser's repeats as well would double it.
+ * camera cycle. What the browser adds is the release: `keyup` springs a stick back
+ * to centre, which is why `input.ts` owns a discrete, spring-loaded stick and the
+ * elevator's sign. Key repeats are dropped: the throttle lever's ramp already
+ * covers a held key, and counting the browser's repeats as well would double it.
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';

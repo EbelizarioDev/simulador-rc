@@ -88,10 +88,14 @@
   <body>
     <canvas id="view"></canvas>
     <div id="hud" class="panel"></div>
+    <!--
+      `white-space: pre`: every source line below is a line on screen, so keep each
+      one whole. The sticks spring back on their own; the throttle is a lever.
+    -->
     <div id="legend" class="panel">
-      <b>W/S</b> throttle &nbsp; <b>&uarr;/&darr;</b> elevator &nbsp; <b>&larr;/&rarr;</b> aileron
-      &nbsp; <b>A/D</b> rudder / nose wheel &nbsp; <b>B</b> brakes &nbsp; <b>G</b> wind
-      &nbsp; <b>R</b> reset &nbsp; <b>C</b> camera
+      <b>W/S</b> throttle &nbsp; <b>&uarr;</b> nose down / <b>&darr;</b> nose up &nbsp; <b>&larr;/&rarr;</b> aileron
+      <b>A/D</b> rudder / nose wheel &nbsp; <b>B</b> brakes &nbsp; <b>G</b> wind &nbsp; <b>R</b> reset &nbsp; <b>C</b> camera
+      sticks: full deflection while held, centre on release &nbsp; throttle: notches, stays put
     </div>
     <pre id="error"></pre>
     <!--

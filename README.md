@@ -5,7 +5,7 @@ A flight simulator for RC pilots, built from the physics up. What exists today i
 crash instead of hiding it — and the first slice of milestone M2: a 3D viewer in the browser that
 flies that same model with no second physics path anywhere (see [Fly it](#fly-it)). There is no
 UI, no device model and no lesson arc yet. The owner judges the model by flying it, so both ways
-of flying it exist and they fly identically.
+of flying it exist and they fly the same model.
 
 The reference airframe is the owner's **FMS Ranger V2 1220 mm** (EPO foam, electric, tricycle
 gear, no flaps), the way he flies it: 3S 2200 mAh pack, no gyro. Every coefficient in the model
@@ -57,7 +57,7 @@ flat rotation: see `docs/calibration/ranger-v2-1220.md` §7.8) is what you will 
 | Key | What it does |
 |---|---|
 | `W` / `S` | throttle up / down |
-| `UP` / `DOWN` | elevator up / down (pitch) |
+| `UP` / `DOWN` | elevator: `UP` pitches the nose down (stick forward), `DOWN` pitches it up |
 | `LEFT` / `RIGHT` | aileron left / right (roll) |
 | `A` / `D` | rudder left / right (yaw, and the nose wheel on the strip) |
 | `B` | brakes on / off (ramps to the full pedal) |
@@ -65,7 +65,16 @@ flat rotation: see `docs/calibration/ranger-v2-1220.md` §7.8) is what you will 
 | `R` | reset to the strip, at rest, sticks centred |
 | `C` | cycle the camera: chase, cockpit, side |
 
-Hold a key and the control ramps; let go and it stays where you left it. The HUD shows airspeed
+The three sticks are **digital and spring-loaded** on a keyboard: a key puts its channel at full
+deflection and letting go springs it back to centre, the way a transmitter stick does, because a key
+has no proportional travel and there is no half stick to give it. The elevator keys are the elevator
+stick itself: `UP` is the stick pushed forward and the nose goes **down**, `DOWN` is the stick pulled
+back and the nose goes up. The throttle is a lever and not a stick — `W`/`S` move it one notch per
+press and it ramps while a key is held, and it stays where you leave it — and `B` ramps the brake to
+the pedal. A gamepad, when there is one, will hand over an absolute stick position that the keys
+never overwrite (see the note in `src/app/input.ts`).
+
+The HUD shows airspeed
 both in m/s and as a multiple of the **derived** 1 g stall speed, height of the lowest wheel above
 the strip, vertical speed, pitch, bank, heading, angle of attack, throttle and thrust, the three
 control positions, per-wheel gear state (`ON THE STRIP`, `ROTATING`, `AIRBORNE`, or

@@ -1,26 +1,38 @@
 /**
  * The keyboard: `KeyboardEvent.code` in, pilot positions out.
  *
- * The mapping is the terminal demo's, key for key and notch for notch, and
- * `tests/render/input.test.ts` drives `tools/demo/input.ts` and this file with the
- * same presses and demands the same pilot. That matters because the owner has
- * already flown the terminal demo: a different feel in the browser would be a
- * second aircraft to learn.
+ * The keys are the terminal demo's, key for key, and the throttle lever, the brake
+ * toggle and the two switches do exactly what they do there. What differs is *how
+ * a key moves a surface*, and it differs deliberately, because a browser has
+ * something a terminal does not: a key-release event.
  *
- * The one thing that had to change is *how a hold works*. A terminal has no
- * key-release event, so the demo counts the terminal's auto-repeat and every key
- * event is one notch. A browser has `keydown`/`keyup` and fires repeated
- * `keydown`s while a key is held, so this file:
+ * - The three **stick** channels are digital and spring-loaded. A key puts its
+ *   channel at full deflection (`±1`) and letting go returns it to centre. No
+ *   notch, no ramp, no latching on release: `keydown` is full travel, `keyup` is
+ *   the stick let go. `tick()` never touches them.
+ * - The elevator keys are the elevator **stick of a transmitter**, not a trim
+ *   switch: `UP` is the stick pushed forward and the nose goes down, `DOWN` is the
+ *   stick pulled back and the nose goes up. That is the opposite of the core's
+ *   `+elevator` = pull (`src/core/forces.ts`), which is right about the surface, so
+ *   the inversion lives here in `KEY_ACTIONS` and nowhere else.
+ * - The **throttle** is a lever and not a stick, so it keeps the terminal's model:
+ *   one notch on the press, then a ramp at `REPEAT_PER_SECOND` notches per second
+ *   while the key is held — the travel per second the terminal's auto-repeat gives
+ *   — driven by the caller's fixed step, not by a timer of its own. Release and the
+ *   lever stays where it is. The brake toggle keeps its ramp too.
  *
- * - applies **one notch on the press**, so a tap is one notch and the two feel the
- *   same at the start;
- * - then ramps while the key is held, at `REPEAT_PER_SECOND` notches per second —
- *   the same travel per second the terminal's auto-repeat gives — driven by the
- *   core's own fixed step, not by a timer of its own;
- * - and keeps the position on release, because a gimbal does not spring back.
+ * The DOM handler is expected to drop `event.repeat` events: the lever's ramp
+ * already covers the hold, and counting the repeats as well would double it.
  *
- * The DOM handler is expected to drop `event.repeat` events: the ramp already
- * covers the hold, and counting the repeats twice would double the speed.
+ * A terminal has no key-release event, so `tools/demo/input.ts` keeps the notch
+ * model it can have. `tests/render/input.test.ts` drives both files with the same
+ * presses and states that difference rather than hiding it.
+ *
+ * **A gamepad, when there is one, hands over an absolute position** (`setStick`)
+ * and this file never throws it away: a keyboard key owns a channel only while it
+ * is down, and on release the channel falls back to the absolute position instead
+ * of to zero. Do not make the keyboard's discrete path write a channel that no key
+ * of its own is holding: the sticks must be able to dictate where each surface is.
  */
 
 import type { ControlInputs } from '../core/forces';
@@ -28,57 +40,64 @@ import type { ControlInputs } from '../core/forces';
 /** How far one press moves the throttle lever. */
 export const THROTTLE_NOTCH = 0.05;
 
-/** How far one press moves the elevator or the aileron, -1..+1 travel. */
-export const STICK_NOTCH = 0.05;
-
-/** Rudder moves in bigger notches: it is a pedal, and it is used in bursts. */
-export const RUDDER_NOTCH = 0.08;
-
 /** Full brake travel per second while the toggle ramps. */
 export const BRAKE_RAMP_PER_SECOND = 6;
 
 /**
- * Notches per second while a key is held: 20 Hz, the rate a terminal's auto-repeat
- * delivers the demo's one-notch events. Holding a control for a second therefore
- * moves it exactly as far in the browser as in the terminal.
+ * Notches per second while a throttle key is held: 20 Hz, the rate a terminal's
+ * auto-repeat delivers the demo's one-notch events. Holding the lever for a second
+ * therefore moves it exactly as far in the browser as in the terminal.
  */
 export const REPEAT_PER_SECOND = 20;
 
 /** The key that cycles the camera. It is a view control, not a channel. */
 export const CAMERA_KEY = 'KeyC';
 
+/**
+ * Which way the elevator keys move the stick, in the core's signs. `UP` is the
+ * elevator stick pushed forward, and forward is nose **down**, the core's
+ * `-elevator`. The core documents `+elevator` = pull and pins it, so the inversion
+ * is here, in the mapping, and the airframe is left alone.
+ */
+const ELEVATOR_FORWARD = -1;
+
+/** The three stick channels, by the core's names, in the core's order. */
+const STICK_AXES = ['elevator', 'aileron', 'rudder'] as const;
+
+/** A stick channel the keyboard can drive. */
+export type StickAxis = (typeof STICK_AXES)[number];
+
 /** One thing a key asked the pilot to do. */
 export type KeyAction =
   | { readonly kind: 'throttle'; readonly delta: number }
-  | {
-      readonly kind: 'control';
-      readonly axis: 'elevator' | 'aileron' | 'rudder';
-      readonly delta: number;
-    }
+  | { readonly kind: 'stick'; readonly axis: StickAxis; readonly position: number }
   | { readonly kind: 'brakes' }
   | { readonly kind: 'wind' }
   | { readonly kind: 'reset' };
 
 /**
- * `KeyboardEvent.code` to action: the terminal demo's `w`/`s`, `a`/`d`, `b`/`g`/`r`
- * and cursor keys, with the same signs and the same notches.
+ * `KeyboardEvent.code` to action: the terminal demo's keys. The stick keys carry a
+ * **position** — full travel, `±1` — because a keyboard stick springs to centre;
+ * the throttle keys carry a **delta**, because the lever keeps the terminal's
+ * notches. `ArrowUp` is the elevator stick forward, so it is `-1` and the nose goes
+ * down; `ArrowRight` rolls right and `D` is the right pedal, the core's own signs.
  */
 export const KEY_ACTIONS: Readonly<Record<string, KeyAction>> = {
   KeyW: { kind: 'throttle', delta: THROTTLE_NOTCH },
   KeyS: { kind: 'throttle', delta: -THROTTLE_NOTCH },
-  KeyA: { kind: 'control', axis: 'rudder', delta: -RUDDER_NOTCH },
-  KeyD: { kind: 'control', axis: 'rudder', delta: RUDDER_NOTCH },
+  KeyA: { kind: 'stick', axis: 'rudder', position: -1 },
+  KeyD: { kind: 'stick', axis: 'rudder', position: 1 },
   KeyB: { kind: 'brakes' },
   KeyG: { kind: 'wind' },
   KeyR: { kind: 'reset' },
-  ArrowUp: { kind: 'control', axis: 'elevator', delta: STICK_NOTCH },
-  ArrowDown: { kind: 'control', axis: 'elevator', delta: -STICK_NOTCH },
-  ArrowRight: { kind: 'control', axis: 'aileron', delta: STICK_NOTCH },
-  ArrowLeft: { kind: 'control', axis: 'aileron', delta: -STICK_NOTCH },
+  ArrowUp: { kind: 'stick', axis: 'elevator', position: ELEVATOR_FORWARD },
+  ArrowDown: { kind: 'stick', axis: 'elevator', position: -ELEVATOR_FORWARD },
+  ArrowRight: { kind: 'stick', axis: 'aileron', position: 1 },
+  ArrowLeft: { kind: 'stick', axis: 'aileron', position: -1 },
 };
 
-/** Hold a stick axis inside -1..+1, the way the core holds it. */
-function stickAxis(value: number): number {
+/** Hold a stick channel inside -1..+1, the way the core holds it. */
+function clampStick(value: number): number {
   return Math.min(1, Math.max(-1, value));
 }
 
@@ -87,14 +106,18 @@ function lever(value: number): number {
   return Math.min(1, Math.max(0, value));
 }
 
-/** True for the actions that ramp while a key is held. */
-function isRamp(action: KeyAction): action is Extract<KeyAction, { delta: number }> {
-  return action.kind === 'throttle' || action.kind === 'control';
+/** The stick action a key carries, if it carries one. */
+function stickAction(code: string): Extract<KeyAction, { kind: 'stick' }> | undefined {
+  const action = KEY_ACTIONS[code];
+  return action !== undefined && action.kind === 'stick' ? action : undefined;
 }
 
 /**
- * The pilot: four control positions that persist, plus the brake pedal and the two
- * toggles. Same fields and same semantics as `tools/demo/input.ts`'s `Pilot`.
+ * The pilot: four control positions, plus the brake pedal and the two toggles.
+ *
+ * The stick fields are the positions the core is handed, merged from the two
+ * sources that can move them: the keyboard's discrete keys while one is down, and
+ * an absolute device's own position otherwise.
  */
 export class Pilot {
   throttle = 0;
@@ -113,40 +136,75 @@ export class Pilot {
 
   private brakeTarget = 0;
 
-  /** The keys currently held down, by `KeyboardEvent.code`. */
-  private readonly held = new Set<string>();
+  /** The throttle keys held down. The lever ramps while one of them is. */
+  private readonly throttleKeys = new Set<string>();
 
-  /** A key went down: one notch now, and keep ramping while it stays down. */
+  /** The stick keys held down, oldest first: the newest one for a channel wins. */
+  private readonly stickKeys: string[] = [];
+
+  /**
+   * The absolute stick position of a device that has its own gimbal, per channel,
+   * centred until something sets it. See the note at the top of the file.
+   */
+  private readonly absolute: Record<StickAxis, number> = {
+    elevator: 0,
+    aileron: 0,
+    rudder: 0,
+  };
+
+  /** A key went down: a stick to full travel, the throttle lever one notch on. */
   press(code: string): void {
     const action = KEY_ACTIONS[code];
     if (action === undefined) {
       return;
     }
-    this.apply(action);
-    if (isRamp(action)) {
-      this.held.add(code);
+    switch (action.kind) {
+      case 'stick':
+        if (!this.stickKeys.includes(code)) {
+          this.stickKeys.push(code);
+        }
+        this.settleStick(action.axis);
+        return;
+      case 'throttle':
+        this.apply(action);
+        this.throttleKeys.add(code);
+        return;
+      default:
+        this.apply(action);
     }
   }
 
-  /** A key came up: the control stays where the ramp left it. */
+  /** A key came up: a stick springs back to centre, the lever stays put. */
   release(code: string): void {
-    this.held.delete(code);
+    this.throttleKeys.delete(code);
+    const action = KEY_ACTIONS[code];
+    if (action === undefined || action.kind !== 'stick') {
+      return;
+    }
+    const at = this.stickKeys.indexOf(code);
+    if (at < 0) {
+      return;
+    }
+    this.stickKeys.splice(at, 1);
+    this.settleStick(action.axis);
   }
 
-  /** Apply one action. Unknown combinations do nothing, by construction. */
-  apply(action: KeyAction): void {
+  /**
+   * An absolute stick position, -1..+1, from a device with its own gimbal — a
+   * gamepad, when there is one. The keyboard never overwrites it: while one of its
+   * keys is down it has that channel, and when the key comes up the channel falls
+   * back to this position rather than to zero.
+   */
+  setStick(axis: StickAxis, position: number): void {
+    this.absolute[axis] = clampStick(position);
+    this.settleStick(axis);
+  }
+
+  /** Apply a lever, brake or switch action. The stick keys own their channels. */
+  apply(action: Exclude<KeyAction, { kind: 'stick' }>): void {
     switch (action.kind) {
       case 'throttle':
         this.throttle = lever(this.throttle + action.delta);
-        return;
-      case 'control':
-        if (action.axis === 'elevator') {
-          this.elevator = stickAxis(this.elevator + action.delta);
-        } else if (action.axis === 'aileron') {
-          this.aileron = stickAxis(this.aileron + action.delta);
-        } else {
-          this.rudder = stickAxis(this.rudder + action.delta);
-        }
         return;
       case 'brakes':
         this.brakeTarget = this.brakeTarget > 0 ? 0 : 1;
@@ -161,20 +219,16 @@ export class Pilot {
   }
 
   /**
-   * One tick of real time: ramp every held key and the brake pedal. The caller is
-   * the fixed-step loop, so a tick is `FIXED_STEP_SECONDS`, never a wall clock.
+   * One tick of real time: ramp the held throttle keys and the brake pedal. The
+   * sticks are not here — a keyboard stick is a throw and a spring, not a ramp —
+   * and the caller is the fixed-step loop, so a tick is `FIXED_STEP_SECONDS`, never
+   * a wall clock.
    */
   tick(dt: number): void {
-    for (const code of this.held) {
+    for (const code of this.throttleKeys) {
       const action = KEY_ACTIONS[code];
-      if (action === undefined || !isRamp(action)) {
-        continue;
-      }
-      const delta = action.delta * REPEAT_PER_SECOND * dt;
-      if (action.kind === 'throttle') {
-        this.apply({ kind: 'throttle', delta });
-      } else {
-        this.apply({ kind: 'control', axis: action.axis, delta });
+      if (action !== undefined && action.kind === 'throttle') {
+        this.apply({ kind: 'throttle', delta: action.delta * REPEAT_PER_SECOND * dt });
       }
     }
 
@@ -204,13 +258,15 @@ export class Pilot {
   /** Sticks centred, throttle closed, brake released, every key let go. */
   centre(): void {
     this.throttle = 0;
-    this.elevator = 0;
-    this.aileron = 0;
-    this.rudder = 0;
     this.brakes = 0;
     this.brakeTarget = 0;
     this.resetRequested = false;
-    this.held.clear();
+    for (const axis of STICK_AXES) {
+      this.absolute[axis] = 0;
+      this[axis] = 0;
+    }
+    this.throttleKeys.clear();
+    this.stickKeys.length = 0;
   }
 
   /** Read and clear the reset request, so one press resets once. */
@@ -218,5 +274,26 @@ export class Pilot {
     const requested = this.resetRequested;
     this.resetRequested = false;
     return requested;
+  }
+
+  /** The newest stick key still down for a channel, if any. */
+  private heldStick(axis: StickAxis): Extract<KeyAction, { kind: 'stick' }> | undefined {
+    for (let index = this.stickKeys.length - 1; index >= 0; index -= 1) {
+      const action = stickAction(this.stickKeys[index] as string);
+      if (action !== undefined && action.axis === axis) {
+        return action;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Re-derive one stick channel: the keyboard's key while one is down, the absolute
+   * position of the device otherwise. This is the only writer of the three stick
+   * fields, so neither source can half-overwrite the other.
+   */
+  private settleStick(axis: StickAxis): void {
+    const key = this.heldStick(axis);
+    this[axis] = clampStick(key === undefined ? this.absolute[axis] : key.position);
   }
 }

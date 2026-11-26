@@ -1,31 +1,37 @@
 /**
- * The keyboard, pinned against the terminal demo's.
+ * The browser keyboard: discrete sticks, a lever throttle, and the one difference
+ * from the terminal demo that stays deliberate.
  *
- * A browser has key-release events and a terminal does not, so the browser ramps
- * a held key instead of counting the terminal's auto-repeat. What must not differ
- * is the *mapping*: the same keys move the same controls by the same notch, the
- * brake is a toggle that ramps to the pedal, `R` asks for a reset and `G` toggles
- * the wind. The comparison drives `tools/demo/input.ts` with the character a
- * terminal would send and drives `src/app/input.ts` with the `KeyboardEvent.code`
- * a browser sends, and demands the same pilot afterwards.
+ * A browser has `keydown`/`keyup`, so it can fly the way the owner flies a
+ * transmitter. The three stick channels are **digital**: a key puts its channel at
+ * full deflection and letting go springs it back to centre. The elevator keys are
+ * the elevator stick, so `UP` is the stick pushed forward and the nose goes down.
+ * The throttle is a lever and not a stick, so it keeps the terminal demo's notches
+ * and its ramp, and the brake keeps its toggle ramp.
+ *
+ * A terminal has no key-release event, so `tools/demo/input.ts` keeps the notch
+ * model it can have. The comparison below drives both with the same presses and
+ * states that difference instead of hiding it, and pins the nose direction against
+ * the airframe rather than against a number this file already knows.
  */
 
 import { describe, expect, it } from 'vitest';
 
+import { AIRCRAFT } from '../../src/app/flight';
 import {
   BRAKE_RAMP_PER_SECOND,
   KEY_ACTIONS,
   Pilot,
   REPEAT_PER_SECOND,
-  RUDDER_NOTCH,
-  STICK_NOTCH,
   THROTTLE_NOTCH,
 } from '../../src/app/input';
+import { NEUTRAL_CONTROLS, aerodynamicMoment, type ControlInputs } from '../../src/core/forces';
+import { vec3 } from '../../src/core/frames';
+import { FIXED_STEP_SECONDS } from '../../src/core/simulation';
 import {
   KeyParser,
   Pilot as TerminalPilot,
   BRAKE_RAMP_PER_SECOND as TERMINAL_BRAKE_RAMP,
-  RUDDER_NOTCH as TERMINAL_RUDDER_NOTCH,
   STICK_NOTCH as TERMINAL_STICK_NOTCH,
   THROTTLE_NOTCH as TERMINAL_THROTTLE_NOTCH,
 } from '../../tools/demo/input';
@@ -45,63 +51,141 @@ const SAME_KEYS: readonly (readonly [string, string])[] = [
   ['ArrowLeft', '\u001b[D'],
 ];
 
-describe('the browser keyboard maps the same keys as the terminal demo', () => {
-  it('moves the same control by the same notch for every key', () => {
-    const terminal = new KeyParser();
-    for (const [code, characters] of SAME_KEYS) {
-      const theirs = terminal.push(characters);
-      const ours = KEY_ACTIONS[code];
-      expect(ours, `no browser action for ${code}`).toBeDefined();
-      expect(theirs).toHaveLength(1);
-      expect(ours).toEqual(theirs[0]);
-    }
+/** The channel a key action names, whichever shape each file spells it in. */
+function channel(action: unknown): string {
+  const record = action as { kind: string; axis?: string };
+  return record.axis ?? record.kind;
+}
+
+/**
+ * A cruise-ish condition: the nose a little up, air moving forward at 9 m/s, no
+ * rates. The airframe is the shipped Ranger, not a stand-in.
+ */
+const CRUISE = vec3(9, 0, 0.5);
+
+/**
+ * The pitch moment the airframe answers this stick with, N m about body +Y. The
+ * core pins +Y as **nose-up** (`tests/unit/forces.test.ts`), and the difference
+ * against the centred stick removes the airframe's own `Cm0` — it trims nose-up at
+ * zero angle of attack — so what is left is the elevator's own answer.
+ */
+function pitchMoment(stick: ControlInputs): number {
+  const moment = (controls: ControlInputs): number =>
+    aerodynamicMoment(AIRCRAFT, CRUISE, vec3(0, 0, 0), controls).y;
+  return moment(stick) - moment(NEUTRAL_CONTROLS);
+}
+
+/**
+ * Which way the nose goes while `code` is held, read off the airframe. This is the
+ * claim S1 is about: not the sign of a stick number, the direction of the pitch.
+ */
+function noseWhileHeld(code: string): 'up' | 'down' {
+  const pilot = new Pilot();
+  pilot.press(code);
+  const moment = pitchMoment(pilot.controls());
+  expect(moment, `${code} does not move the elevator`).not.toBe(0);
+  return moment > 0 ? 'up' : 'down';
+}
+
+describe('the elevator keys are a transmitter stick, and the nose follows them', () => {
+  it('pitches the nose down for UP, the stick pushed forward', () => {
+    expect(noseWhileHeld('ArrowUp')).toBe('down');
   });
 
-  it('uses the terminal demo’s own travel numbers', () => {
-    expect(THROTTLE_NOTCH).toBe(TERMINAL_THROTTLE_NOTCH);
-    expect(STICK_NOTCH).toBe(TERMINAL_STICK_NOTCH);
-    expect(RUDDER_NOTCH).toBe(TERMINAL_RUDDER_NOTCH);
-    expect(BRAKE_RAMP_PER_SECOND).toBe(TERMINAL_BRAKE_RAMP);
+  it('pitches the nose up for DOWN, the stick pulled back', () => {
+    expect(noseWhileHeld('ArrowDown')).toBe('up');
   });
 
-  it('reaches the same pilot state after the same key presses', () => {
-    const terminal = new TerminalPilot();
-    const browser = new Pilot();
-    const parser = new KeyParser();
-    const codeFor = new Map(SAME_KEYS.map(([code, characters]) => [characters, code]));
-    const sequence = ['w', 'w', 'w', '\u001b[A', '\u001b[C', 'a', 'b', '\u001b[D', 's'];
-    for (const character of sequence) {
-      for (const action of parser.push(character)) {
-        terminal.apply(action);
-      }
-      const code = codeFor.get(character);
-      if (code !== undefined) {
-        browser.press(code);
-      }
-    }
-    // One press is one notch in both, before any clock has ticked.
-    expect(browser.throttle).toBeCloseTo(terminal.throttle, 12);
-    expect(browser.elevator).toBeCloseTo(terminal.elevator, 12);
-    expect(browser.aileron).toBeCloseTo(terminal.aileron, 12);
-    expect(browser.rudder).toBeCloseTo(terminal.rudder, 12);
-    expect(browser.brakes).toBeCloseTo(terminal.brakes, 12);
-    expect(browser.brakesOn).toBe(terminal.brakesOn);
-    expect(browser.controls()).toEqual(terminal.controls());
-
-    // The brake ramp is the caller's clock in both: same dt, same pedal.
-    terminal.tick(1 / 250);
-    browser.tick(1 / 250);
-    expect(browser.brakes).toBeCloseTo(terminal.brakes, 12);
-    expect(browser.brakes).toBeGreaterThan(0);
+  it('inverts the key in this mapping, not in the core, and pins which sign it is', () => {
+    // `src/core/forces.ts` documents `+elevator = pull` and
+    // `tests/unit/forces.test.ts` pins a positive elevator to a nose-up moment. The
+    // airframe is right about the surface; what was wrong was mapping a keyboard's
+    // UP to a pull. So the flip lives here, in `KEY_ACTIONS`, and the core is not
+    // touched.
+    expect(KEY_ACTIONS.ArrowUp).toMatchObject({ axis: 'elevator', position: -1 });
+    expect(KEY_ACTIONS.ArrowDown).toMatchObject({ axis: 'elevator', position: 1 });
   });
 });
 
-describe('holding a key ramps the control and releasing keeps it', () => {
-  it('ramps the throttle while the key is held and holds the position after release', () => {
+describe('the keyboard sticks are digital: full deflection on press, centre on release', () => {
+  const STICKS = [
+    ['ArrowUp', 'elevator', -1],
+    ['ArrowDown', 'elevator', 1],
+    ['ArrowRight', 'aileron', 1],
+    ['ArrowLeft', 'aileron', -1],
+    ['KeyD', 'rudder', 1],
+    ['KeyA', 'rudder', -1],
+  ] as const;
+
+  it('puts the channel at full deflection the moment the key goes down', () => {
+    for (const [code, axis, expected] of STICKS) {
+      const pilot = new Pilot();
+      expect(pilot[axis], 'a stick starts centred').toBe(0);
+      pilot.press(code);
+      expect(pilot[axis], code).toBe(expected);
+      expect(pilot.controls()[axis], code).toBe(expected);
+    }
+  });
+
+  it('springs the channel back to centre the moment the key comes up', () => {
+    for (const [code] of STICKS) {
+      const pilot = new Pilot();
+      pilot.press(code);
+      pilot.release(code);
+      // Full deflection, then nothing: no notch, no latch, no residue.
+      expect(pilot.elevator, code).toBe(0);
+      expect(pilot.aileron, code).toBe(0);
+      expect(pilot.rudder, code).toBe(0);
+    }
+  });
+
+  it('counts no notches: a second keydown on the same key is still full deflection', () => {
+    const pilot = new Pilot();
+    pilot.press('ArrowRight');
+    const first = pilot.aileron;
+    pilot.press('ArrowRight');
+    expect(pilot.aileron).toBe(first);
+    expect(pilot.aileron).toBe(1);
+  });
+
+  it('gives the channel to the newest key down, and back to the older one on release', () => {
+    const pilot = new Pilot();
+    pilot.press('ArrowDown');
+    pilot.press('ArrowUp');
+    expect(pilot.elevator).toBe(-1);
+    pilot.release('ArrowUp');
+    expect(pilot.elevator).toBe(1);
+    pilot.release('ArrowDown');
+    expect(pilot.elevator).toBe(0);
+  });
+});
+
+describe('the fixed step ramps the lever and the brake, and nothing on the sticks', () => {
+  it('leaves a held stick at full deflection after one tick of the fixed step', () => {
+    const pilot = new Pilot();
+    pilot.press('ArrowDown');
+    pilot.tick(FIXED_STEP_SECONDS);
+    // Full travel, not full travel plus a step of ramp: the stick has no ramp.
+    expect(pilot.elevator).toBe(1);
+  });
+
+  it('does not ramp a held stick key and does not latch it on release', () => {
+    const pilot = new Pilot();
+    pilot.press('ArrowRight');
+    for (let step = 0; step < 40; step += 1) {
+      pilot.tick(0.05);
+    }
+    expect(pilot.aileron).toBe(1);
+    pilot.release('ArrowRight');
+    expect(pilot.aileron).toBe(0);
+    expect(pilot.rudder).toBe(0);
+  });
+
+  it('keeps ramping the throttle lever while its key is held', () => {
     const pilot = new Pilot();
     pilot.press('KeyW');
     // A second of holding: the terminal's 20 Hz auto-repeat would deliver 20
-    // notches in that second, so the browser ramps at 20 notches per second.
+    // notches in that second, so the lever ramps at 20 notches per second.
     for (let step = 0; step < 20; step += 1) {
       pilot.tick(1 / 20);
     }
@@ -120,26 +204,108 @@ describe('holding a key ramps the control and releasing keeps it', () => {
       12,
     );
   });
+});
 
-  it('ramps every axis key, and stops at the travel stops', () => {
+describe('an absolute stick position survives the keyboard', () => {
+  it('leaves a device’s stick where that device put it when no key is down', () => {
     const pilot = new Pilot();
-    const AXES = [
-      ['ArrowUp', 'elevator', 1],
-      ['ArrowDown', 'elevator', -1],
-      ['ArrowRight', 'aileron', 1],
-      ['ArrowLeft', 'aileron', -1],
-      ['KeyD', 'rudder', 1],
-      ['KeyA', 'rudder', -1],
-    ] as const;
-    for (const [code, axis, expected] of AXES) {
-      pilot.centre();
-      pilot.press(code);
-      for (let step = 0; step < 40; step += 1) {
-        pilot.tick(0.05);
-      }
-      pilot.release(code);
-      expect(pilot[axis], code).toBe(expected);
+    pilot.setStick('elevator', 0.35);
+    expect(pilot.elevator).toBeCloseTo(0.35, 12);
+    // A key on another channel comes and goes; the absolute channel is untouched.
+    pilot.press('ArrowRight');
+    pilot.release('ArrowRight');
+    pilot.tick(1 / 250);
+    expect(pilot.elevator).toBeCloseTo(0.35, 12);
+    // A key released without ever being pressed writes nothing at all.
+    pilot.release('ArrowDown');
+    expect(pilot.elevator).toBeCloseTo(0.35, 12);
+  });
+
+  it('hands the channel back to the absolute position when the key comes up', () => {
+    const pilot = new Pilot();
+    pilot.setStick('aileron', -0.4);
+    // While the key is down the keyboard has the channel, at full travel.
+    pilot.press('ArrowRight');
+    expect(pilot.aileron).toBe(1);
+    // And on the way up it goes back to the stick the device is holding, not to 0.
+    pilot.release('ArrowRight');
+    expect(pilot.aileron).toBeCloseTo(-0.4, 12);
+    expect(pilot.controls().aileron).toBeCloseTo(-0.4, 12);
+  });
+
+  it('centres the absolute stick too, so a reset leaves nothing hidden', () => {
+    const pilot = new Pilot();
+    pilot.setStick('rudder', 0.7);
+    pilot.centre();
+    expect(pilot.rudder).toBe(0);
+  });
+});
+
+describe('the terminal demo keeps its notch keyboard, and the difference is stated', () => {
+  it('names the same channel for the same key in both', () => {
+    const terminal = new KeyParser();
+    for (const [code, characters] of SAME_KEYS) {
+      const theirs = terminal.push(characters);
+      const ours = KEY_ACTIONS[code];
+      expect(ours, `no browser action for ${code}`).toBeDefined();
+      expect(theirs).toHaveLength(1);
+      expect(channel(ours), `the channel ${code} names`).toBe(channel(theirs[0]));
     }
+  });
+
+  it('keeps the terminal demo’s numbers wherever a key still travels by notch', () => {
+    // The stick and rudder notches are gone from the browser's input: its sticks
+    // are digital. The terminal keeps them, because it has no key-release event.
+    expect(THROTTLE_NOTCH).toBe(TERMINAL_THROTTLE_NOTCH);
+    expect(BRAKE_RAMP_PER_SECOND).toBe(TERMINAL_BRAKE_RAMP);
+  });
+
+  it('differs on purpose on the elevator key: a notch and a pull there, full travel and a push here', () => {
+    const terminal = new KeyParser();
+    const up = terminal.push('\u001b[A');
+    expect(up).toEqual([{ kind: 'control', axis: 'elevator', delta: TERMINAL_STICK_NOTCH }]);
+    const theirs = new TerminalPilot();
+    for (const action of up) {
+      theirs.apply(action);
+    }
+    // The terminal's UP is one notch of pull, and it stays there: no key release.
+    expect(theirs.elevator).toBe(TERMINAL_STICK_NOTCH);
+
+    const ours = new Pilot();
+    ours.press('ArrowUp');
+    // The browser's UP is the stick pushed forward, at full travel, while held.
+    expect(ours.elevator).toBe(-1);
+    ours.release('ArrowUp');
+    expect(ours.elevator).toBe(0);
+    // A terminal cannot express that release, so it keeps its position.
+    expect(theirs.elevator).toBe(TERMINAL_STICK_NOTCH);
+  });
+
+  it('files the same throttle, brake, wind and reset state after the same keys', () => {
+    const terminal = new TerminalPilot();
+    const browser = new Pilot();
+    const parser = new KeyParser();
+    const codeFor = new Map(SAME_KEYS.map(([code, characters]) => [characters, code]));
+    const sequence = ['w', 'w', 'w', 'b', 'g', 'r', 's'];
+    for (const character of sequence) {
+      for (const action of parser.push(character)) {
+        terminal.apply(action);
+      }
+      const code = codeFor.get(character);
+      if (code !== undefined) {
+        browser.press(code);
+      }
+    }
+    expect(browser.throttle).toBeCloseTo(terminal.throttle, 12);
+    expect(browser.brakesOn).toBe(terminal.brakesOn);
+    expect(browser.windOn).toBe(terminal.windOn);
+    expect(browser.takeReset()).toBe(terminal.takeReset());
+
+    // The brake ramp is the caller's clock in both: same dt, same pedal.
+    terminal.tick(1 / 250);
+    browser.tick(1 / 250);
+    expect(browser.brakes).toBeCloseTo(terminal.brakes, 12);
+    expect(browser.brakes).toBeGreaterThan(0);
   });
 });
 
