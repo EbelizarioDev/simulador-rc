@@ -8,7 +8,7 @@
  * bolted to the airframe instead of the world.
  */
 
-import { Vector3 } from 'three';
+import { Mesh, Scene, Vector3, type BufferGeometry, type Material } from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { AIRCRAFT } from '../../src/app/flight';
@@ -19,6 +19,8 @@ import {
   vec3,
 } from '../../src/core/frames';
 import { initialState } from '../../src/core/simulation';
+import { aircraftById } from '../../src/data/aircraft/registry';
+import { buildAirframe, disposeAirframe } from '../../src/render/airframe';
 import {
   CAMERA_MODES,
   CameraRig,
@@ -336,5 +338,108 @@ describe('the fixed side view', () => {
     rig.update(initialState({ position: vec3(0, 0, -1) }), 0.1);
     // North is +x and east is +z in three's frame; the strip runs along x.
     expect(Math.abs(rig.camera.position.z)).toBeGreaterThan(4);
+  });
+});
+
+/**
+ * Switching airframe in the viewer: the model is rebuilt from the new dimensions
+ * and the one it replaces is disposed.
+ *
+ * The viewer draws one airframe at a time, and that airframe is the one the owner
+ * selected, so a switch has to rebuild the mesh from the new data file's own
+ * dimensions rather than keep the model it already had. The camera rig is part of
+ * the same rebuild: the cockpit eye sits in the greenhouse the dimensions place,
+ * and a rig left over from the previous airframe would put the pilot's eye outside
+ * the cabin he is sitting in.
+ *
+ * `src/render/geometry.ts` still draws the Ranger's *shapes* whatever airframe it
+ * is handed (T4 owns the Cub's own shapes, and the HUD names the model being
+ * drawn); what is pinned here is that the *dimensions* follow the selection and
+ * that the replaced model is disposed, not leaked.
+ *
+ * Known gap, and it is three's own console that says it: `GearDimensions` in
+ * `src/render/geometry.ts` declares the tricycle's two stations, so building the
+ * **Cub's** model feeds `NaN` into the main-leg and nose-leg builders and three
+ * warns about a NaN bounding box. That is the gear half of T4/T2 and not this
+ * task's file to fix; it is why the viewer's `Mesh` row says the Cub's taildragger
+ * gear is not drawn yet.
+ */
+describe('switching airframes rebuilds the model from the new dimensions', () => {
+  const RANGER = aircraftById('ranger-v2-1220').aircraft;
+  const PA18 = aircraftById('pa18-super-cub-1700').aircraft;
+
+  it('hands the renderer the dimensions of the airframe that is selected', () => {
+    const ranger = buildAirframe(RANGER);
+    const cub = buildAirframe(PA18);
+    expect(ranger.dimensions.wing.span).toBeCloseTo(1.22, 9);
+    expect(cub.dimensions.wing.span).toBeCloseTo(1.7, 9);
+    expect(cub.dimensions.length).toBeCloseTo(1.136, 9);
+    expect(cub.dimensions.wing.area).toBeGreaterThan(ranger.dimensions.wing.area);
+    // A rebuild, not a relabelled Ranger: the stations of the two models differ.
+    expect(cub.dimensions.noseX).not.toBeCloseTo(ranger.dimensions.noseX, 3);
+    expect(cub.dimensions.cabin.frontX).not.toBeCloseTo(ranger.dimensions.cabin.frontX, 3);
+    expect(cub.group.name).toBe('airframe');
+  });
+
+  it('disposes the model it replaces, once per geometry and material, and unmounts it', () => {
+    // The Ranger's shapes, because releasing a model is the same work whatever it
+    // was made of, and building the Cub's own report calls the tricycle gear
+    // builder with `NaN` stations (see the note on this suite).
+    const model = buildAirframe(RANGER);
+    const scene = new Scene();
+    scene.add(model.group);
+
+    const disposals = new Map<BufferGeometry | Material, number>();
+    model.group.traverse((object) => {
+      if (!(object instanceof Mesh)) {
+        return;
+      }
+      const materials = Array.isArray(object.material) ? object.material : [object.material];
+      for (const disposable of [object.geometry, ...materials]) {
+        if (disposals.has(disposable)) {
+          continue;
+        }
+        disposals.set(disposable, 0);
+        disposable.addEventListener('dispose', () => {
+          disposals.set(disposable, (disposals.get(disposable) ?? 0) + 1);
+        });
+      }
+    });
+    expect(disposals.size).toBeGreaterThan(20);
+
+    disposeAirframe(model);
+    // Unmounted from the scene, and every geometry and material released exactly
+    // once — three disposes a shared tyre geometry once, not once per wheel.
+    expect(scene.children).not.toContain(model.group);
+    expect(model.group.parent).toBeNull();
+    expect([...disposals.values()].filter((count) => count !== 1)).toEqual([]);
+  });
+
+  it('seats the cockpit camera in the canopy of the airframe it is handed', () => {
+    const rangerDimensions = airframeDimensions(RANGER);
+    const cubDimensions = airframeDimensions(PA18);
+    const ranger = new CameraRig(1, rangerDimensions);
+    const cub = new CameraRig(1, cubDimensions);
+    // chase -> cockpit, the cycle's own order.
+    ranger.cycle();
+    cub.cycle();
+    expect(ranger.mode).toBe('cockpit');
+    expect(cub.mode).toBe('cockpit');
+
+    const state = initialState({ position: vec3(0, 0, -1) });
+    ranger.update(state, 0.1);
+    cub.update(state, 0.1);
+
+    // Each eye sits inside its own greenhouse, not the other airframe's.
+    for (const [rig, dimensions] of [
+      [ranger, rangerDimensions],
+      [cub, cubDimensions],
+    ] as const) {
+      const { canopy } = dimensions;
+      expect(rig.camera.position.x).toBeGreaterThan(canopy.stationX - canopy.length / 2);
+      expect(rig.camera.position.x).toBeLessThan(canopy.stationX + canopy.length / 2);
+    }
+    // And they are not the same place, so a switch really re-seats the camera.
+    expect(ranger.camera.position.distanceTo(cub.camera.position)).toBeGreaterThan(0.02);
   });
 });

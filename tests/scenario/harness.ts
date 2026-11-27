@@ -19,7 +19,7 @@
 
 import { readFileSync } from 'node:fs';
 
-import { validateAircraft, type Aircraft } from '../../src/core/aircraft';
+import { validateAircraft, wheelIds, type Aircraft } from '../../src/core/aircraft';
 import { STILL_AIR } from '../../src/core/atmosphere';
 import {
   NEUTRAL_CONTROLS,
@@ -38,7 +38,6 @@ import {
   vec3,
 } from '../../src/core/frames';
 import {
-  WHEEL_IDS,
   clearances,
   restHeight,
   type WheelId,
@@ -107,10 +106,15 @@ export function wheelClearances(
  * Height of the nearest wheel above the plane, metres. Zero means touching and
  * anything above it means flying: the one observable that says whether the
  * airframe is on the wheels, rather than an assumption about the model.
+ *
+ * The wheels are the airframe's own (`wheelIds`): the tricycle's `nose` is `NaN` on
+ * a taildragger and vice versa, so a fixed trio of names would report `NaN` for the
+ * airframe whose third wheel has the other id — the same `NaN` L3 removed from the
+ * HUD's altitude.
  */
 export function lowestClearance(aircraft: Aircraft, state: FlightState): number {
   const heights = clearances(aircraft, state);
-  return Math.min(...WHEEL_IDS.map((id) => heights[id]));
+  return Math.min(...wheelIds(aircraft).map((id) => heights[id]));
 }
 
 /**

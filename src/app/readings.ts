@@ -2,19 +2,24 @@
  * Everything the HUD shows, derived from the state the core returned.
  *
  * This is a **second copy** of `tools/demo/flight.ts`'s `readings()`, and the copy
- * is forced rather than chosen: the demo reads the aircraft parameters with
- * `node:fs`, which a browser bundle cannot do, so the viewer imports the same JSON
- * through Vite instead. `tests/render/readings.test.ts` flies three states through
- * both copies — parked, climbing out banked, and slow with the nose up — in still
- * air and in the model's own wind, and demands the numbers agree to twelve decimal
- * places. If one of them is ever "fixed" alone, that test fails.
+ * is kept rather than merged: the two are separate entry points, and
+ * `tests/render/readings.test.ts` flies the same states through both — parked,
+ * climbing out banked, and slow with the nose up, in still air and in the model's
+ * own wind — and demands the numbers agree to twelve decimal places. If one of them
+ * is ever "fixed" alone, that test fails.
+ *
+ * **The wheels come from the aircraft, never from a trio of names.** `readingsFrom`
+ * asks `wheelIds(aircraft)` which wheels this airframe has, because the gear has two
+ * layouts (L3): a taildragger's third wheel is `tail`, and walking the tricycle's
+ * `mainLeft`/`mainRight`/`nose` left its own wheel unread and its height above the
+ * strip `NaN`. Asking the airframe is the only version that is true for both.
  *
  * No physics lives here either: every number is read out of the state through the
  * core's own public functions, exactly as the demo does it.
  */
 
 import type { Atmosphere } from '../core/atmosphere';
-import { stallSpeed, type Aircraft } from '../core/aircraft';
+import { stallSpeed, wheelIds, type Aircraft } from '../core/aircraft';
 import type { ControlInputs } from '../core/forces';
 import {
   DOWN,
@@ -27,7 +32,7 @@ import {
   sub,
   type Vec3,
 } from '../core/frames';
-import { WHEEL_IDS, clearances, type WheelId } from '../core/ground';
+import { clearances, type WheelId } from '../core/ground';
 import type { FlightState } from '../core/simulation';
 
 /**
@@ -99,8 +104,9 @@ export function readingsFrom(
   const alpha = angleOfAttack(rotateWorldToBody(state.attitude, airRelative));
   const heights = clearances(aircraft, state);
   const wheels = {} as Record<WheelId, boolean>;
+  const ids = wheelIds(aircraft);
   let lowest = Number.POSITIVE_INFINITY;
-  for (const id of WHEEL_IDS) {
+  for (const id of ids) {
     const height = heights[id];
     wheels[id] = height > LIFTOFF_CLEARANCE_M;
     lowest = Math.min(lowest, height);
@@ -124,7 +130,7 @@ export function readingsFrom(
     angleOfAttack: alpha,
     stalled: alpha >= ceilingAlpha(aircraft),
     wheels,
-    airborne: WHEEL_IDS.every((id) => wheels[id]),
+    airborne: ids.every((id) => wheels[id]),
     stallSpeedMs,
     controls,
     brakes,

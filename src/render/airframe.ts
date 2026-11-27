@@ -569,3 +569,40 @@ function navLight(
   lens.castShadow = false;
   return lens;
 }
+
+/**
+ * Unmount a model and release everything it owns.
+ *
+ * The viewer draws one airframe at a time and the owner can switch between them, so
+ * the model being replaced has to be given back rather than left in the scene: its
+ * `BufferGeometry` and its materials are GPU allocations in the browser, and one of
+ * each per keypress is a leak the owner's machine pays for.
+ *
+ * The release is **deduplicated**, because the model shares: one tyre geometry is
+ * drawn under all three wheels, and the livery materials are shared by whole
+ * families of parts. Disposing them once per object they appear on would ask three
+ * to tear the same buffer down three times; the sets below are what makes it once.
+ */
+export function disposeAirframe(model: AirframeModel): void {
+  model.group.removeFromParent();
+
+  const geometries = new Set<BufferGeometry>();
+  const materials = new Set<Material>();
+  model.group.traverse((object) => {
+    if (!(object instanceof Mesh)) {
+      return;
+    }
+    geometries.add(object.geometry);
+    const material = object.material;
+    for (const one of Array.isArray(material) ? material : [material]) {
+      materials.add(one);
+    }
+  });
+
+  for (const geometry of geometries) {
+    geometry.dispose();
+  }
+  for (const material of materials) {
+    material.dispose();
+  }
+}

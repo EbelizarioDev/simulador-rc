@@ -29,7 +29,10 @@
  *   walked two settings on a stutter would be a lever nobody could aim.
  *
  * The DOM handler is expected to drop `event.repeat` events: the lever's ramp
- * already covers the hold, and counting the repeats as well would double it.
+ * already covers the hold, and counting the repeats as well would double it. The
+ * **aircraft key** is dropped the same way and for the same reason: a repeat is the
+ * same press, and a selector that walked two models on a stutter would be a
+ * selector nobody could aim.
  *
  * A terminal has no key-release event, so `tools/demo/input.ts` keeps the notch
  * model it can have. `tests/render/input.test.ts` drives both files with the same
@@ -61,6 +64,16 @@ export const REPEAT_PER_SECOND = 20;
 
 /** The key that cycles the camera. It is a view control, not a channel. */
 export const CAMERA_KEY = 'KeyC';
+
+/**
+ * The key that cycles the aircraft: the owner's choice of which model he flies.
+ *
+ * `C` is the camera and `F` is the flap lever, so it is `M` — the model. The same
+ * key does the same thing in the terminal demo (`M`), which is the whole point of
+ * one mnemonic: the two ways of flying the same simulator should not need two
+ * legends for the same decision.
+ */
+export const AIRCRAFT_KEY = 'KeyM';
 
 /**
  * How close two lever positions have to be to be the same stop. The stops are
@@ -183,8 +196,8 @@ export class Pilot {
 
   private brakeTarget = 0;
 
-  /** The stops the flap lever ratchets through, read off the airframe once. */
-  private readonly flapStops: readonly number[];
+  /** The stops the flap lever ratchets through, read off the airframe it flies. */
+  private flapStops: readonly number[];
 
   /** The flap key held down, if any: a repeat of it is the same press. */
   private flapKeyHeld: string | undefined;
@@ -212,6 +225,22 @@ export class Pilot {
    */
   constructor(aircraft: Aircraft = AIRCRAFT) {
     this.flapStops = flapStops(aircraft);
+  }
+
+  /**
+   * Fly another airframe: re-read the flap stops off it and put the lever back to
+   * clean.
+   *
+   * The stops belong to the airframe and not to the keyboard, so a selector that
+   * changed the aircraft without changing them would leave `F` stepping settings no
+   * file declares — or refusing to step the flaps of the one aircraft that has
+   * them. The lever itself goes back to clean with the rest of the switch: the
+   * position it was in was a position of the previous aircraft.
+   */
+  useAircraft(aircraft: Aircraft): void {
+    this.flapStops = flapStops(aircraft);
+    this.flap = 0;
+    this.flapKeyHeld = undefined;
   }
 
   /** A key went down: a stick to full travel, the throttle lever one notch on. */

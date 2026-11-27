@@ -23,8 +23,8 @@ import {
 } from '../../src/core/aircraft';
 import { NEUTRAL_CONTROLS } from '../../src/core/forces';
 import { rotateBodyToWorld, vec3 } from '../../src/core/frames';
-import { contactOffsets } from '../../src/core/ground';
-import { initialState } from '../../src/core/simulation';
+import { contactOffsets, restHeight, restingPitchRad } from '../../src/core/ground';
+import { FIXED_STEP_SECONDS, initialState } from '../../src/core/simulation';
 import { AIRCRAFT, AppFlight, stripState, windyAir } from '../../src/app/flight';
 import { hudRows, type HudRow } from '../../src/app/hud';
 import { Pilot } from '../../src/app/input';
@@ -337,5 +337,96 @@ describe('the flap lever on the keyboard', () => {
     const flight = new AppFlight();
     flight.reset();
     expect(flight.controls.flap).toBe(0);
+  });
+});
+
+/**
+ * Which aircraft the owner is flying, said out loud.
+ *
+ * Two rows carry this slice's honesty requirement: the airframe's own name, so he
+ * can never be unsure which model he selected, and the name of the model whose
+ * *shapes* the renderer draws — still the Ranger's, because `src/render/geometry.ts`
+ * builds one set of shapes until T4 draws the Cub from its three-view. A
+ * Cub-proportioned Ranger passing itself off as a PA-18 would be exactly the quiet
+ * lie this repository refuses.
+ */
+describe('the HUD names the aircraft it is flying', () => {
+  it('names the selected airframe, and the model whose shapes are drawn', () => {
+    const ranger = rowsAt(AIRCRAFT, 0);
+    expect(row(ranger, 'Aircraft').value).toContain('Ranger V2 1220');
+    const rangerMesh = row(ranger, 'Mesh');
+    expect(rangerMesh.value).toContain('Ranger V2 1220');
+    expect(rangerMesh.value).not.toContain('not modelled');
+    expect(rangerMesh.flag).toBeUndefined();
+
+    const cub = rowsAt(PA18, 0);
+    expect(row(cub, 'Aircraft').value).toContain('PA-18 Super Cub 1700');
+    const cubMesh = row(cub, 'Mesh');
+    // Whose shapes are on the screen, and that they are not the Cub's own.
+    expect(cubMesh.value).toContain('Ranger V2 1220');
+    expect(cubMesh.value).toContain('not modelled');
+    expect(cubMesh.flag).toBe(true);
+  });
+
+  it('reads the gear off the wheel that airframe has, not the tricycle trio', () => {
+    expect(row(rowsAt(AIRCRAFT, 0), 'Gear').value).toContain('nose DOWN');
+    expect(row(rowsAt(PA18, 0), 'Gear').value).toContain('tail DOWN');
+  });
+});
+
+/**
+ * Switching airframe in the browser's flight.
+ *
+ * The switch is a reset onto the strip with the new airframe: time zero, at rest,
+ * sticks centred and the flaps up. Carrying the old state across would fly a
+ * nose-up Ranger attitude on PA-18 gear, and a lever position the new aircraft may
+ * not even declare — which the core refuses rather than ignoring.
+ */
+describe('switching aircraft in the browser flight', () => {
+  it('puts the new airframe on the strip at rest, sticks centred and flaps up', () => {
+    const flight = new AppFlight();
+    flight.controls = { throttle: 0.8, elevator: 0.4, aileron: -0.3, rudder: 0.2, flap: 0 };
+    flight.brakes = 1;
+    for (let step = 0; step < 250; step += 1) {
+      flight.stepOnce();
+    }
+    expect(flight.state.time).toBeCloseTo(1, 9);
+
+    flight.selectAircraft(PA18);
+    expect(flight.aircraft.name).toContain('PA-18');
+    expect(flight.state.time).toBe(0);
+    expect(flight.state.velocity).toEqual(vec3(0, 0, 0));
+    expect(flight.state.rates).toEqual(vec3(0, 0, 0));
+    // The new airframe's own strip state: its gear's rest height and rest pitch,
+    // which for this taildragger is nose-up rather than level.
+    expect(flight.state.position.z).toBeCloseTo(-restHeight(PA18), 9);
+    expect(flight.state.attitude.w).toBeCloseTo(Math.cos(restingPitchRad(PA18) / 2), 12);
+    expect(flight.state.attitude.y).toBeCloseTo(Math.sin(restingPitchRad(PA18) / 2), 12);
+    expect(flight.controls).toEqual(NEUTRAL_CONTROLS);
+    expect(flight.brakes).toBe(0);
+    // And its instruments read the new airframe, finite height included.
+    const readings = flight.readings();
+    expect(Number.isFinite(readings.altitude)).toBe(true);
+    expect(readings.altitude).toBeCloseTo(0, 6);
+  });
+
+  it('does not carry the old aircraft’s state into the one it switches to', () => {
+    const flight = new AppFlight(false, PA18);
+    flight.controls = { ...NEUTRAL_CONTROLS, throttle: 0.6, flap: 0.5 };
+    for (let step = 0; step < 100; step += 1) {
+      flight.stepOnce();
+    }
+    expect(flight.state.time).toBeCloseTo(100 * FIXED_STEP_SECONDS, 9);
+
+    flight.selectAircraft(AIRCRAFT);
+    // The Ranger rests level, and the PA-18's flap stop is not a position this
+    // airframe can fly at all: stepping it must not throw.
+    expect(flight.state.attitude.w).toBeCloseTo(1, 12);
+    expect(flight.state.attitude.x).toBeCloseTo(0, 12);
+    expect(flight.state.attitude.y).toBeCloseTo(0, 12);
+    expect(flight.state.attitude.z).toBeCloseTo(0, 12);
+    expect(flight.state.position.z).toBeCloseTo(-restHeight(AIRCRAFT), 9);
+    expect(flight.controls.flap).toBe(0);
+    expect(() => flight.stepOnce()).not.toThrow();
   });
 });

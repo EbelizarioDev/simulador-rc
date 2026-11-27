@@ -18,10 +18,16 @@
  * alternate screen left, cursor shown, raw mode off. A crash that bypasses all of
  * that is a bug; the `exit` handler is the last net.
  *
+ * `M` picks the aircraft: the next one in `src/data/aircraft/registry.ts`, back on
+ * the strip at rest with its own data, gear and physics, and its own flap stops on
+ * the `F` lever. It is the same key the browser viewer uses, which is the point —
+ * one mnemonic for one decision.
+ *
  * How to fly it, and the full key legend, are in `README.md` and in `--help`.
  */
 
 import { FIXED_STEP_SECONDS } from '../../src/core/simulation';
+import { defaultAircraft, nextAircraft, type AircraftEntry } from '../../src/data/aircraft/registry';
 import { DemoFlight } from './flight';
 import { renderScreen } from './hud';
 import { KEY_LEGEND, KeyParser, Pilot } from './input';
@@ -120,9 +126,15 @@ export function parseArgs(argv: readonly string[]): DemoOptions {
 /**
  * Fly it interactively. Returns nothing: the session ends by quitting, and every
  * way out restores the terminal first.
+ *
+ * `M` moves to the next aircraft in the registry, exactly as it does in the browser
+ * viewer: the flight goes back to the strip at rest with the new airframe, and the
+ * pilot re-reads the flap stops off it. The selected entry is the demo's own state
+ * because the flight holds the airframe, not the id it came from.
  */
-function runInteractive(flight: DemoFlight): void {
-  const pilot = new Pilot();
+function runInteractive(flight: DemoFlight, entry: AircraftEntry): void {
+  let selected = entry;
+  const pilot = new Pilot(selected.aircraft);
   pilot.windOn = flight.windOn;
   const keys = new KeyParser();
   const stdin = process.stdin;
@@ -171,6 +183,12 @@ function runInteractive(flight: DemoFlight): void {
       if (action.kind === 'wind') {
         flight.setWind(pilot.windOn);
       }
+    }
+    if (pilot.takeAircraftSwitch()) {
+      selected = nextAircraft(selected);
+      flight.selectAircraft(selected.aircraft);
+      pilot.useAircraft(selected.aircraft);
+      pilot.centre();
     }
     if (pilot.quit) {
       finish(0);
@@ -234,7 +252,7 @@ function main(argv: readonly string[]): void {
     return;
   }
 
-  const flight = new DemoFlight(options.wind);
+  const flight = new DemoFlight(options.wind, defaultAircraft().aircraft);
 
   if (options.smoke) {
     const result = runSmoke(flight, options.seconds, (line) => {
@@ -259,7 +277,7 @@ function main(argv: readonly string[]): void {
     return;
   }
 
-  runInteractive(flight);
+  runInteractive(flight, defaultAircraft());
 }
 
 main(process.argv.slice(2));

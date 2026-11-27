@@ -19,6 +19,13 @@
  * The angle of attack reads `--` while parked, for the reason the terminal demo
  * documents: a parked airframe in a crosswind has no flight path to measure, so
  * `atan2(w, u)` would report noise as if it were an angle.
+ *
+ * **Two rows say which aircraft this is.** `Aircraft` names the model the owner
+ * selected, so he can never be unsure which one he is looking at. `Mesh` names the
+ * model whose *shapes* are actually being drawn, which until T4 is the Ranger's
+ * whatever airframe is loaded — a Cub-proportioned Ranger must not pass itself off
+ * as a PA-18, so the row is flagged whenever the two disagree. The gear row reads
+ * the wheel the airframe has (`wheelIds`), not the tricycle's trio.
  */
 
 import type { CameraMode } from '../render/cameras';
@@ -28,8 +35,10 @@ import {
   flapPosition,
   flapSettingPosition,
   hasFlaps,
+  wheelIds,
   type Aircraft,
 } from '../core/aircraft';
+import { aircraftLabel, shapesSource } from '../data/aircraft/registry';
 import { AIRCRAFT } from './flight';
 import type { Readings } from './readings';
 
@@ -52,9 +61,10 @@ function degrees(radians: number): number {
  * stops is not a setting the airframe declares, so it says where it is instead of
  * rounding to the nearest one and reporting a stop the pilot never selected.
  *
- * `tools/demo/hud.ts` carries the same rule for the terminal HUD, for the reason
- * `readings.ts` is a second copy of the demo's reader: the browser bundle cannot
- * import a file that reads the data with `node:fs`.
+ * `tools/demo/hud.ts` carries the same rule for the terminal HUD: the two HUDs are
+ * separate entry points whose readings are held equal by
+ * `tests/render/readings.test.ts`, so the rule that names a setting is written the
+ * same way on both sides rather than exported across them.
  */
 export function flapSettingName(aircraft: Aircraft, lever: number): string {
   if (lever === 0) {
@@ -109,18 +119,48 @@ export const BELOW_STRIP_TOLERANCE_M = 0.005;
  * visibly buried nose-first — which is exactly the moment a pilot is looking for
  * an explanation.
  */
-function gearState(readings: Readings): string {
+function gearState(readings: Readings, aircraft: Aircraft): string {
   const word = (off: boolean): string => (off ? 'UP' : 'DOWN');
-  const mainsUp = readings.wheels.mainLeft && readings.wheels.mainRight;
-  const anyUp = readings.wheels.nose || readings.wheels.mainLeft || readings.wheels.mainRight;
+  const ids = wheelIds(aircraft);
+  // The solver's order is the two mains, then the third wheel the layout names:
+  // `nose` on a tricycle, `tail` on a taildragger.
+  const third = ids[2] ?? 'nose';
+  const mainsUp = readings.wheels.mainLeft === true && readings.wheels.mainRight === true;
+  const thirdUp = readings.wheels[third] === true;
+  const anyUp = ids.some((id) => readings.wheels[id] === true);
   const state = readings.airborne
     ? 'AIRBORNE'
     : readings.altitude < -BELOW_STRIP_TOLERANCE_M
       ? 'BELOW THE STRIP (tumbled)'
       : anyUp
-        ? 'ROTATING (nose off)'
+        ? `ROTATING (${third} off)`
         : 'ON THE STRIP';
-  return `nose ${word(readings.wheels.nose)}   mains ${word(mainsUp)}   ${state}`;
+  return `${third} ${word(thirdUp)}   mains ${word(mainsUp)}   ${state}`;
+}
+
+/**
+ * What the model on the screen *is*, and what its shapes are.
+ *
+ * The renderer draws one set of shapes — the Ranger's — scaled by whichever
+ * airframe's dimensions it was handed, until T4 builds the Cub from the owner's
+ * three-view. So the `Mesh` row names the model whose shapes are on the screen, and
+ * is flagged whenever that is not the aircraft being flown: the owner must be told,
+ * not left to read a Cub-proportioned Ranger as a PA-18.
+ */
+function meshRow(aircraft: Aircraft): HudRow {
+  const shapes = shapesSource();
+  if (shapes.aircraft === aircraft) {
+    return { label: 'Mesh', value: `${shapes.label} shapes` };
+  }
+  // The taildragger's own gear is the other half of the same gap: `GearDimensions`
+  // in `src/render/geometry.ts` is the tricycle's, so this airframe's legs and tail
+  // wheel are not drawn at all yet (T2/T4). Saying so beats a model with no wheels.
+  const gear = aircraft.gear.layout === 'taildragger' ? ', nor its taildragger gear' : '';
+  return {
+    label: 'Mesh',
+    value: `${shapes.label} shapes; this aircraft\u2019s own are not modelled yet${gear}`,
+    flag: true,
+  };
 }
 
 /** Every instrument line, in the order the overlay shows them. */
@@ -130,6 +170,11 @@ export function hudRows(
   aircraft: Aircraft = AIRCRAFT,
 ): readonly HudRow[] {
   const rows: HudRow[] = [];
+  rows.push({
+    label: 'Aircraft',
+    value: `${aircraftLabel(aircraft)}   [M: next aircraft]`,
+  });
+  rows.push(meshRow(aircraft));
   if (readings.stalled && alphaMeaningful(readings)) {
     rows.push({
       label: 'STALL',
@@ -191,7 +236,7 @@ export function hudRows(
       )}\u00b0`,
     });
   }
-  rows.push({ label: 'Gear', value: gearState(readings) });
+  rows.push({ label: 'Gear', value: gearState(readings, aircraft) });
   rows.push({
     label: 'Brakes',
     value:

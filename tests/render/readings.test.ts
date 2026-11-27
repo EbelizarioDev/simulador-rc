@@ -11,9 +11,12 @@
  * the model's own wind.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { STILL_AIR } from '../../src/core/atmosphere';
+import { validateAircraft, type Aircraft } from '../../src/core/aircraft';
 import { NEUTRAL_CONTROLS } from '../../src/core/forces';
 import {
   FORWARD,
@@ -28,6 +31,16 @@ import { DemoFlight } from '../../tools/demo/flight';
 
 /** The stick the comparison flies with: off-centre on every channel. */
 const CONTROLS = { throttle: 0.65, elevator: 0.2, aileron: -0.1, rudder: 0.05 };
+
+/** The taildragger, loaded through the same `validateAircraft` the app uses. */
+const PA18: Aircraft = validateAircraft(
+  JSON.parse(
+    readFileSync(
+      new URL('../../src/data/aircraft/pa18-super-cub-1700.json', import.meta.url),
+      'utf8',
+    ),
+  ),
+);
 
 /** Three states that exercise the three cases: parked, climbing, and stalled. */
 const STATES: readonly { name: string; state: FlightState; brakes: number }[] = [
@@ -196,5 +209,79 @@ describe('the readings the HUD leans on', () => {
     expect(Number.isFinite(readings.heading)).toBe(true);
     expect(Number.isFinite(readings.bank)).toBe(true);
     expect(Math.abs(readings.pitch)).toBeCloseTo(Math.PI / 2, 6);
+  });
+});
+
+/**
+ * The instruments of an airframe that is not the tricycle — where L3's unfinished
+ * half showed.
+ *
+ * `readingsFrom` used to walk the tricycle's three wheel ids, so a PA-18 parked on
+ * its wheels had no `tail` entry to read, the lowest height it could find was the
+ * `NaN` the ground model writes for a wheel the airframe does not have, and the HUD
+ * reported `altitude: NaN`. The fix is not "try the other id": it is asking the
+ * aircraft which wheels it has (`wheelIds`), on both copies of the reader. These
+ * assertions are on the reading, not on the helper.
+ */
+describe('the readings of an airframe that is not the tricycle', () => {
+  const BOTH: readonly Aircraft[] = [AIRCRAFT, PA18];
+
+  it('reports a finite height above the strip for both aircraft, parked and in the air', () => {
+    for (const aircraft of BOTH) {
+      const parked = readingsFrom(
+        aircraft,
+        stripState(aircraft),
+        NEUTRAL_CONTROLS,
+        0,
+        STILL_AIR,
+      );
+      expect(Number.isFinite(parked.altitude), `${aircraft.name} parked`).toBe(true);
+      expect(parked.altitude, `${aircraft.name} parked`).toBeCloseTo(0, 6);
+      expect(parked.airborne, aircraft.name).toBe(false);
+
+      const flying = readingsFrom(
+        aircraft,
+        initialState({ position: vec3(0, 0, -30) }),
+        NEUTRAL_CONTROLS,
+        0,
+        STILL_AIR,
+      );
+      // A level airframe's lowest contact sits one axle drop plus one tyre radius
+      // below the CG: the airframe's own gear, not a number chosen here.
+      const lowestContact = 30 - (aircraft.gear.axleHeightBelowCg + aircraft.gear.wheelRadius);
+      expect(Number.isFinite(flying.altitude), `${aircraft.name} flying`).toBe(true);
+      expect(flying.altitude, `${aircraft.name} flying`).toBeCloseTo(lowestContact, 9);
+      expect(flying.airborne, aircraft.name).toBe(true);
+    }
+  });
+
+  it('reads the taildragger on its tail wheel and the tricycle on its nose wheel', () => {
+    const cub = readingsFrom(PA18, stripState(PA18), NEUTRAL_CONTROLS, 0, STILL_AIR);
+    expect(cub.wheels).toEqual({ mainLeft: false, mainRight: false, tail: false });
+    // A wheel the airframe does not have is not in the reading at all: a `nose`
+    // entry on a taildragger would be a wheel nobody can see.
+    expect('nose' in cub.wheels).toBe(false);
+    expect(cub.altitude).toBeCloseTo(0, 6);
+
+    const ranger = readingsFrom(AIRCRAFT, stripState(AIRCRAFT), NEUTRAL_CONTROLS, 0, STILL_AIR);
+    expect(ranger.wheels).toEqual({ mainLeft: false, mainRight: false, nose: false });
+  });
+
+  it('agrees with the terminal demo on the taildragger too', () => {
+    const states: readonly FlightState[] = [
+      stripState(PA18),
+      initialState({
+        position: vec3(60, 2, -12),
+        velocity: vec3(11, 1, -2),
+        thrust: 4,
+      }),
+    ];
+    for (const state of states) {
+      const demo = new DemoFlight(false, PA18);
+      demo.state = state;
+      demo.controls = CONTROLS;
+      demo.brakes = 0;
+      expectReadingsToAgree(readingsFrom(PA18, state, CONTROLS, 0, STILL_AIR), demo.readings());
+    }
   });
 });

@@ -26,12 +26,21 @@ import {
   maxStaticThrust,
   meanChord,
   validateAircraft,
+  wheelIds,
   wingLoading,
   weight,
   type Aircraft,
 } from '../../src/core/aircraft';
 import { vec3 } from '../../src/core/frames';
 import { staticWheelLoads } from '../../src/core/ground';
+import {
+  AIRCRAFT_REGISTRY,
+  aircraftById,
+  aircraftLabel,
+  loadRegistry,
+  nextAircraft,
+  shapesSource,
+} from '../../src/data/aircraft/registry';
 import { G, SEA_LEVEL_DENSITY } from '../../src/core/units';
 
 const RAW = readFileSync(
@@ -843,5 +852,92 @@ describe('the flap group: an optional capability the core reads', () => {
     // one: the capability is declared by the data, never by the schema.
     const raw = JSON.parse(RAW) as { control: Record<string, unknown> };
     expect(raw.control.flaps).toBeUndefined();
+  });
+});
+
+/**
+ * The registry: the one place that lists the aircraft the project can fly.
+ *
+ * The owner picks which model he flies (S6), so the airframe has to be a value the
+ * simulation, the renderer and both edges of the app are handed, not the
+ * module-level constant every one of them read before. The registry is keyed by a
+ * stable id, loads each file through `validateAircraft` — the loader the app
+ * already uses — and refuses a file that fails instead of skipping it: a selector
+ * that silently offered one model fewer would be a lie about what can be flown.
+ */
+describe('the aircraft registry', () => {
+  it('lists both airframes by a stable id, loaded through the loader the app uses', () => {
+    expect(AIRCRAFT_REGISTRY.map((entry) => entry.id)).toEqual([
+      'ranger-v2-1220',
+      'pa18-super-cub-1700',
+    ]);
+    // Each entry is the validated, frozen object the loader produces from that
+    // file: the registry carries no second copy of any number.
+    const ranger = aircraftById('ranger-v2-1220');
+    expect(ranger.aircraft).toEqual(load());
+    expect(Object.isFrozen(ranger.aircraft)).toBe(true);
+    expect(ranger.aircraft.gear.layout).toBe('tricycle');
+    const pa18 = aircraftById('pa18-super-cub-1700');
+    expect(pa18.aircraft).toEqual(loadTaildragger());
+    expect(pa18.aircraft.gear.layout).toBe('taildragger');
+  });
+
+  it('refuses an aircraft id nobody registered, and says which ones it has', () => {
+    expect(() => aircraftById('pa18-super-cub-1800')).toThrow(
+      /unknown aircraft id "pa18-super-cub-1800"/,
+    );
+    expect(() => aircraftById('pa18-super-cub-1800')).toThrow(
+      /ranger-v2-1220, pa18-super-cub-1700/,
+    );
+  });
+
+  it('fails loudly on a file that does not validate, instead of skipping the entry', () => {
+    expect(() =>
+      loadRegistry([{ id: 'broken', label: 'Broken', payload: {} }]),
+    ).toThrow(/invalid aircraft parameters: missing group "geometry"/);
+  });
+
+  it('walks to the next airframe and back round the registry, for the selector key', () => {
+    const ranger = aircraftById('ranger-v2-1220');
+    const pa18 = nextAircraft(ranger);
+    expect(pa18.id).toBe('pa18-super-cub-1700');
+    expect(nextAircraft(pa18).id).toBe('ranger-v2-1220');
+  });
+
+  it('names the airframe in words, and falls back to its own name when it is not one of ours', () => {
+    expect(aircraftLabel(aircraftById('ranger-v2-1220').aircraft)).toBe('Ranger V2 1220');
+    expect(aircraftLabel(aircraftById('pa18-super-cub-1700').aircraft)).toBe(
+      'PA-18 Super Cub 1700',
+    );
+    // A copy re-validated by a test or a scenario is recognised by the name it
+    // carries, so an owner-read label does not depend on object identity.
+    expect(aircraftLabel(load())).toBe('Ranger V2 1220');
+    // An airframe from nowhere keeps its own name rather than inventing one.
+    const stranger = { ...load(), name: 'hand-built test airframe' };
+    expect(aircraftLabel(stranger)).toBe('hand-built test airframe');
+  });
+
+  it('names the airframe whose shapes the renderer draws, and it is still the Ranger', () => {
+    // `src/render/geometry.ts` draws one set of shapes — the Ranger's — whatever
+    // airframe it is handed, until T4 builds the Cub from its three-view. The
+    // viewer says so on the HUD, and the fact it says comes from here.
+    expect(shapesSource().id).toBe('ranger-v2-1220');
+    expect(shapesSource().label).toBe('Ranger V2 1220');
+  });
+});
+
+/**
+ * The wheels an airframe has, which every reader has to ask it for.
+ *
+ * L3 generalised the gear to two layouts; this is the half the app was still
+ * missing. `readings.ts` walked the tricycle's three ids, so a taildragger's own
+ * wheel was never read and its height above the strip came out `NaN`. The reading
+ * side of that regression is pinned in `tests/render/readings.test.ts`; the
+ * accessor every reader asks is pinned here.
+ */
+describe('the wheels an airframe actually has', () => {
+  it('gives the tricycle a nose wheel and the taildragger a tail wheel', () => {
+    expect(wheelIds(load())).toEqual(['mainLeft', 'mainRight', 'nose']);
+    expect(wheelIds(loadTaildragger())).toEqual(['mainLeft', 'mainRight', 'tail']);
   });
 });

@@ -378,3 +378,96 @@ flight"*, and no test of the Ranger's was edited.
 
 Verification: `npx vitest run` **524 passed | 3 skipped (527)**, 33 files, all green; `npx tsc --noEmit`
 exit 0.
+
+**L5** (T5 done; the commits are the parent's, so the row stays at `—`).
+
+The owner can now choose which aircraft he flies, in the browser and in the terminal, and the one he
+chose is the one whose data, gear, HUD and physics he gets. The airframe stopped being the
+module-level `AIRCRAFT` and became a value.
+
+**The registry is one list, and it is data.** `src/data/aircraft/registry.ts` is the only place that
+says which airframes exist: two rows, `ranger-v2-1220` and `pa18-super-cub-1700`, each with a label
+for the HUD and the parsed file, loaded through `validateAircraft` — the loader the app already used.
+Adding a third aircraft is a row there plus its JSON; no file under `src/app/`, `src/render/` or
+`tools/demo/` names an airframe. Validation is loud by construction (`loadRegistry` is the whole
+behaviour and is exported so the loudness is testable): a file that fails throws at load with the
+loader's own message, never a skipped entry, because a selector that silently offered one model fewer
+would be a lie about what can be flown. The JSON is imported `with { type: 'json' }`, which is what
+makes one list work in the Vite bundle, in vitest and in the demo under Node's own type stripping —
+`tools/demo/flight.ts` no longer reads its parameters with `node:fs`.
+
+**Nothing reads `AIRCRAFT` behind the caller's back.** `AppFlight` and `DemoFlight` hold the airframe
+they are handed (`constructor(windOn, aircraft)`) and `selectAircraft(aircraft)` swaps it; `readingsFrom`,
+`hudRows`, the terminal HUD, the `Pilot`s and the `Viewer` all take it as an argument. The default
+argument survives only at the two outermost edges — `src/app/flight.ts`'s `AIRCRAFT` and
+`tools/demo/flight.ts`'s — and each says so where it is: they are the registry's first entry, the model
+the viewer and the demo open on. `tests/render/world.test.ts` (not editable here) pins the viewer's call
+site to `flight.aircraft`, which is now also what the page hands it.
+
+**L3 is closed where it had been left open.** `readingsFrom` and `DemoFlight.readings` walked the
+tricycle's `WHEEL_IDS`, so a PA-18 had no `tail` entry to read, the `NaN` the ground model writes for a
+wheel the airframe does not have won the `Math.min`, and the HUD reported `altitude: NaN` for a
+taildragger. Both copies now ask `wheelIds(aircraft)`; the gear row of both HUDs reads the wheel the
+layout names (`nose`/`tail`) instead of the trio, and `tests/scenario/harness.ts`'s `lowestClearance`
+had the same bug from the same trio and now asks the same question. Nothing under `src/app/`,
+`src/render/`, `tools/` or the app's own tests reads `WHEEL_IDS` any more.
+
+**The selector is `M` in both**, because `C` is the camera and `F` the flap lever, and one decision
+deserves one mnemonic. One press moves to the next entry in registry order, and the switch is a reset
+onto the strip with the new airframe — time zero, at rest, sticks centred, flaps up — with the reset
+running *after* the swap so the new model lands on **its own** gear at its own rest attitude
+(the PA-18 rests 4.4° nose-up where the Ranger rests level). The flap lever re-reads its stops off the
+new airframe (`Pilot.useAircraft`), so the Ranger's single stop does not survive onto the Cub and the
+Cub's two settings do not survive back onto the Ranger; `src/app/main.ts` drops key repeats like the
+other keys, and the terminal has no release event so a held `m` walks the list, exactly as a held `f`
+walks the flap settings. `README.md` and `index.html` both carry the key.
+
+**The HUD names the aircraft and the mesh.** Two rows, `Aircraft` (the selected model, with `[M: next
+aircraft]`) and `Mesh`, which names the model whose *shapes* are being drawn and is flagged whenever
+that is not the one being flown: `src/render/geometry.ts` still builds one set of shapes — cabin layout,
+canopy, cowling sections, livery, checkers — from the Ranger's proportions, so a PA-18 is a
+Cub-proportioned Ranger until T4, and the row says `Ranger V2 1220 shapes; this aircraft's own
+are not modelled yet`. The terminal HUD carries the same aircraft line (it has no mesh to disclaim).
+
+**The model is rebuilt, and the one it replaces is disposed.** `Viewer.setAircraft` calls
+`buildAirframe(aircraft)` on the new airframe, `disposeAirframe` on the old one, and re-seats a
+`CameraRig` on the new dimensions (the cockpit eye sits in the greenhouse the dimensions place), keeping
+the view the owner was in. `disposeAirframe` is in `src/render/airframe.ts` and deduplicates: one tyre
+geometry is shared by three wheels and the livery materials by whole families of parts, so the sets
+release each GPU object exactly once instead of once per mesh it appears on.
+
+**The gear half of the mesh refuses, and that is reported rather than hidden.** `airframeDimensions` in
+`src/render/geometry.ts` — T4's file, out of this task's surfaces — declares `GearDimensions` as the
+tricycle's two stations (`mainStationX: -gear.mainWheelArmBehindCg`, `noseStationX:
+gear.noseWheelArmAheadOfCg`). On a taildragger those arms are `NaN` by design (L3), so the PA-18's model
+carries `NaN` main and nose stations: `mainGearGeometry`, `noseLegGeometry` and the `steer` group are
+built at `NaN`, three logs `computed min/max have NaN values` for the three affected geometries, and the
+Cub is drawn **without gear legs and wheels** in the viewer — a visible hole, not a plausible lie, and
+the `Mesh` row says `nor its taildragger gear` because of it. Driving those builders from the signed
+stations is the tail half of T4; it was left undone here as instructed.
+
+**The guards are tests, through the public interface** (`tests/unit/aircraft.test.ts`,
+`tests/render/readings.test.ts`, `hud.test.ts`, `cameras.test.ts`, `tests/demo.test.ts`): 21 new tests.
+They cover the registry's ids and that each entry is the object the loader produces from its file; an
+unknown id refused with the list it does know; a payload that fails validation thrown instead of skipped;
+`nextAircraft` wrapping round; the label in words and its fallback to the airframe's own name; that
+`shapesSource()` is still the Ranger; `wheelIds` giving the tricycle a nose wheel and the taildragger a
+tail wheel; the reading — **on the reading, not on the helper** — being a finite height above the strip
+for both aircraft, parked and in the air, and carrying only the wheels that airframe has; the two
+readers agreeing on the taildragger; the HUD naming the aircraft and the mesh, flagged when they differ,
+and the gear row reading `tail DOWN` on the Cub; a switch resetting time, velocity, rates, position and
+attitude to the new airframe's strip state with the sticks centred and the flaps up, and not carrying the
+old state or an undeclarable lever across; the model's dimensions following the selection
+(span 1.22 m against 1.70 m, length 1.136 m, a different nose and cabin station) with every geometry and
+material of the replaced model disposed exactly once and unmounted; the cockpit eye seated in the canopy
+of the airframe it was handed; and the demo's `M` cycling one switch per press while its scripted run
+flies the Cub on the Cub's numbers — its own 4.4° rest pitch, a higher derived stall speed (7.56 against
+7.27 m/s), a faster strip run (11.8 m/s against 10.9 m/s at t=2, both still on the wheels, from its
+0.90 thrust-to-weight on a 26.35 m/s pitch speed) and a faster lift-off on the same second. The RED run
+was observed before the implementation: `npx vitest run` on those five files, **7 failed | 29 passed**,
+plus the three suites that could not resolve the registry at all.
+
+Verification: `npx vitest run` **558 passed | 3 skipped (561)**, 33 files, all green; `npx tsc --noEmit`
+exit 0; `npm run sign-off` **17 passed** and its **8 rows** unchanged — no coefficient, catalogue number
+or calibration figure moved, and the Ranger's smoke report still reads 10.9 m/s at t=2 and lifts off at
+t=3.

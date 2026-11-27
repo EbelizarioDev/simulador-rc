@@ -35,7 +35,9 @@ import {
 } from '../src/core/aircraft';
 import { NEUTRAL_CONTROLS } from '../src/core/forces';
 import { vec3 } from '../src/core/frames';
+import { restHeight } from '../src/core/ground';
 import { FIXED_STEP_SECONDS, initialState } from '../src/core/simulation';
+import { aircraftById } from '../src/data/aircraft/registry';
 import { DemoFlight } from '../tools/demo/flight';
 import { renderScreen } from '../tools/demo/hud';
 import { KeyParser, Pilot as TerminalPilot } from '../tools/demo/input';
@@ -330,8 +332,9 @@ function clamp(value: number, low: number, high: number): number {
  * A scripted pilot that holds a level flight, flown through the demo's own
  * `DemoFlight` and its fixed 250 Hz step. The script lives on the test side and
  * not in `smoke.ts` because the demo's shipped smoke script is the Ranger's
- * takeoff — byte-pinned above — and choosing which airframe the demo flies from
- * the command line is T5's selector, not this task's.
+ * takeoff — byte-pinned above — and a level-flight script is a test fixture, not a
+ * second demo mode. The airframe it flies is the taildragger, handed to
+ * `DemoFlight` the same way the `M` selector hands it one.
  */
 function flyLevel(flap: number, seconds = 16): {
   readonly airspeed: number;
@@ -375,3 +378,109 @@ function smokeText(flight: DemoFlight, seconds: number, flap: number): string {
   runSmokeScript(flight, seconds, (line) => lines.push(line), flap);
   return lines.join('\n');
 }
+
+/**
+ * The demo's aircraft selector: the same key the viewer has, over the same
+ * registry, and the scripted run flies whichever airframe it is flying.
+ *
+ * The demo's flight already takes the airframe it is handed (that seam was the
+ * flap run's); what this adds is the owner's choice of *which* airframe, and the
+ * reset that comes with it. Selecting an aircraft is not a reskin: it is the new
+ * airframe's own strip state, its own gear, its own flap stops and its own
+ * physics, and none of the previous one's state rides along.
+ */
+describe('the demo flies the aircraft the selector picks', () => {
+  it('cycles the registry with M, one switch per press', () => {
+    expect(new KeyParser().push('m')).toEqual([{ kind: 'aircraft' }]);
+    expect(new KeyParser().push('M')).toEqual([{ kind: 'aircraft' }]);
+
+    const pilot = new TerminalPilot();
+    expect(pilot.takeAircraftSwitch()).toBe(false);
+    for (const action of new KeyParser().push('m')) {
+      pilot.apply(action);
+    }
+    expect(pilot.takeAircraftSwitch()).toBe(true);
+    // The request is read and cleared, like the reset's: one press, one switch.
+    expect(pilot.takeAircraftSwitch()).toBe(false);
+  });
+
+  it('puts the new airframe on the strip at rest, with its own flap lever', () => {
+    const flight = new DemoFlight();
+    flight.controls = { ...NEUTRAL_CONTROLS, throttle: 0.7, elevator: 0.3 };
+    flight.brakes = 1;
+    for (let step = 0; step < 250; step += 1) {
+      flight.stepOnce();
+    }
+    expect(flight.state.time).toBeCloseTo(1, 9);
+
+    const pa18 = aircraftById('pa18-super-cub-1700');
+    flight.selectAircraft(pa18.aircraft);
+    expect(flight.aircraft.gear.layout).toBe('taildragger');
+    expect(flight.state.time).toBe(0);
+    expect(flight.state.velocity).toEqual(vec3(0, 0, 0));
+    expect(flight.state.position.z).toBeCloseTo(-restHeight(pa18.aircraft), 9);
+    expect(flight.controls).toEqual(NEUTRAL_CONTROLS);
+    expect(flight.brakes).toBe(0);
+
+    // The pilot's lever follows the airframe: `F` steps the Cub's stops now, and
+    // the Ranger's single stop went with the Ranger.
+    const pilot = new TerminalPilot();
+    pilot.useAircraft(pa18.aircraft);
+    pilot.centre();
+    pilot.apply({ kind: 'flap' });
+    expect(pilot.flap).toBe(flapSettingPosition(pa18.aircraft, 'takeoff'));
+  });
+
+  it('flies the PA-18 through the same scripted takeoff, on its own numbers', () => {
+    const ranger = new DemoFlight();
+    const cub = new DemoFlight(false, aircraftById('pa18-super-cub-1700').aircraft);
+
+    // It starts on its own gear, at its own rest attitude: the taildragger rests
+    // 4.4 degrees nose-up where the Ranger rests level, and neither number is
+    // typed into the script.
+    expect(ranger.readings().pitch).toBeCloseTo(0, 9);
+    expect(cub.readings().pitch).toBeGreaterThan(4 / DEGREES);
+
+    // The Cub is heavier on a smaller wing, so its derived 1 g stall speed is
+    // higher — and that is the speed its own script starts rotating at.
+    expect(cub.readings().stallSpeedMs).toBeGreaterThan(ranger.readings().stallSpeedMs);
+
+    const rangerRun = summaryLines(smokeText(ranger, 6, 0));
+    const cubRun = summaryLines(smokeText(cub, 6, 0));
+    const token = (lines: readonly SummaryLine[], second: number, name: string): string =>
+      lines.find((line) => line.second === second)?.fields.get(name) ?? '';
+    const numberAt = (lines: readonly SummaryLine[], second: number, name: string): number =>
+      Number(token(lines, second, name));
+
+    // Down the strip the Cub is the quicker of the two — measured, 11.8 m/s against
+    // the Ranger's 10.9 at t=2, both still on the wheels. That is its own data
+    // talking: 0.90 of its 20.6 N weight in static thrust on a 26.35 m/s pitch
+    // speed, so its thrust unloads more slowly than the Ranger's.
+    expect(token(rangerRun, 2, 'wheels')).toBe('ground');
+    expect(token(cubRun, 2, 'wheels')).toBe('ground');
+    expect(numberAt(rangerRun, 2, 'ias')).toBeCloseTo(10.9, 1);
+    expect(numberAt(cubRun, 2, 'ias')).toBeCloseTo(11.8, 1);
+    expect(numberAt(cubRun, 2, 'ias')).toBeGreaterThan(numberAt(rangerRun, 2, 'ias'));
+
+    // And it leaves the strip on the same second, faster, because the script
+    // rotates it at 1.15 of a higher stall speed.
+    const cubLiftOff = cubRun.find((line) => line.fields.get('wheels') === 'air');
+    expect(cubLiftOff, 'the scripted takeoff of the PA-18 never left the strip').toBeDefined();
+    expect(numberAt(cubRun, 3, 'ias')).toBeGreaterThan(numberAt(rangerRun, 3, 'ias'));
+    expect(Number((cubLiftOff as SummaryLine).fields.get('alt'))).toBeGreaterThan(0);
+  });
+
+  it('names the aircraft and the wheel it is reading on the terminal HUD', () => {
+    const cub = new DemoFlight(false, aircraftById('pa18-super-cub-1700').aircraft);
+    const cubScreen = renderScreen(cub, false);
+    expect(cubScreen).toContain('PA-18 Super Cub 1700');
+    // The gear line reads the tail wheel this airframe actually has.
+    expect(cubScreen).toContain('tail DOWN');
+    expect(cubScreen).not.toContain('nose DOWN');
+
+    const rangerScreen = renderScreen(new DemoFlight(), false);
+    expect(rangerScreen).toContain('Ranger V2 1220');
+    expect(rangerScreen).toContain('nose DOWN');
+    expect(rangerScreen).not.toContain('tail DOWN');
+  });
+});

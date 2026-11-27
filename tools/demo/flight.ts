@@ -15,12 +15,15 @@
  * height so all three wheels are on the plane at step zero, exactly the state
  * `tests/scenario/harness.ts` calls `groundedState` and the takeoff scenario
  * flies from.
+ *
+ * **The airframe is a value, not a constant.** The demo opens on the registry's
+ * own choice and the owner can switch with `M`, which calls `selectAircraft`: the
+ * new model's data, gear and physics, back on the strip at rest. Nothing here
+ * reads a second airframe behind the caller's back.
  */
 
-import { readFileSync } from 'node:fs';
-
 import { STILL_AIR, gustyAir, type Atmosphere } from '../../src/core/atmosphere';
-import { stallSpeed, validateAircraft, type Aircraft } from '../../src/core/aircraft';
+import { stallSpeed, wheelIds, type Aircraft } from '../../src/core/aircraft';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../../src/core/forces';
 import {
   DOWN,
@@ -36,21 +39,21 @@ import {
   type Vec3,
 } from '../../src/core/frames';
 import {
-  WHEEL_IDS,
   clearances,
   restHeight,
   restingPitchRad,
   type WheelId,
 } from '../../src/core/ground';
 import { initialState, step, type FlightState } from '../../src/core/simulation';
+import { defaultAircraft } from '../../src/data/aircraft/registry';
 
-const RAW_AIRCRAFT = readFileSync(
-  new URL('../../src/data/aircraft/ranger-v2-1220.json', import.meta.url),
-  'utf8',
-);
-
-/** The owner's airframe, the same parameter file every scenario loads. */
-export const AIRCRAFT: Aircraft = validateAircraft(JSON.parse(RAW_AIRCRAFT));
+/**
+ * The airframe the demo opens with, loaded and frozen by the registry.
+ *
+ * The outermost edge's default and nothing more: `DemoFlight` takes the airframe
+ * it is given, and `M` swaps it.
+ */
+export const AIRCRAFT: Aircraft = defaultAircraft().aircraft;
 
 /** The strip runs north: +X of the world frame, so the heading is 360/000. */
 export const STRIP_HEADING_DEGREES = 0;
@@ -141,7 +144,8 @@ export function ceilingAlpha(aircraft: Aircraft): number {
  * through. `stepOnce` is the only place that advances the clock.
  */
 export class DemoFlight {
-  readonly aircraft: Aircraft;
+  /** The airframe being flown. Swapped by `selectAircraft`, never edited in place. */
+  aircraft: Aircraft;
 
   state: FlightState;
 
@@ -154,10 +158,10 @@ export class DemoFlight {
   private windy: boolean;
 
   /**
-   * The airframe is handed in and defaults to the demo's own. It is a value for
-   * the same reason the flap lever takes it: a flaps-down run needs an airframe
-   * that declares flaps, and `AIRCRAFT` above is the Ranger, which has none. The
-   * owner's selector over both airframes is T5; this is the seam it needs.
+   * The airframe is handed in and defaults to the demo's own, which is the
+   * outermost edge's choice. It is a value for the same reason the flap lever takes
+   * it: a flaps-down run needs an airframe that declares flaps, and `AIRCRAFT`
+   * above is the Ranger, which has none.
    */
   constructor(windOn = false, aircraft: Aircraft = AIRCRAFT) {
     this.aircraft = aircraft;
@@ -187,6 +191,20 @@ export class DemoFlight {
     this.brakes = 0;
   }
 
+  /**
+   * Fly another airframe, and put it back on the strip at rest to start: what `M`
+   * does.
+   *
+   * None of the previous aircraft's state is carried across — not its attitude, not
+   * its speed, not its stick positions — and the reset runs after the swap, so the
+   * new airframe lands on **its own** gear at its own rest attitude (a taildragger
+   * rests nose-up where the Ranger rests level), clean.
+   */
+  selectAircraft(aircraft: Aircraft): void {
+    this.aircraft = aircraft;
+    this.reset();
+  }
+
   /** One core step, at the core's own fixed step. The demo's whole physics path. */
   stepOnce(): void {
     this.state = step(this.aircraft, this.state, this.controls, this.air, this.brakes);
@@ -201,8 +219,9 @@ export class DemoFlight {
     const alpha = angleOfAttack(rotateWorldToBody(state.attitude, airRelative));
     const heights = clearances(aircraft, state);
     const wheels = {} as Record<WheelId, boolean>;
+    const ids = wheelIds(aircraft);
     let lowest = Number.POSITIVE_INFINITY;
-    for (const id of WHEEL_IDS) {
+    for (const id of ids) {
       const height = heights[id];
       wheels[id] = height > LIFTOFF_CLEARANCE_M;
       lowest = Math.min(lowest, height);
@@ -223,7 +242,7 @@ export class DemoFlight {
       angleOfAttack: alpha,
       stalled: alpha >= ceilingAlpha(aircraft),
       wheels,
-      airborne: WHEEL_IDS.every((id) => (wheels[id] ? true : false)),
+      airborne: ids.every((id) => (wheels[id] ? true : false)),
       stallSpeedMs: stallSpeed(aircraft),
       controls: this.controls,
       brakes: this.brakes,

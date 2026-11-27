@@ -28,7 +28,7 @@ import { STILL_AIR, type Atmosphere } from '../core/atmosphere';
 import type { Aircraft } from '../core/aircraft';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
 import type { FlightState } from '../core/simulation';
-import { buildAirframe, type AirframeModel } from './airframe';
+import { buildAirframe, disposeAirframe, type AirframeModel } from './airframe';
 import { CameraRig, type CameraMode } from './cameras';
 import { SUN_OFFSET, buildWorld, type WindSock } from './world';
 
@@ -44,9 +44,11 @@ export class Viewer {
 
   readonly scene: Scene;
 
-  readonly cameras: CameraRig;
+  /** The camera rig over the model on the screen; rebuilt with it by `setAircraft`. */
+  cameras: CameraRig;
 
-  readonly airframe: AirframeModel;
+  /** The model on the screen. Replaced, and the old one disposed, by `setAircraft`. */
+  airframe: AirframeModel;
 
   private readonly sun: DirectionalLight;
 
@@ -106,6 +108,36 @@ export class Viewer {
 
     this.cameras = new CameraRig(1, this.airframe.dimensions);
     this.resize(canvas.clientWidth || 1280, canvas.clientHeight || 720);
+  }
+
+  /**
+   * Mount another airframe: rebuild the model from the new dimensions, and dispose
+   * the one being replaced.
+   *
+   * The model is rebuilt rather than rescaled because an airframe's dimensions are
+   * its own data file's (`airframeDimensions`): the two aircraft are 1.22 m and
+   * 1.70 m apart in span, and a model that kept the old mesh would be drawing an
+   * airframe the owner did not select. Every geometry and material of the old model
+   * is disposed exactly once, so switching does not leak a mesh per press.
+   *
+   * The camera rig is rebuilt with it, for the same reason the model is: the
+   * cockpit eye sits in the greenhouse the dimensions place, and a rig left over
+   * from the previous airframe would look out of a cabin the new model does not
+   * have. The view the owner was in is kept, so `C` does not jump when he switches.
+   */
+  setAircraft(aircraft: Aircraft): void {
+    const mode = this.cameras.mode;
+    const aspect = this.cameras.camera.aspect;
+
+    disposeAirframe(this.airframe);
+    this.airframe = buildAirframe(aircraft);
+    this.scene.add(this.airframe.group);
+
+    const cameras = new CameraRig(aspect, this.airframe.dimensions);
+    while (cameras.mode !== mode) {
+      cameras.cycle();
+    }
+    this.cameras = cameras;
   }
 
   /** Follow the canvas size. The CSS keeps the canvas full-screen. */

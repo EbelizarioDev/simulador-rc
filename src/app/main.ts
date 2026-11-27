@@ -22,13 +22,16 @@
  *
  * Keys are the terminal demo's (`W`/`S` throttle, arrows for elevator and aileron,
  * `A`/`D` rudder and nose wheel, `F` flaps, `B` brakes, `G` wind, `R` reset) plus
- * `C` for the camera cycle. `F` steps the flap lever one declared setting per
- * press, and on the Ranger — which has no flaps — it does nothing at all. What the
- * browser adds is the release: `keyup` springs a stick back
- * to centre, which is why `input.ts` owns a discrete, spring-loaded stick and the
- * elevator's sign. Key repeats are dropped: the throttle lever's ramp already
- * covers a held key, counting the browser's repeats as well would double it, and a
- * repeated `F` would skip a flap setting.
+ * `C` for the camera cycle and `M` for the aircraft. `F` steps the flap lever one
+ * declared setting per press, and on the Ranger — which has no flaps — it does
+ * nothing at all. `M` swaps the airframe for the next one in the registry: the
+ * flight goes back to the strip at rest with the new one, the model is rebuilt from
+ * its dimensions, and the flap lever re-reads its stops. What the browser adds is
+ * the release: `keyup` springs a stick back to centre, which is why `input.ts` owns
+ * a discrete, spring-loaded stick and the elevator's sign. Key repeats are dropped:
+ * the throttle lever's ramp already covers a held key, counting the browser's
+ * repeats as well would double it, a repeated `F` would skip a flap setting, and a
+ * repeated `M` would cycle past the aircraft the owner wanted.
  *
  * The mouse belongs to the `free` camera and to nothing else: left-drag orbits,
  * the wheel changes the distance, right-drag pans the focus. The handlers live
@@ -39,10 +42,11 @@
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
+import { defaultAircraft, nextAircraft, type AircraftEntry } from '../data/aircraft/registry';
 import { Viewer } from '../render/viewer';
 import { AppFlight } from './flight';
 import { HudOverlay, hudRows } from './hud';
-import { CAMERA_KEY, Pilot } from './input';
+import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
 
 /** How often the HUD is rewritten: 25 Hz, the terminal demo's display rate. */
@@ -88,8 +92,12 @@ export function startViewer(host: FrameHost): void {
     throw new Error('index.html is missing #view, #hud or #error');
   }
 
-  const flight = new AppFlight();
-  const pilot = new Pilot();
+  // The airframe the page opens on, and the one it is flying: the outermost edge's
+  // choice, made once here and handed down to the flight, the keyboard, the model
+  // and the HUD. Nothing below reads a default of its own.
+  let selected: AircraftEntry = defaultAircraft();
+  const flight = new AppFlight(false, selected.aircraft);
+  const pilot = new Pilot(selected.aircraft);
   const hud = new HudOverlay(hudElement);
 
   let viewer: Viewer;
@@ -119,6 +127,18 @@ export function startViewer(host: FrameHost): void {
     }
     if (event.code === CAMERA_KEY) {
       viewer.cycleCamera();
+      return;
+    }
+    if (event.code === AIRCRAFT_KEY) {
+      // The next aircraft in the registry, and every part of the program told
+      // about it: the flight (back on the strip, at rest, with the new airframe),
+      // the keyboard (the flap stops are the new airframe's), and the model
+      // (rebuilt from the new dimensions, the old one disposed).
+      selected = nextAircraft(selected);
+      flight.selectAircraft(selected.aircraft);
+      pilot.useAircraft(selected.aircraft);
+      pilot.centre();
+      viewer.setAircraft(selected.aircraft);
       return;
     }
     pilot.press(event.code);

@@ -20,6 +20,11 @@
  *
  * Nothing here reads a clock: `Pilot.tick` advances the brake ramp by whatever
  * timestep its caller hands it.
+ *
+ * The **aircraft key** (`M`) is a request, not a position: one press asks the demo
+ * to move to the next airframe in the registry. It is read and cleared like the
+ * reset, so one press is one switch, and `useAircraft` re-reads the flap stops off
+ * whichever aircraft is now being flown.
  */
 
 import {
@@ -80,6 +85,7 @@ export type KeyAction =
   | { readonly kind: 'brakes' }
   | { readonly kind: 'wind' }
   | { readonly kind: 'reset' }
+  | { readonly kind: 'aircraft' }
   | { readonly kind: 'quit' };
 
 /** The keys a single byte can name. Cursor keys arrive as escape sequences. */
@@ -92,6 +98,8 @@ const SINGLE_KEYS: Readonly<Record<string, KeyAction>> = {
   b: { kind: 'brakes' },
   g: { kind: 'wind' },
   r: { kind: 'reset' },
+  // The same key as the browser's `M`: the owner's choice of which aircraft he flies.
+  m: { kind: 'aircraft' },
   q: { kind: 'quit' },
   // Raw mode turns Ctrl-C into a byte instead of a signal, so it is spelled out.
   '\u0003': { kind: 'quit' },
@@ -122,12 +130,13 @@ export const KEY_LEGEND: readonly string[] = [
   'B              brakes on / off (ramps to full pedal)',
   'G              wind and seeded gusts on / off',
   'R              reset to the strip',
+  'M              next aircraft: the registry\u2019s other model, back on the strip',
   'Q or Ctrl-C    quit',
 ];
 
 /** The same legend on one line, for the bottom of the HUD. */
 export const KEY_LEGEND_LINE =
-  'W/S thr   UP/DN elev   LEFT/RIGHT ail   A/D rud   F flaps   B brakes   G wind   R reset   Q quit';
+  'W/S thr   UP/DN elev   LEFT/RIGHT ail   A/D rud   F flaps   B brakes   G wind   R reset   M aircraft   Q quit';
 
 /**
  * Turns raw stdin bytes into key actions. Bytes can be split across reads, so a
@@ -201,12 +210,15 @@ export class Pilot {
 
   resetRequested = false;
 
+  /** True once `M` has been pressed, until the demo reads it. */
+  aircraftSwitchRequested = false;
+
   quit = false;
 
   private brakeTarget = 0;
 
-  /** The stops the flap lever ratchets through, read off the airframe once. */
-  private readonly flapStops: readonly number[];
+  /** The stops the flap lever ratchets through, read off the airframe it flies. */
+  private flapStops: readonly number[];
 
   /**
    * The airframe whose flaps this lever moves. The default is the demo's own
@@ -215,6 +227,19 @@ export class Pilot {
    */
   constructor(aircraft: Aircraft = AIRCRAFT) {
     this.flapStops = flapStops(aircraft);
+  }
+
+  /**
+   * Fly another airframe: re-read this lever's stops off it and put the lever back
+   * to clean.
+   *
+   * The stops are the airframe's, not the keyboard's: a switch that kept the old
+   * ones would leave `M` pressing at a list no file declares — the Ranger's single
+   * stop on a PA-18 that has two settings, or the reverse.
+   */
+  useAircraft(aircraft: Aircraft): void {
+    this.flapStops = flapStops(aircraft);
+    this.flap = 0;
   }
 
   /** Apply one key action. Unknown combinations do nothing, by construction. */
@@ -243,6 +268,9 @@ export class Pilot {
         return;
       case 'reset':
         this.resetRequested = true;
+        return;
+      case 'aircraft':
+        this.aircraftSwitchRequested = true;
         return;
       case 'quit':
         this.quit = true;
@@ -286,12 +314,20 @@ export class Pilot {
     this.brakes = 0;
     this.brakeTarget = 0;
     this.resetRequested = false;
+    this.aircraftSwitchRequested = false;
   }
 
   /** Read and clear the reset request, so one press resets once. */
   takeReset(): boolean {
     const requested = this.resetRequested;
     this.resetRequested = false;
+    return requested;
+  }
+
+  /** Read and clear the aircraft-switch request, so one press switches once. */
+  takeAircraftSwitch(): boolean {
+    const requested = this.aircraftSwitchRequested;
+    this.aircraftSwitchRequested = false;
     return requested;
   }
 }

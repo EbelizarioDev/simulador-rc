@@ -9,30 +9,42 @@
  * one trajectory in the program and the 3D view and the terminal demo fly the same
  * aircraft.
  *
- * It is a sibling of `tools/demo/flight.ts` and not a reuse of it, for one honest
- * reason: the demo reads the parameter file with `node:fs`, and a browser bundle
- * cannot. The parameters here come through Vite's JSON import instead. The strip,
- * the wind and the readings are otherwise the same — the wind seed, the mean, the
- * turbulence and the lift-off threshold are copied, and `tests/render/readings.test.ts`
- * holds the two copies to the same numbers.
+ * It is a sibling of `tools/demo/flight.ts` and not a reuse of it: both read the
+ * same airframe data — through `src/data/aircraft/registry.ts` now — but the demo's
+ * reader and the browser's are separate entry points. The strip, the wind and the
+ * readings are otherwise the same — the wind seed, the mean, the turbulence and the
+ * lift-off threshold are copied, and `tests/render/readings.test.ts` holds the two
+ * copies to the same numbers.
+ *
+ * **The airframe is a value, not a constant.** `AppFlight` holds the airframe it is
+ * handed and `selectAircraft` swaps it, putting the new one back on the strip at
+ * rest — so the model the owner picked is the model whose data, gear, HUD and
+ * physics he gets (S6). `AIRCRAFT` below is the outermost edge's default (the page
+ * opens on the registry's first entry); nothing inside reads it behind the
+ * caller's back.
  *
  * The world frame is NED, so the ground is the plane `z = 0`, altitude is `-z`,
  * and the airframe starts at the origin with its nose along +X: north, heading
  * 360/000, the same strip the terminal demo uses.
  */
 
-import aircraftParameters from '../data/aircraft/ranger-v2-1220.json';
-
 import { STILL_AIR, gustyAir, type Atmosphere } from '../core/atmosphere';
-import { validateAircraft, type Aircraft } from '../core/aircraft';
+import type { Aircraft } from '../core/aircraft';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
 import { RIGHT, quatFromAxisAngle, vec3, type Vec3 } from '../core/frames';
 import { restHeight, restingPitchRad } from '../core/ground';
 import { initialState, step, type FlightState } from '../core/simulation';
+import { defaultAircraft } from '../data/aircraft/registry';
 import { readingsFrom, type Readings } from './readings';
 
-/** The owner's airframe, validated (and deep-frozen) at load. */
-export const AIRCRAFT: Aircraft = validateAircraft(aircraftParameters);
+/**
+ * The airframe the page opens with, loaded and frozen by the registry.
+ *
+ * This is the outermost edge's default and nothing more: every function and class
+ * below takes the airframe it is given, so this constant is the model the viewer
+ * starts on, never the one everything secretly flies.
+ */
+export const AIRCRAFT: Aircraft = defaultAircraft().aircraft;
 
 /** The strip runs north: +X of the world frame, so the heading is 360/000. */
 export const STRIP_HEADING_DEGREES = 0;
@@ -70,7 +82,8 @@ export function stripState(aircraft: Aircraft): FlightState {
 
 /** One viewer flight: the core's state, the stick it is handed, and the air. */
 export class AppFlight {
-  readonly aircraft: Aircraft = AIRCRAFT;
+  /** The airframe being flown. Swapped by `selectAircraft`, never edited in place. */
+  aircraft: Aircraft;
 
   state: FlightState;
 
@@ -82,7 +95,12 @@ export class AppFlight {
 
   private windy = false;
 
-  constructor(windOn = false) {
+  /**
+   * Start on `aircraft` — the viewer's own by default, which is the outermost
+   * edge's choice — in the air the caller asked for.
+   */
+  constructor(windOn = false, aircraft: Aircraft = AIRCRAFT) {
+    this.aircraft = aircraft;
     this.windy = windOn;
     this.air = windOn ? windyAir() : STILL_AIR;
     this.state = stripState(this.aircraft);
@@ -107,6 +125,21 @@ export class AppFlight {
     this.state = stripState(this.aircraft);
     this.controls = NEUTRAL_CONTROLS;
     this.brakes = 0;
+  }
+
+  /**
+   * Fly another airframe, and put it back on the strip at rest to start.
+   *
+   * Selecting an aircraft is not a reskin: the state the previous one was in is
+   * the previous one's, so none of it is carried across. The reset runs *after* the
+   * swap, which is what puts the new airframe on **its own** gear at its own rest
+   * attitude — a taildragger rests nose-up where the Ranger rests level — with the
+   * sticks centred and the flaps up. A lever position the new aircraft does not
+   * declare is therefore never handed to it.
+   */
+  selectAircraft(aircraft: Aircraft): void {
+    this.aircraft = aircraft;
+    this.reset();
   }
 
   /** One core step, at the core's own fixed step. The viewer's whole physics path. */

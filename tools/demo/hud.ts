@@ -28,8 +28,10 @@ import {
   flapPosition,
   flapSettingPosition,
   hasFlaps,
+  wheelIds,
   type Aircraft,
 } from '../../src/core/aircraft';
+import { aircraftLabel } from '../../src/data/aircraft/registry';
 import { magnitude } from '../../src/core/frames';
 
 const DEGREES = 180 / Math.PI;
@@ -66,9 +68,10 @@ function signed(value: number, digits: number, width: number): string {
  * stops is not a setting the airframe declares, so it says where it is instead of
  * rounding to the nearest one and reporting a stop nobody selected.
  *
- * `src/app/hud.ts` carries the same rule for the overlay, for the reason
- * `src/app/readings.ts` is a second copy of this file's reader: the browser bundle
- * cannot import a file that reads the data with `node:fs`.
+ * `src/app/hud.ts` carries the same rule for the overlay: the two HUDs are separate
+ * entry points whose readings are held equal by `tests/render/readings.test.ts`, so
+ * the rule that names a setting is written the same way on both sides rather than
+ * exported across them.
  */
 export function flapSettingName(aircraft: Aircraft, lever: number): string {
   if (lever === 0) {
@@ -140,16 +143,20 @@ export function attitudeRows(pitchRadians: number, bankRadians: number): string[
 }
 
 /** How the gear reads: which wheels are off the plane, and what that means. */
-function gearState(readings: Readings): string {
+function gearState(readings: Readings, aircraft: Aircraft): string {
   const word = (off: boolean): string => (off ? 'UP  ' : 'DOWN');
-  const mainsUp = readings.wheels.mainLeft && readings.wheels.mainRight;
-  const anyUp = readings.wheels.nose || readings.wheels.mainLeft || readings.wheels.mainRight;
+  // The solver's order is the two mains, then the third wheel the layout names.
+  // Reading the tricycle's `nose` off a taildragger is what made its own wheel
+  // invisible, so the wheel is asked for rather than assumed.
+  const third = wheelIds(aircraft)[2] ?? 'nose';
+  const mainsUp = readings.wheels.mainLeft === true && readings.wheels.mainRight === true;
+  const anyUp = wheelIds(aircraft).some((id) => readings.wheels[id] === true);
   const state = readings.airborne
     ? 'AIRBORNE'
     : anyUp
-      ? 'ROTATING (nose off)'
+      ? `ROTATING (${third} off)`
       : 'ON THE STRIP';
-  return `nose ${word(readings.wheels.nose)} mains ${word(mainsUp)} -> ${state}`;
+  return `${third} ${word(readings.wheels[third] === true)} mains ${word(mainsUp)} -> ${state}`;
 }
 
 /** The wind line: the mean and the gust envelope when it is on, "off" when it is not. */
@@ -176,6 +183,7 @@ export function renderScreen(flight: DemoFlight, windOn: boolean): string {
   lines.push(
     ' SIMULADOR-RC - terminal demo - strip 360/000 - physics 250 Hz, display 25 Hz',
   );
+  lines.push(` AIRCRAFT ${aircraftLabel(flight.aircraft)}   (M: next aircraft)`);
   lines.push(` ${'-'.repeat(76)}`);
   lines.push(
     `  IAS ${fixed(readings.airspeed, 1, 6)} m/s ${fixed(
@@ -208,7 +216,7 @@ export function renderScreen(flight: DemoFlight, windOn: boolean): string {
       5,
     )}   BRK ${readings.brakes > 0.001 ? `on ${fixed(readings.brakes * 100, 0, 3)}%` : 'off'}`,
   );
-  lines.push(`  GEAR  ${gearState(readings)}   THRUST ${fixed(readings.thrust, 1, 5)} N`);
+  lines.push(`  GEAR  ${gearState(readings, flight.aircraft)}   THRUST ${fixed(readings.thrust, 1, 5)} N`);
   if (hasFlaps(flight.aircraft)) {
     // Only an airframe that declares flaps gets this line: a FLAPS row reading
     // `clean` forever would be a lie about an aircraft that has none.
@@ -231,12 +239,11 @@ export function renderScreen(flight: DemoFlight, windOn: boolean): string {
   }
   lines.push(` ${'-'.repeat(76)}`);
   lines.push(`  ${KEY_LEGEND_LINE}`);
+  const thirdWheel = wheelIds(flight.aircraft)[2] ?? 'nose';
   lines.push(
-    `  nose wheel ${readings.controls.rudder === 0 ? 'centred' : 'steering'}   time ${fixed(
-      readings.time,
-      1,
-      6,
-    )} s`,
+    `  ${thirdWheel} wheel ${
+      readings.controls.rudder === 0 ? 'centred' : 'steering'
+    }   time ${fixed(readings.time, 1, 6)} s`,
   );
   return lines.join('\n');
 }

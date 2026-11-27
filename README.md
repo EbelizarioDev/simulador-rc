@@ -8,9 +8,11 @@ UI, no device model and no lesson arc yet. The owner judges the model by flying 
 of flying it exist and they fly the same model.
 
 The reference airframe is the owner's **FMS Ranger V2 1220 mm** (EPO foam, electric, tricycle
-gear, no flaps), the way he flies it: 3S 2200 mAh pack, no gyro. Every coefficient in the model
-is either published, derived from geometry in code, or an estimate with the assumption written
-down next to it.
+gear, no flaps), the way he flies it: 3S 2200 mAh pack, no gyro. Beside it — never instead of it —
+sits his second model, the **FMS PA-18 Super Cub 1700 mm** (taildragger, flaps, 6.25 in balloon
+tyres): two data files read by the same typed accessors, and `M` chooses which one you fly. Every
+coefficient in the model is either published, derived from geometry in code, or an estimate with
+the assumption written down next to it.
 
 ## Run it
 
@@ -33,7 +35,7 @@ knows what time it is.
 
 ## Fly it
 
-Two ways to fly the same airframe, and the same 250 Hz core step behind both.
+Two ways to fly the same aircraft, and the same 250 Hz core step behind both.
 
 ### The 3D viewer (M2, slice 1)
 
@@ -42,11 +44,12 @@ npm run dev        # then open http://localhost:5173
 ```
 
 A ground plane with a 120 m runway strip running north from the origin, a horizon in fog, a sun
-with a shadow, and the owner's Ranger built from the dimensions in
-`src/data/aircraft/ranger-v2-1220.json`: tapered fuselage, high wing with the published span and
-area, tailplane, fin, propeller disc at the published diameter, three wheels on the published
-stations and a canopy. No texture is shipped — the grass is a `DataTexture` generated in code and
-the runway markings are geometry — so the repository stays text-only. No CDN, no GLTF, no
+with a shadow, and the owner's aircraft built from the dimensions in its own data file — the Ranger
+from `src/data/aircraft/ranger-v2-1220.json` or the PA-18 Super Cub from
+`src/data/aircraft/pa18-super-cub-1700.json`, whichever he selected: tapered fuselage, high wing with
+the published span and area, tailplane, fin, propeller disc at the published diameter, three wheels
+on the published stations and a canopy. No texture is shipped — the grass is a `DataTexture` generated
+in code and the runway markings are geometry — so the repository stays text-only. No CDN, no GLTF, no
 download at runtime: `three` is the only dependency the scene adds.
 
 The aircraft is placed from `FlightState` — position, attitude and nothing else — and the physics
@@ -64,7 +67,17 @@ flat rotation: see `docs/calibration/ranger-v2-1220.md` §7.8) is what you will 
 | `B` | brakes on / off (ramps to the full pedal) |
 | `G` | wind and seeded gusts on / off |
 | `R` | reset to the strip, at rest, sticks centred, flaps up |
+| `M` | next aircraft: the registry's other model, back on the strip at rest |
 | `C` | cycle the camera: chase, cockpit, side, free |
+
+`M` picks which aircraft you fly. The list lives in `src/data/aircraft/registry.ts`, keyed by a stable
+id and loaded through the same validation the flight model uses, so adding a third model is a row
+there plus its data file — nothing in the app names an airframe. Switching is not a reskin: the new
+aircraft's own data, gear, HUD and physics, back on the strip at rest with the sticks centred and the
+flaps up, and the model rebuilt from the new dimensions. Its HUD row says which aircraft you are
+flying, and a second row says whose **shapes** are on the screen: the shapes in
+`src/render/geometry.ts` are still the Ranger's until the Cub's own three-view is drawn (T4), so a
+PA-18 is a Cub-proportioned Ranger and the HUD says so rather than letting it pass as the real thing.
 
 The three sticks are **digital and spring-loaded** on a keyboard: a key puts its channel at full
 deflection and letting go springs it back to centre, the way a transmitter stick does, because a key
@@ -95,7 +108,8 @@ both in m/s and as a multiple of the **derived** 1 g stall speed, height of the 
 the strip, vertical speed, pitch, bank, heading, angle of attack, throttle and thrust, the three
 control positions, the flap setting and its deflection in degrees when the airframe has flaps,
 per-wheel gear state (`ON THE STRIP`, `ROTATING`, `AIRBORNE`, or
-`BELOW THE STRIP` after a tumble), the brake, the wind and the camera in use.
+`BELOW THE STRIP` after a tumble), the brake, the wind, the camera in use, the aircraft being
+flown and the model whose shapes are actually drawn.
 
 ### The terminal demo
 
@@ -127,13 +141,15 @@ single press is one notch of travel:
 | `B` | brakes on / off (ramps to the full pedal) |
 | `G` | wind and seeded gusts on / off |
 | `R` | reset to the strip, at rest, sticks centred, flaps up |
+| `M` | next aircraft: the registry's other model, back on the strip at rest |
 | `Q` or `Ctrl-C` | quit |
 
 The HUD shows airspeed (with the 1 g stall speed as `Vs`), height of the lowest wheel above
 the strip, vertical speed, pitch, bank, heading, angle of attack, throttle, the three control
 positions, the flap setting and its deflection (`FLAPS takeoff 16.6 deg`) on an airframe that has
-flaps, the brake, thrust, per-wheel gear state (`nose`/`mains`, and whether that is
-`ON THE STRIP`, `ROTATING` or `AIRBORNE`), the wind when it is on, and a text attitude
+flaps, the brake, thrust, per-wheel gear state (`nose`/`mains` on the Ranger, `tail`/`mains` on the
+Cub, and whether that is `ON THE STRIP`, `ROTATING` or `AIRBORNE`), the wind when it is on, the
+name of the aircraft being flown (`AIRCRAFT`, with `M` to change it), and a text attitude
 indicator: nine rows of sky and ground around a horizon that tilts with bank and drops with
 pitch, against a fixed wing reference. A `*** STALL ***` flag appears when the angle of
 attack is past the wing's own `CL_max` angle; angle of attack reads `--` while parked,
