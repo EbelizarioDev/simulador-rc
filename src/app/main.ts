@@ -75,7 +75,7 @@ export function startViewer(host: FrameHost): void {
 
   let viewer: Viewer;
   try {
-    viewer = new Viewer(canvas, flight.aircraft);
+    viewer = new Viewer(canvas, flight.aircraft, () => flight.atmosphere);
   } catch (error) {
     showError(
       errorElement,

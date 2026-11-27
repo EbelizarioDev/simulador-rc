@@ -9,17 +9,34 @@
  * The sun and its shadow box travel with the aircraft: the direction never
  * changes (it is still one directional light), but the shadow map stays sharp
  * wherever the model is over the field, which is what makes the shadow usable as a
- * height cue on a flare anywhere along a 120 m strip.
+ * height cue on a flare anywhere along a 180 m strip.
+ *
+ * The wind sock is the field's own instrument, so it is told the air the model is
+ * flying in — `windAt(simulated time)`, the same wind the core integrates — and not
+ * a number the renderer invents. It is refreshed twice a second rather than every
+ * frame: a sock is a visual average, and the per-frame path then allocates nothing.
  */
 
-import { PCFSoftShadowMap, WebGLRenderer, type DirectionalLight, type Scene } from 'three';
+import {
+  PCFSoftShadowMap,
+  WebGLRenderer,
+  type DirectionalLight,
+  type Scene,
+} from 'three';
 
+import { STILL_AIR, type Atmosphere } from '../core/atmosphere';
 import type { Aircraft } from '../core/aircraft';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
 import type { FlightState } from '../core/simulation';
 import { buildAirframe, type AirframeModel } from './airframe';
 import { CameraRig, type CameraMode } from './cameras';
-import { SUN_OFFSET, buildWorld } from './world';
+import { SUN_OFFSET, buildWorld, type WindSock } from './world';
+
+/** How often the wind sock is told the wind, in simulated seconds. */
+const WIND_SOCK_PERIOD_SECONDS = 0.5;
+
+/** The air a viewer flies in when nobody has handed it one: still air, always. */
+const STILL_AIR_AT_ALL_TIMES = (): Atmosphere => STILL_AIR;
 
 /** The whole view, ready to be called once per animation frame. */
 export class Viewer {
@@ -32,6 +49,23 @@ export class Viewer {
   readonly airframe: AirframeModel;
 
   private readonly sun: DirectionalLight;
+
+  private readonly windSock: WindSock;
+
+  /**
+   * The air the model is flying in, so the sock can show it.
+   *
+   * A provider and not a value: the browser switches the wind on and off while it
+   * flies (`G`), and a sock built with the air it happened to start in would lie the
+   * moment that key is pressed. It defaults to still air, which is the honest
+   * reading when nobody has handed the viewer an atmosphere; the browser hands it
+   * `() => flight.atmosphere` from `src/app/main.ts`, pinned by
+   * `tests/render/world.test.ts` › "the browser hands the viewer the live air".
+   */
+  private readonly air: () => Atmosphere;
+
+  /** Simulated seconds since the sock was last told the wind. */
+  private windElapsed = WIND_SOCK_PERIOD_SECONDS;
 
   /**
    * The stick the model draws with, allocated once.
@@ -51,7 +85,11 @@ export class Viewer {
     throttle: NEUTRAL_CONTROLS.throttle,
   };
 
-  constructor(canvas: HTMLCanvasElement, aircraft: Aircraft) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    aircraft: Aircraft,
+    air: () => Atmosphere = STILL_AIR_AT_ALL_TIMES,
+  ) {
     this.renderer = new WebGLRenderer({ canvas, antialias: true });
     this.renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
@@ -60,6 +98,8 @@ export class Viewer {
     const world = buildWorld();
     this.scene = world.scene;
     this.sun = world.sun;
+    this.windSock = world.windSock;
+    this.air = air;
 
     this.airframe = buildAirframe(aircraft);
     this.scene.add(this.airframe.group);
@@ -101,6 +141,12 @@ export class Viewer {
     }
     this.airframe.update(state, dt, controls);
     this.cameras.update(state, dt);
+
+    this.windElapsed += dt;
+    if (this.windElapsed >= WIND_SOCK_PERIOD_SECONDS) {
+      this.windElapsed = 0;
+      this.windSock.setWind(this.air().windAt(state.time));
+    }
 
     const { position } = this.airframe.group;
     this.sun.position.set(

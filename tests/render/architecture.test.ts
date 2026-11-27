@@ -120,3 +120,46 @@ describe('the browser half stays bundleable', () => {
     expect(BROWSER.flatMap(sourceFiles).length).toBeGreaterThan(5);
   });
 });
+
+/**
+ * A fourth boundary: the repository is text-only. Every texture, every tree and
+ * every hill is generated in code — no image file, no data URL, no canvas and no
+ * model asset — because the field is built (`src/render/world.ts`) the way the
+ * airframe is (`odd/tasks/scene-terrain.md` S8, and slice 1's rule before it).
+ * The scan is of `src/` only: `Reference/` holds the owner's photographs, which
+ * are evidence and not build input, and `.gitignore` keeps them out of the tree.
+ */
+describe('the repository stays text-only', () => {
+  it('holds no image, model or binary asset under src', () => {
+    const asset = /\.(?:png|jpe?g|gif|webp|bmp|avif|ico|tiff?|svg|glb|gltf|obj|fbx|dae|ktx2?|hdr|exr)$/i;
+    const offenders: string[] = [];
+    const walk = (directory: URL): void => {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const child = new URL(`${entry.name}${entry.isDirectory() ? '/' : ''}`, directory);
+        if (entry.isDirectory()) {
+          walk(child);
+        } else if (asset.test(entry.name)) {
+          offenders.push(child.pathname);
+        }
+      }
+    };
+    walk(SRC);
+    expect(offenders).toEqual([]);
+  });
+
+  it('builds no texture from a canvas, an image or a data URL', () => {
+    const image = /(?:data:image|new\s+Image\b|<img\b|toDataURL|createElement\(\s*['"]canvas['"]|CanvasTexture|HTMLImageElement|TextureLoader|loadAsync\s*\()/;
+    const offenders = sourceFiles(SRC)
+      .filter((file) => image.test(file.text))
+      .map((file) => file.path);
+    expect(offenders).toEqual([]);
+  });
+
+  it('never calls Math.random in src/render, so two builds draw the same field', () => {
+    const random = /Math\.random/;
+    const offenders = sourceFiles(new URL('render/', SRC))
+      .filter((file) => random.test(file.text))
+      .map((file) => file.path);
+    expect(offenders).toEqual([]);
+  });
+});
