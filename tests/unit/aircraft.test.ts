@@ -13,6 +13,7 @@ import {
   cgPercentMac,
   wheelbase,
   deriveAll,
+  FLAP_SETTINGS,
   flapChordFraction,
   flapDeflectionRad,
   flapEffectiveness,
@@ -1167,5 +1168,131 @@ describe("the tail the owner's Super Cub drawing measures", () => {
     expect(aircraft.geometry.horizontalTailSpan).toBe(drawing().geometry.horizontalTailSpan);
     expect(aircraft.geometry.horizontalTailArea).toBe(drawing().geometry.horizontalTailArea);
     expect(aircraft.geometry.verticalTailArea).toBe(drawing().geometry.verticalTailArea);
+  });
+});
+
+/**
+ * The stop list the lever steps through has to rise (R4-FLAP-ORDER).
+ *
+ * Both ratchets — `src/app/input.ts` and `tools/demo/input.ts` — step the flap
+ * lever by taking the first stop above the one they are on. That is only correct
+ * while the list ascends, and nothing guaranteed it: the loader accepted any
+ * positive throw per setting, so a file with takeoff above landing produced
+ * `[0, 1, 0.5]` and the lever jumped to the longest stop and back to clean,
+ * silently never reaching the shorter setting the aircraft declares.
+ *
+ * The guarantee belongs at the loader, not in the two ratchets. `FLAP_SETTINGS`
+ * is the declared order and a group whose throws do not strictly rise through it
+ * is refused by name. A sort here would hide a data file that lies; equal throws
+ * are refused too, because two settings at one angle are one setting pretending
+ * to be two and the ratchet would stop twice on the same deflection.
+ */
+describe('the flap settings rise in the declared order', () => {
+  /**
+   * One press per stop: clean, then every declared setting in the declared order,
+   * then back to clean. Read off `controls()`, the lever the core is handed, on
+   * both public pilots rather than on the ratchet helpers.
+   */
+  function walkFlaps(aircraft: Aircraft): { app: number[]; demo: number[] } {
+    const stopCount = FLAP_SETTINGS.length + 1;
+    const appPilot = new AppPilot(aircraft);
+    const app: number[] = [appPilot.controls().flap ?? 0];
+    const demoPilot = new DemoPilot(aircraft);
+    const demo: number[] = [demoPilot.controls().flap ?? 0];
+    for (let press = 0; press < stopCount; press += 1) {
+      // The browser springs nothing back but drops a repeated key, so a ratchet
+      // step is a press and a release; the terminal has no release.
+      appPilot.press('KeyF');
+      appPilot.release('KeyF');
+      app.push(appPilot.controls().flap ?? 0);
+      demoPilot.apply({ kind: 'flap' });
+      demo.push(demoPilot.controls().flap ?? 0);
+    }
+    return { app, demo };
+  }
+
+  function expectEveryStopReached(
+    aircraft: Aircraft,
+    seen: readonly number[],
+    label: string,
+  ): void {
+    const stops = [0, ...FLAP_SETTINGS.map((setting) => flapSettingPosition(aircraft, setting))];
+    // Clean, then each setting in the declared order, then clean again.
+    expect(seen, label).toEqual([...stops, 0]);
+    for (const setting of FLAP_SETTINGS) {
+      expect(seen, `${label} never reached ${setting}`).toContain(
+        flapSettingPosition(aircraft, setting),
+      );
+    }
+  }
+
+  it('loads the PA-18 file, whose throws rise from takeoff to landing', () => {
+    expect(() => validateAircraft(JSON.parse(TAILDRAGGER_RAW))).not.toThrow();
+    const aircraft = loadTaildragger();
+    const throws = FLAP_SETTINGS.map(
+      (setting) => aircraft.control.flaps?.settingsMm[setting],
+    );
+    expect(throws).toEqual([20, 40]);
+    // Strictly ascending in the declared order, which is what makes the lever's
+    // own stops ascend too.
+    expect(flapSettingPosition(aircraft, 'takeoff')).toBe(0.5);
+    expect(flapSettingPosition(aircraft, 'landing')).toBe(1);
+  });
+
+  it('steps both pilots through every declared PA-18 stop and back to clean', () => {
+    const aircraft = loadTaildragger();
+    const { app, demo } = walkFlaps(aircraft);
+    // Clean, takeoff, landing, clean — no stop skipped, none out of order.
+    expectEveryStopReached(aircraft, app, 'the browser pilot');
+    expectEveryStopReached(aircraft, demo, 'the terminal pilot');
+  });
+
+  it('steps both pilots through an artificial stop list that is correctly ordered', () => {
+    // A group nobody flies, so the assertion is not the shipped numbers: 12 mm of
+    // takeoff over a 36 mm landing are a third and the whole of the lever. It is
+    // ordered, so it loads and the lever steps both stops.
+    const aircraft = pa18WithFlaps((flaps) => {
+      flaps.settingsMm = { takeoff: 12, landing: 36 };
+    });
+    expect(maxFlapDeflectionMm(aircraft)).toBe(36);
+    expect(flapSettingPosition(aircraft, 'takeoff')).toBeCloseTo(1 / 3, 12);
+    expect(flapSettingPosition(aircraft, 'landing')).toBe(1);
+    const { app, demo } = walkFlaps(aircraft);
+    expectEveryStopReached(aircraft, app, 'the browser pilot');
+    expectEveryStopReached(aircraft, demo, 'the terminal pilot');
+  });
+
+  it('refuses a flap group whose takeoff throw is above its landing throw', () => {
+    // The defect itself, refused at the loader: this file would give the lever
+    // the stop list `[0, 1, 0.4]`, which jumps to the longest stop and back to
+    // clean without ever stopping on the landing setting.
+    expect(() =>
+      pa18WithFlaps((flaps) => {
+        flaps.settingsMm = { takeoff: 60, landing: 40 };
+      }),
+    ).toThrow(
+      'control flaps setting "takeoff" throw 60 mm must be shorter than the "landing" throw 40 mm',
+    );
+    // The message names the order it enforces, so the direction is not a guess.
+    expect(() =>
+      pa18WithFlaps((flaps) => {
+        flaps.settingsMm = { takeoff: 60, landing: 40 };
+      }),
+    ).toThrow(/must rise in the declared order \(takeoff, landing\)/);
+  });
+
+  it('refuses two settings declared at the same throw', () => {
+    // Equal throws are one setting pretending to be two: the lever would stop
+    // twice on the same deflection, so they are refused as well as descending
+    // ones. The message still names both settings and which way the order runs.
+    for (const same of [20, 40]) {
+      expect(() =>
+        pa18WithFlaps((flaps) => {
+          flaps.settingsMm = { takeoff: same, landing: same };
+        }),
+      ).toThrow(
+        `control flaps setting "takeoff" throw ${same} mm must be shorter than the "landing" throw ${same} mm`,
+      );
+    }
   });
 });

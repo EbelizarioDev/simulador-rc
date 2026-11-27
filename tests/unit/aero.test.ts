@@ -368,7 +368,9 @@ describe('the flap lift and drag increments', () => {
       withFlaps((flaps) => {
         flaps.controlSurfaceChordM = chord;
         const millimetres = 1000 * chord * (4 / 7);
-        flaps.settingsMm = { takeoff: millimetres, landing: millimetres };
+        // The stops must rise (the loader refuses equal throws), and the angle read
+        // at lever 1 is still the landing throw's: asin(4/7) on both chords.
+        flaps.settingsMm = { takeoff: millimetres / 2, landing: millimetres };
       });
     const narrow = depth(0.05);
     const wide = depth(0.09);

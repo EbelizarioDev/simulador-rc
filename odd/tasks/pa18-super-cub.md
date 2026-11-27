@@ -91,7 +91,10 @@ positive or not shorter than the wing's local chord, a spanwise fraction outside
 throw is not inside (0, 90°], an unknown setting, a missing one, or a non-zero flap position asked of an
 airframe that declares none — each refused with a message naming the field and the rule it broke. That is
 what F2 is about: the silent ignore it measured is worse than a failure, because a flap that loads and never
-flies is invisible.
+flies is invisible. `FLAP_SETTINGS` is the declared order and the loader guarantees the throws **strictly
+ascend** through it — takeoff above landing, or two settings at one angle, refused by name — which is what
+makes the lever's ratchet (clean, each setting in turn, and back) correct as written, with no sort and no
+fallback hiding a data file that lies.
 
 The flap position rides on the pilot's inputs as `ControlInputs.flap`: 0 is clean — the only position an
 airframe with no flap group accepts — and 1 is the longest setting the group declares, so the PA-18's 20 mm

@@ -499,8 +499,20 @@ export function validateAircraft(raw: unknown): Aircraft {
  * and an ignored flap group is worse than a rejected one, because the airframe
  * flies clean and nobody notices. So every rule here names the field it refuses:
  * a chord that is not positive or not inside the wing's local chord, a spanwise
- * fraction outside (0, 1], a throw outside (0, 90] degrees, an unknown setting
- * or a missing one is a load error.
+ * fraction outside (0, 1], a throw outside (0, 90] degrees, a throw that does not
+ * rise through `FLAP_SETTINGS`, an unknown setting or a missing one is a load
+ * error.
+ *
+ * The ordering rule is the one the lever's ratchet needs. Both ratchets step the
+ * flap position by taking the first stop above the one they are on, which is only
+ * correct while the stops ascend, and the stop list is the settings themselves:
+ * `FLAP_SETTINGS` is the declared order, so a group whose throws do not strictly
+ * rise through it is refused here instead of producing a list that jumps to the
+ * longest stop and never reaches a shorter declared setting. Sorting the list in
+ * the ratchets would hide a data file that lies, and a fallback there would fly a
+ * stop list no file declares. Equal throws are refused too: two settings at one
+ * angle are one setting pretending to be two, and the ratchet would stop twice on
+ * the same deflection.
  *
  * The "local chord" is the mean chord: this schema carries no taper, so a wing
  * is `S / b` wide at every station and a flap longer than that is not a flap.
@@ -543,6 +555,8 @@ function validateFlapGroup(
       fail(`control flaps setting "${key}" is unknown`);
     }
   }
+  // The previous setting in the declared order, once it has been validated.
+  let previous: { readonly setting: FlapSetting; readonly millimetres: number } | undefined;
   for (const setting of FLAP_SETTINGS) {
     if (!(setting in declared)) {
       fail(`control flaps settingsMm must declare the "${setting}" setting`);
@@ -556,6 +570,17 @@ function validateFlapGroup(
     if (!(millimetres / 1000 <= chord)) {
       fail(`control flaps setting "${setting}" deflection must be inside (0, 90] degrees`);
     }
+    // The stops the lever steps through are these throws, so they have to rise in
+    // the order the lever steps them. Checked one pair at a time against the
+    // previous setting, so the message names both settings and the direction.
+    if (previous !== undefined && !(millimetres > previous.millimetres)) {
+      fail(
+        `control flaps setting "${previous.setting}" throw ${previous.millimetres} mm must be shorter than ` +
+          `the "${setting}" throw ${millimetres} mm; the settings must rise in the declared order ` +
+          `(${FLAP_SETTINGS.join(', ')}), because the lever steps clean, each setting in turn, and back`,
+      );
+    }
+    previous = { setting, millimetres };
   }
 }
 
