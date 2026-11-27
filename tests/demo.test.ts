@@ -452,14 +452,20 @@ describe('the demo flies the aircraft the selector picks', () => {
     const numberAt = (lines: readonly SummaryLine[], second: number, name: string): number =>
       Number(token(lines, second, name));
 
-    // Down the strip the Cub is the quicker of the two — measured, 11.8 m/s against
+    // Down the strip the Cub is the quicker of the two — measured, 11.7 m/s against
     // the Ranger's 10.9 at t=2, both still on the wheels. That is its own data
     // talking: 0.90 of its 20.6 N weight in static thrust on a 26.35 m/s pitch
-    // speed, so its thrust unloads more slowly than the Ranger's.
+    // speed, so its thrust unloads more slowly than the Ranger's. The reading moved
+    // from 11.8 when the stabiliser and fin stopped being estimates carried over
+    // from the Ranger's tail volume and became the outlines on the owner's own
+    // Super Cub drawing (odd/tasks/pa18-super-cub.md L7): a smaller tail moved
+    // `Cm0` from 0.014165 to 0.009926, the airframe sat a hair differently on its
+    // wheels, and the scripted takeoff's t=2 IAS followed the data down. The pin
+    // follows the measurement; it never moves back to keep a pin green.
     expect(token(rangerRun, 2, 'wheels')).toBe('ground');
     expect(token(cubRun, 2, 'wheels')).toBe('ground');
     expect(numberAt(rangerRun, 2, 'ias')).toBeCloseTo(10.9, 1);
-    expect(numberAt(cubRun, 2, 'ias')).toBeCloseTo(11.8, 1);
+    expect(numberAt(cubRun, 2, 'ias')).toBeCloseTo(11.7, 1);
     expect(numberAt(cubRun, 2, 'ias')).toBeGreaterThan(numberAt(rangerRun, 2, 'ias'));
 
     // And it leaves the strip on the same second, faster, because the script

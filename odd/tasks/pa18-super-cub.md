@@ -556,3 +556,145 @@ finite. The stale note was reported first, as a note on a file outside this task
 and then edited under a widening grant — its corrected docblock says what the gear dimensions actually
 are — and that correction landed in the same commit as the rest of this entry. T4's *shapes* remain the
 Ranger's; only the gear is now the selected airframe's own.
+
+**L7** (the extraction half of T4 done; the commits are the parent's, so the row stays at `—`).
+
+The owner's words, verbatim:
+
+> "Subí un archivo de un PA18, no es el de FMS directamente pero te puedes basar en el y ajustar las
+> proporciones, haz eso primero"
+
+and the file he uploaded: **`Reference/Super_Cub.dwg`**, an AutoCAD AC1014 (R14) drawing that is *not* the
+FMS airframe and that stays git-ignored. This entry is the *extraction* and the data: the numbers the mesh
+needs before it can be built. **No geometry was written**, so T4's mesh is still open — what closes here is
+the measurement half of it, and the three tail figures the `geometry` group had only ever estimated.
+
+**The drawing is a structure and parts layout, not a three-view.** Converting it (`@mlightcad/libredwg-web`
+0.9.4 in a throwaway `/tmp/dwgtool`, GPL-3.0 used as a tool and never linked into this repo) gives **1182
+model-space entities**: 1054 `LINE`, 68 `SPLINE`, 25 `ARC`, 17 `CIRCLE`, 1 `MTEXT`, 1 `INSERT` with 15
+`ATTRIB` and 1 `VIEWPORT`, on layers `0` (784), `LINES` (383), `FRAME025` (8), `TB` (4) and `FRAME050` (3)
+— and the six other layers it declares (`FRAME035`, `FRAME070`, `FRAME100`, `FRAME140`, `FRAME200`,
+`DEFPOINTS`) hold nothing.
+There is **not one `DIMENSION` entity and not one `TEXT`**; the only words in the whole file are one MTEXT
+(`{SERVO MOUNTING PLATE } \P {PLATE, PLYWOOD}`) and the title block's `INSERT` attributes, whose `SCALE` is
+the placeholder `1:1` and whose `TITLE`/`OWNER`/`FILENAME` are literally `XXX`. So the drawing states no
+scale and dimensions nothing, and every number below is a **measurement of its geometry in drawing units**.
+
+What it draws, region by region (all measured, none guessed):
+
+- a **wing panel** between x 247.00 and x 1166.67, y 581.84 to 805.80 — rectangular with a rounded tip;
+- the **fuselage side view** (fin and rudder at x 151, cowl and spinner at x 1152) and the **fuselage plan
+  view** (y 457 to 575, 118 units wide), to the same scale as each other;
+- the **tailplane** as two mirrored halves (`8C1`, `C69`) and the **fin** inside the side view;
+- the **main wheel** as a part (`443`–`447`), and a separate lens that is the wing's **root rib section**;
+- the title-block frame on layer `LINES`.
+
+**The measurements.** Units are the drawing's; a handle is the DWG entity the number was read from. `k` and
+`ky` are the two scale factors derived below.
+
+| figure | where in the drawing | drawing units | metres |
+|---|---|---|---|
+| overall length | side view, spinner apex `1D8` (x 1152.69) → rudder trailing edge `48C` (x 151.27) | 1001.43 | 1.136, published — **sets `k`** |
+| wingspan | wing panel, root `710` (x 247.00) → tip outline `85F` (x 1166.67), × 2 | 1839.34 | 1.700, published — **sets `ky`** |
+| wing chord | leading edge `E6C` (y 805.80) → trailing edge `710` (y 581.84) | 223.96 | 0.2541 at `k` |
+| wing mean chord | that rectangle plus the rounded tip (x 1045.09 → 1166.67) | 217.61 | 0.2469 at `k` (published 0.2471, **0.1 %**) |
+| wing area | **not dimensioned**; from the planform | 400 240 u² | 0.4196 at `k` × the published span (published 0.420) |
+| tip rounding | `85F` cap, x 1045.09 → 1166.67 | 121.58 (13.2 % of the half span) | 0.1379 |
+| front spar | `739`, y 768.88 | 16.5 % of chord | 0.0419 aft of the LE |
+| rear spar | `771` / `76B`, y 634.50 | 76.5 % of chord | |
+| flap/aileron chord | rear spar 634.50 → trailing edge 581.84 | 52.66 (23.5 % of chord) | 0.0597 |
+| wing station | the roof's front corner, where the windshield ends (x 919.73, arc `4F4`…`509`) | 232.97 behind the spinner (23.3 % of the length) | 0.2643 |
+| fuselage width | plan view, `9C9` (y 457.13) and `ABE` (y 575.13) at x 857.45…955.15 | 118.0 | 0.1339 |
+| greenhouse | windshield base `42D` (982.9, 324.0) → roof front (919.7) → roof rear (`4DB`, x 617.4) | 365.5 (36.5 % of the length) | 0.4147 |
+| windshield rake | `42D`: base (982.9, 324.0), top (914.8, 383.6) | 68.1 × 59.6 | **41.2° above the horizontal**, 48.8° from vertical |
+| tailplane span | halves `8C1` and `C69`, 233.74 each | 467.47 (0.2542 of the span) | **0.432** at `ky` |
+| tailplane chord | `8C1`, y 46.03 … 171.22 | 125.19 | 0.1420 at `k`; mean 0.0930 |
+| tailplane area | enclosed area of `8C1` + `C69` | 38 296 u² | **0.0402** at `k·ky` |
+| elevator chord | hinge pair `C66`/`C68` (y 118.52) → outline edge 46.03 | 52.70 (**42.1 %** of the tail chord) | 0.0598 |
+| fin height | side view outline, y 290 … 485 | 195 | 0.2212 |
+| fin chord | side view outline, x 147 … 334 | 189 | 0.2144 |
+| rudder chord | hinge post `201`/`200` (x 234.4 … 238.9) → trailing edge 151.3 | 83.16 (**44.0 %** of the fin chord) | 0.0943 |
+| fin area | side view outline, 65 % of its 189 × 195 box | 24 100 u² | **0.031** at `k²` |
+| main wheel | circles `443`/`445`/`446`/`447`, centre (924.52, 129.62) | r = 37.5 | 0.0425 — the published 6.25 in (0.0794) **wins** |
+| main gear station | the same circles | 228.17 behind the spinner (22.8 % of the length) | 0.2588; **0.088 ahead of the CG** with the published CG |
+
+**The scale arithmetic, and why there are two factors.** Neither is a convenience; each is fixed by one of
+FMS's published figures, and the only dimension the drawing disagrees with is the span.
+
+- `k = 1.136 m / 1001.43 u = 1.1344 mm per drawing unit`, fixed by the published **length**.
+- `ky = 1.700 m / 1839.34 u = 0.9242 mm per drawing unit`, fixed by the published **span**.
+
+The split is forced by the drawing disagreeing with FMS on one ratio and agreeing on two. At `k` the drawn
+airframe would span **2.087 m — 22.7 % longer than the published 1.700 m** — while (a) its chord over that
+drawn span gives a mean chord of 0.2469 m against the published `0.420 / 1.700 = 0.2471 m`, **0.1 %**, and
+(b) its length is 1.136 m by construction, because that is what `k` is. So the drawing's *chord* and
+*length* are this airframe's and only its *span* is stretched: the published span wins, the spanwise
+dimensions ride `ky`, and everything else rides the drawing's own scale. Two independent cross-checks say
+the reading is right rather than tuned: the wing's area at `k` and the published span comes out **0.4196 m²
+against the published 0.420 m²**, and the main wheel lands **0.088 m ahead of the CG** on the published CG
+against the 0.09 m the gear group had already estimated.
+
+**What the drawing does not provide** — and what therefore keeps its current estimate and its existing
+label: any **dimension text at all** (so no figure is "measured" in the metrological sense), a
+**dimensioned wing area**, the **propeller** (not drawn), the **gear track** (the plan view is a bare
+fuselage and there is no front view), the **tail wheel** (no wheel but the main is drawn anywhere in the
+file), the **cabin's height** (no front view, and no floor line is labelled — the fuselage's depth at the
+cabin, y 201 … 385, is 184 units = 0.209 m, which is only the bound), the **aileron/flap spanwise split**
+(both bays are drawn but nothing labels them; `derivatives.aileronSpanFraction` 0.40 and
+`control.flaps.spanwiseFraction` 0.60 stay the file's), and the **tailplane's station** (the stabilizer is
+not in the side view), so `tailGeometry`'s 0.64 m arm stays the estimate it was.
+
+**What changed in the data file.** Only the three figures the drawing settles, plus the prose that quoted
+the old ones. `geometry.horizontalTailSpan` 0.44 → **0.432 m**, `horizontalTailArea` 0.061 → **0.0402 m²**,
+`verticalTailArea` 0.044 → **0.031 m²**; the group is still `estimated` (F1: one provenance for six
+numbers, and the drawing is not FMS's airframe), and its `assumption` now names `Reference/Super_Cub.dwg`,
+the two scale factors by value, which three figures are published and which three are measured off it, and
+where it disagrees with FMS. `tailGeometry`, `lateral`, `control.controlSurfaceChordM`, `slipstream`,
+`derivatives` and `notes` stopped quoting the old tail figures in the same edit — the tail's mean chord is
+0.0930 m, not 0.139 m, and the tailplane is 0.432 m wide, not 0.44.
+
+**The drawing's tail is smaller than the estimate it replaced, and that is the finding.** The Ranger's tail
+volume coefficients, carried over to size this airframe's tail (L2), are what the old 0.061 / 0.044 m²
+were; the drawing's elliptical, pointed tailplane is 34 % smaller and its fin 30 % smaller, which takes
+`horizontalTailVolume` from 0.376 to **0.247** and `verticalTailVolume` from 0.039 to **0.028**. The
+drawing is the only source for those surfaces, so its planform is what the file carries — but the *arm* is
+the other half of a tail volume and the drawing does not fix it, so a later unit should decide the pair
+together rather than move one. Nothing else moved: aspect ratio 6.881, mean chord 0.2471 m, wing loading
+5.00 kg/m², stall 7.56 m/s, static thrust 18.53 N, the 4.41° rest attitude and the resting 13.6 % on the
+tail wheel are all still the numbers L2–L6 recorded.
+
+**The guards are tests, through the public interface** (`tests/unit/aircraft.test.ts`, 5 new): the tail
+carried at the **proportion the drawing draws** — `horizontalTailSpan / wingspan` = 467.47 / 1839.34 and
+`horizontalTailArea / wingArea` = 38296 / 400240, both read off the outlines, so a future edit cannot drift
+the figures behind a scale factor nobody re-checked — plus the three metres themselves and their chord
+(0.090 … 0.096 m); the three **published** figures still exactly 1.700 / 0.420 / 1.136; the group still
+`estimated` with an `assumption` that names the drawing, `AC1014`, both scale factors by value and the
+three published figures; an assumption present on **every** group this airframe labels `estimated`; and the
+loader still accepting the file and carrying the measured figures through unchanged. The RED run was
+observed first — `npx vitest run tests/unit/aircraft.test.ts`, **2 failed | 71 passed**, failing on the old
+0.44 m span ratio and on the missing `Super_Cub.dwg` — and green after the data change: **73 passed**.
+
+**One pin outside this unit's original surfaces moved with the data, under a grant.** The smaller tail
+changes `Cm0` (0.014165 → 0.009926) and therefore the scripted demo's Cub run: `tests/demo.test.ts` pinned
+the indicated airspeed at t=2 as `toBeCloseTo(11.8, 1)` and the run reads **11.7**. The parent widened the
+allowed edit surfaces to that file on the rule that the tail figures come from the owner's drawing and the
+demo pin is a derived reading, so the **pin follows the data and never the other way round** — reverting a
+measured figure to keep a stale assertion green is the failure mode this project keeps refusing. Changed,
+and nothing else in that file: the assertion's reading `11.8` → `11.7` (no tolerance added), the comment's
+figure beside it, and a sentence in that comment saying why the number moved (the stabiliser and fin are the
+drawing's outlines now, `Cm0` followed, the airspeed followed `Cm0`). Nothing the Ranger owns was re-pinned.
+
+Verification, all green: `npx vitest run` **581 passed | 3 skipped (584)**, 33 files, exit 0;
+`npx tsc --noEmit` exit 0.
+
+For T4: the panel numbers are 1.700 m span, a **rectangular** wing of 0.2541 m chord with a **0.1379 m
+rounded tip** (no taper — `WING_TAPER_RATIO` is still the Ranger's), spars at **16.5 % and 76.5 %** of the
+chord, flap and aileron cut to **23.5 %** of it (0.0597 m, from the rear spar to the trailing edge), the
+wing's leading edge **0.2643 m behind the spinner** (23.3 % of the length), a windshield raked **41.2° above
+the horizontal** from 0.1926 m behind the nose to its top at 0.2699 m, a greenhouse 0.4147 m long, a
+fuselage 0.1339 m wide, a tailplane of 0.432 m span over a 0.1420 m root chord with a 42.1 % elevator, and
+— at the 0.64 m arm the file still carries — a fin 0.2212 m tall and 0.2144 m long at the root with a
+44.0 % rudder. The structure each surface is drawn from (ribs on a 62.95-unit pitch, spars, hinge lines) is
+in the DWG itself, but the **shapes the data cannot carry** — the rounded tip, the elliptical tailplan, the
+cabin's curvature — are the drawing's and are not modelled yet: they are what T4's mesh is for. The
+measurement table above is here so that unit does not have to convert the drawing again.

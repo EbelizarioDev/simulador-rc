@@ -1051,3 +1051,121 @@ describe('the wheels an airframe actually has', () => {
     expect(wheelIds(loadTaildragger())).toEqual(['mainLeft', 'mainRight', 'tail']);
   });
 });
+
+/**
+ * The tail the owner's drawing measures.
+ *
+ * `Reference/Super_Cub.dwg` is an AutoCAD AC1014 drawing of a Super Cub, and it is
+ * **not** this airframe: the owner handed it over as a source of proportions
+ * ("no es el de FMS directamente pero te puedes basar en el y ajustar las
+ * proporciones"). It carries no dimension text at all — one MTEXT, a title block
+ * whose SCALE attribute is the placeholder `1:1`, and not one DIMENSION entity —
+ * so no number in it may be copied as a millimetre, and every one the `geometry`
+ * group takes is a **measured ratio** carried onto FMS's published figures. These
+ * tests pin the ratios the drawing actually draws, in drawing units, so the group
+ * cannot drift away from them behind a scale factor nobody re-checked; and they
+ * pin that the three published figures beside those ratios are still published.
+ *
+ * The drawing's own measures, with the entity handle each was read from:
+ *
+ * - wing panel: root at `710` (x = 247.00) to the tip outline `85F` (x = 1166.67),
+ *   1839.34 units for the two halves; chord 223.96 units from the leading edge
+ *   `E6C` (y = 805.80) to the trailing edge `710` (y = 581.84); the rounded tip
+ *   starts at x = 1045.09, so the panel's mean chord is 217.61 units (0.2469 m at
+ *   the drawing's own scale, against the published 0.2471 m).
+ * - tailplane: two mirrored halves `8C1` and `C69`, 233.74 units of span and
+ *   125.19 of chord each, 19 148 units² enclosed each.
+ * - fin: the side view's fin-and-rudder outline, 189 units of chord over 195 of
+ *   height, 24 100 units².
+ * - fuselage: the spinner's apex `1D8` (x = 1152.69) to the rudder's trailing edge
+ *   `48C` (x = 151.27), 1001.43 units.
+ */
+describe("the tail the owner's Super Cub drawing measures", () => {
+  const drawing = () =>
+    JSON.parse(TAILDRAGGER_RAW) as {
+      geometry: {
+        provenance?: string;
+        assumption?: string;
+        wingspan: number;
+        wingArea: number;
+        overallLength: number;
+        horizontalTailSpan: number;
+        horizontalTailArea: number;
+        verticalTailArea: number;
+      };
+    };
+
+  it('carries the tail at the proportion the drawing draws, not at the Ranger tail volume', () => {
+    const { geometry } = drawing();
+    // 467.47 units of tailplane span in the drawing's 1839.34 units of wing span.
+    expect(geometry.horizontalTailSpan / geometry.wingspan).toBeCloseTo(467.47 / 1839.34, 4);
+    // 38 296 units² of tailplane in 400 240 units² of wing (1839.34 x 217.61).
+    expect(geometry.horizontalTailArea / geometry.wingArea).toBeCloseTo(38296 / 400240, 4);
+    // ...and the metres that follows from the published 1.700 m span and 0.420 m².
+    expect(geometry.horizontalTailSpan).toBeCloseTo(0.432, 5);
+    expect(geometry.horizontalTailArea).toBeCloseTo(0.0402, 5);
+    expect(geometry.verticalTailArea).toBeCloseTo(0.031, 5);
+    // The span and the area are one planform, not two numbers: their chord is the
+    // drawing's own 125.19 units at its 1.1344 mm per unit, 0.093 m.
+    const tailChord = geometry.horizontalTailArea / geometry.horizontalTailSpan;
+    expect(tailChord).toBeGreaterThan(0.09);
+    expect(tailChord).toBeLessThan(0.096);
+  });
+
+  it('keeps the three published figures exactly as FMS publishes them', () => {
+    const { geometry } = drawing();
+    expect(geometry.wingspan).toBeCloseTo(1.7, 12);
+    expect(geometry.wingArea).toBeCloseTo(0.42, 12);
+    expect(geometry.overallLength).toBeCloseTo(1.136, 12);
+  });
+
+  it('labels the mixed group with its weakest member and says which three are published', () => {
+    const { geometry } = drawing();
+    // F1: `Geometry` carries one provenance for six numbers, three of them
+    // published and three of them not, so the group takes the conservative label —
+    // and then has to say so, and name what came from where.
+    expect(geometry.provenance).toBe('estimated');
+    const assumption = geometry.assumption ?? '';
+    expect(assumption).toMatch(/Super_Cub\.dwg/);
+    expect(assumption).toMatch(/AC1014/);
+    // The two scale factors, by value: the drawing's own and the spanwise one.
+    expect(assumption).toMatch(/1\.1344/);
+    expect(assumption).toMatch(/0\.9242/);
+    // That the drawing is not this airframe, and that it carries no dimensions.
+    expect(assumption).toMatch(/not this airframe|different airframe/i);
+    expect(assumption).toMatch(/no dimension/i);
+    // ...and the three published figures it is mixed with.
+    expect(assumption).toMatch(/1\.700/);
+    expect(assumption).toMatch(/0\.420/);
+    expect(assumption).toMatch(/1\.136/);
+  });
+
+  it('states an assumption for every group it labels estimated', () => {
+    const raw = JSON.parse(TAILDRAGGER_RAW) as Record<
+      string,
+      { provenance?: string; assumption?: string } | undefined
+    >;
+    for (const group of GROUPS) {
+      const value = raw[group];
+      expect(value, `missing group ${group}`).toBeDefined();
+      expect(['published', 'derived', 'estimated'], `bad provenance in ${group}`).toContain(
+        value?.provenance,
+      );
+      if (value?.provenance === 'estimated') {
+        expect((value.assumption ?? '').trim().length, `no assumption for ${group}`).toBeGreaterThan(
+          0,
+        );
+      }
+    }
+  });
+
+  it('still passes the loader with the drawing on it', () => {
+    expect(() => validateAircraft(JSON.parse(TAILDRAGGER_RAW))).not.toThrow();
+    const aircraft = loadTaildragger();
+    // The loader carries the measured figures through unchanged: no normalisation
+    // rewrites the tail behind the file.
+    expect(aircraft.geometry.horizontalTailSpan).toBe(drawing().geometry.horizontalTailSpan);
+    expect(aircraft.geometry.horizontalTailArea).toBe(drawing().geometry.horizontalTailArea);
+    expect(aircraft.geometry.verticalTailArea).toBe(drawing().geometry.verticalTailArea);
+  });
+});
