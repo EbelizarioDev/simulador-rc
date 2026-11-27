@@ -400,3 +400,62 @@ describe('the flap lift and drag increments', () => {
     );
   });
 });
+
+/**
+ * The lock on the derived increments: recompute them by hand from the raw JSON.
+ *
+ * The increments above exist so that no flap coefficient is ever stored, and this
+ * is the test that keeps them derived: every constant is read out of
+ * `TAILDRAGGER_RAW` — the flap chord, the wing area and span, the spanwise
+ * fraction, both throws, the lift slope and the aerodynamic centre — and the
+ * arithmetic is written out again here from the relation in the docblock above.
+ * Nothing is read from the accessors under test, so a coefficient typed into the
+ * data file, or a scaling constant added to the code, moves one side of these
+ * equalities and not the other: that is a dial, and this test says no.
+ */
+describe('the increments recomputed by hand from the raw JSON', () => {
+  it('equals the hand arithmetic at both declared settings', () => {
+    const raw = JSON.parse(TAILDRAGGER_RAW) as {
+      geometry: { wingspan: number; wingArea: number };
+      lift: { clAlphaPerRad: number };
+      derivatives: { aerodynamicCentreFraction: number };
+      control: {
+        flaps: {
+          controlSurfaceChordM: number;
+          spanwiseFraction: number;
+          settingsMm: Record<string, number>;
+        };
+      };
+    };
+    const aircraft = loadFlapped();
+    const flaps = raw.control.flaps;
+    // Both settings the file declares, read off the file itself.
+    expect(Object.keys(flaps.settingsMm).sort()).toEqual(['landing', 'takeoff']);
+
+    const cPrime = flaps.controlSurfaceChordM;
+    const chord = raw.geometry.wingArea / raw.geometry.wingspan;
+    const fraction = flaps.spanwiseFraction;
+    const theta = Math.acos((2 * cPrime) / chord - 1);
+    const tau = 1 - (theta - Math.sin(theta)) / Math.PI;
+    const centre = raw.derivatives.aerodynamicCentreFraction;
+    const longest = Math.max(...Object.values(flaps.settingsMm));
+
+    for (const [setting, millimetres] of Object.entries(flaps.settingsMm)) {
+      const delta = Math.asin(millimetres / 1000 / cPrime);
+      const cn = raw.lift.clAlphaPerRad * tau * delta;
+      const dCL = cn * fraction * (cPrime / chord) * Math.cos(delta);
+      const dCD = cn * fraction * (cPrime / chord) * Math.sin(delta);
+      const dCm =
+        -cn * fraction * (cPrime / chord) * Math.cos(delta) *
+        (1 - cPrime / (2 * chord) - centre);
+      const lever = millimetres / longest;
+
+      expect(flapLiftIncrement(aircraft, lever), `dCL ${setting}`).toBeCloseTo(dCL, 12);
+      expect(flapDragIncrement(aircraft, lever), `dCD ${setting}`).toBeCloseTo(dCD, 12);
+      expect(flapPitchMomentIncrement(aircraft, lever), `dCm ${setting}`).toBeCloseTo(
+        dCm,
+        12,
+      );
+    }
+  });
+});

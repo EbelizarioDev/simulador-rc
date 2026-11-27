@@ -32,6 +32,7 @@ import {
   type Aircraft,
 } from '../../src/core/aircraft';
 import { vec3 } from '../../src/core/frames';
+import { NEUTRAL_CONTROLS } from '../../src/core/forces';
 import { staticWheelLoads } from '../../src/core/ground';
 import {
   AIRCRAFT_REGISTRY,
@@ -41,6 +42,13 @@ import {
   nextAircraft,
   shapesSource,
 } from '../../src/data/aircraft/registry';
+import { AppFlight } from '../../src/app/flight';
+import { hudRows } from '../../src/app/hud';
+import { Pilot as AppPilot } from '../../src/app/input';
+import { DemoFlight } from '../../tools/demo/flight';
+import { renderScreen } from '../../tools/demo/hud';
+import { Pilot as DemoPilot } from '../../tools/demo/input';
+import { scriptedControls } from '../../tools/demo/smoke';
 import { G, SEA_LEVEL_DENSITY } from '../../src/core/units';
 
 const RAW = readFileSync(
@@ -733,8 +741,37 @@ describe('the flap group: an optional capability the core reads', () => {
     expect(() => flapPosition(aircraft, 0.5)).toThrow(
       /control flaps position 0.5 was requested on an aircraft that declares no flaps/,
     );
-    // A broken number reads as clean, the way every other lever does.
-    expect(flapPosition(aircraft, Number.NaN)).toBe(0);
+    // A non-finite lever is not read as clean either, and that refusal comes
+    // before the airframe is asked anything (the test below holds both aircraft).
+    expect(() => flapPosition(aircraft, Number.NaN)).toThrow(
+      /must be a finite number in 0\.\.1/,
+    );
+  });
+
+  it('refuses a lever the core cannot place, instead of rounding it to clean', () => {
+    // The same silent-quietness class as F2: a lever the core cannot place must be
+    // named, never rounded to a clean wing. The refusal is at the one accessor
+    // every flap reader goes through, so the deflection and the increments that
+    // build on it cannot be handed a broken lever either.
+    for (const aircraft of [load(), loadTaildragger()]) {
+      for (const bad of [
+        Number.NaN,
+        Number.POSITIVE_INFINITY,
+        Number.NEGATIVE_INFINITY,
+      ]) {
+        expect(() => flapPosition(aircraft, bad)).toThrow(
+          `control flaps position ${bad} must be a finite number in 0..1`,
+        );
+        expect(() => flapDeflectionRad(aircraft, bad)).toThrow(
+          /must be a finite number in 0\.\.1/,
+        );
+      }
+    }
+    // A finite lever outside the travel still clamps: the refusal is about a
+    // number that cannot be placed, not about one that is merely past the stop.
+    const aircraft = loadTaildragger();
+    expect(flapPosition(aircraft, 2)).toBe(1);
+    expect(flapPosition(aircraft, -1)).toBe(0);
   });
 
   it('holds a flap position inside the group the airframe declares', () => {
@@ -852,6 +889,79 @@ describe('the flap group: an optional capability the core reads', () => {
     // one: the capability is declared by the data, never by the schema.
     const raw = JSON.parse(RAW) as { control: Record<string, unknown> };
     expect(raw.control.flaps).toBeUndefined();
+  });
+});
+
+/**
+ * The lever the readers hand the accessor, and why the new refusal cannot fire in
+ * normal flight.
+ *
+ * `src/app/readings.ts`, `src/app/hud.ts`, `tools/demo/hud.ts` and
+ * `tools/demo/smoke.ts` all reach `flapPosition` with a pilot's lever — the
+ * `readings.controls.flap` the two HUDs read, or a stop their own pilot took off
+ * the airframe. A refusal on a non-finite lever is only honest if those paths
+ * never produce one, so each is asserted here rather than assumed: both pilots
+ * produce a finite lever at every stop of both airframes, and both HUDs render a
+ * flaps-down frame without throwing.
+ */
+describe('the lever the readers hand the flap accessor', () => {
+  it('is finite at every stop of both pilots, on both airframes', () => {
+    for (const aircraft of [load(), loadTaildragger()]) {
+      const appPilot = new AppPilot(aircraft);
+      const demoPilot = new DemoPilot(aircraft);
+      // Four presses walk every stop and come back round to clean, on either
+      // airframe's lever: one stop on the Ranger, three on the PA-18.
+      for (let press = 0; press < 4; press += 1) {
+        // The browser springs nothing back but drops a repeated key, so each step
+        // of the ratchet is a press and a release; the terminal has no release.
+        appPilot.press('KeyF');
+        appPilot.release('KeyF');
+        demoPilot.apply({ kind: 'flap' });
+        const appLever = appPilot.controls().flap;
+        const demoLever = demoPilot.controls().flap;
+        expect(Number.isFinite(appLever as number), `app lever ${appLever}`).toBe(true);
+        expect(Number.isFinite(demoLever as number), `demo lever ${demoLever}`).toBe(
+          true,
+        );
+        // The two edges carry the same lever, because both read their stops off
+        // the airframe they were handed.
+        expect(appLever).toBe(demoLever);
+      }
+      appPilot.centre();
+      demoPilot.centre();
+      expect(appPilot.controls().flap).toBe(0);
+      expect(demoPilot.controls().flap).toBe(0);
+    }
+  });
+
+  it('is finite in a flaps-down flight, and both HUDs render the frame', () => {
+    const aircraft = loadTaildragger();
+    const lever = flapPosition(aircraft, 1);
+
+    const appFlight = new AppFlight(false, aircraft);
+    appFlight.controls = { ...NEUTRAL_CONTROLS, flap: lever };
+    appFlight.stepOnce();
+    const appReadings = appFlight.readings();
+    expect(Number.isFinite(appReadings.controls.flap as number)).toBe(true);
+    const flapRow = hudRows(appReadings, 'chase', aircraft).find(
+      (row) => row.label === 'Flaps',
+    );
+    // The row is the setting the airframe's own data names, at the deflection its
+    // own chord and throw give: the reader that clamps went through the refusal.
+    expect(flapRow?.value).toMatch(/^landing/);
+
+    const demoFlight = new DemoFlight(false, aircraft);
+    demoFlight.controls = { ...NEUTRAL_CONTROLS, flap: lever };
+    demoFlight.stepOnce();
+    const demoReadings = demoFlight.readings();
+    expect(Number.isFinite(demoReadings.controls.flap as number)).toBe(true);
+    expect(renderScreen(demoFlight, false)).toMatch(/FLAPS landing/);
+
+    // The scripted smoke run holds whatever lever it is given, and its only caller
+    // leaves it at the default: a finite clean position.
+    const scripted = scriptedControls(demoReadings);
+    expect(Number.isFinite(scripted.flap as number)).toBe(true);
+    expect(scripted.flap).toBe(0);
   });
 });
 

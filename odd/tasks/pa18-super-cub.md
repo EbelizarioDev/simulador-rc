@@ -548,9 +548,11 @@ old `nor its taildragger gear`. Green after it: **141 passed | 3 skipped**.
 Verification: `npx vitest run` **572 passed | 3 skipped (575)**, 33 files, all green; `npx tsc --noEmit`
 exit 0; `npm run sign-off` **17 passed**, exit 0.
 
-**Left for the parent, outside this task's surfaces.** `tests/render/cameras.test.ts`'s suite docblock
-still says `GearDimensions` "declares the tricycle's two stations, so building the Cub's model feeds
-`NaN` … three warns about a NaN bounding box". That is no longer true — the suite passes unchanged and
-the Cub's model is finite — but the file is not in this task's allowed edit surfaces, so the stale note
-is reported rather than edited. T4's *shapes* remain the Ranger's; only the gear is now the selected
-airframe's own.
+**The one file outside the surfaces was widened, and the stale note was corrected in it.**
+`tests/render/cameras.test.ts`'s suite docblock said `GearDimensions` "declares the tricycle's two
+stations, so building the Cub's model feeds `NaN` … three warns about a NaN bounding box", which stopped
+being true once the stations came from `gearStations`: the suite passes unchanged and the Cub's model is
+finite. The stale note was reported first, as a note on a file outside this task's allowed edit surfaces,
+and then edited under a widening grant — its corrected docblock says what the gear dimensions actually
+are — and that correction landed in the same commit as the rest of this entry. T4's *shapes* remain the
+Ranger's; only the gear is now the selected airframe's own.

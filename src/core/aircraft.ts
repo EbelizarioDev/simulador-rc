@@ -1007,15 +1007,19 @@ export function hasFlaps(aircraft: Aircraft): boolean {
  * The flap position the airframe will actually fly, from what a pilot asked for:
  * a lever in 0..1, where 0 is clean and 1 is the group's longest setting.
  *
- * Every lever in this model clamps, and a broken number reads as clean. The one
- * thing it will not do is pretend: a non-zero position asked of an airframe that
- * declares no flaps is an error with the field and the aircraft in it, because
- * silently flying clean is exactly the ignore F2 recorded.
+ * A finite lever clamps, the way every lever in this model does. A lever the core
+ * cannot place is **not** clamped to clean: `NaN` and both infinities are refused
+ * by name, because a flap that silently reads as shut is the same invisible ignore
+ * F2 recorded — the deflection, the increments and the HUD would all say clean
+ * about a position nobody could place. The one thing it will not do is pretend: a
+ * non-zero position asked of an airframe that declares no flaps is an error with
+ * the field in it too.
  */
 export function flapPosition(aircraft: Aircraft, requested: number): number {
-  const position = Number.isFinite(requested)
-    ? Math.min(1, Math.max(0, requested))
-    : 0;
+  if (!Number.isFinite(requested)) {
+    fail(`control flaps position ${requested} must be a finite number in 0..1`);
+  }
+  const position = Math.min(1, Math.max(0, requested));
   if (position !== 0 && aircraft.control.flaps === undefined) {
     fail(
       `control flaps position ${position} was requested on an aircraft that declares no flaps`,
