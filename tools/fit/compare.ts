@@ -62,6 +62,21 @@ import {
   type Mask,
 } from './silhouette';
 
+/**
+ * How far the top view's longitudinal stations are carried onto the published length.
+ *
+ * The top view is calibrated by the **span** (one published figure per view, `L12`), and it draws the
+ * aircraft 1.0988 m long against the published 1.136 m: a station read off it is short by exactly this
+ * factor, so a mesh that sits on the published length is that far from the raw station. `carry` is
+ * what separates the drawing's own scale error from the mesh's shape in every planform residual.
+ */
+export function carryFactor(reference: Pa18Reference = pa18Reference): number {
+  return (
+    reference.provenance.carriedOnto.length /
+    reference.provenance.calibration.topViewLength.metres
+  );
+}
+
 /** One station's comparison: the two numbers and their difference in millimetres. */
 export interface StationError {
   /** Metres aft of the nose (side curves) or metres out from the centreline (planforms). */
@@ -82,6 +97,20 @@ export interface CurveError {
   readonly worst: StationError;
   /** Stations the reference has and the model's silhouette does not: never silently dropped. */
   readonly skipped: number;
+  /**
+   * The part of this curve's residual that is **the drawing's own scale error**, mm RMS.
+   *
+   * The top view is calibrated by the published span and is 3.3 % short in length, so every
+   * longitudinal station read off it is compared `station * carry` away from where the mesh — which
+   * has to sit on the published length — puts it. That is a floor no mesh can remove without moving
+   * off the published figures, so it is reported apart from the shape: `rmsMm` is the whole
+   * residual, this is the drawing's share, and `shapeRmsMm` is what is left for the mesh.
+   */
+  readonly floorRmsMm: number;
+  /** `model - reference - floor`, mm RMS: the part of the residual that is ours. */
+  readonly shapeRmsMm: number;
+  /** The largest part of the residual that is not the drawing's scale error, in millimetres. */
+  readonly shapeWorstMm: number;
 }
 
 export interface FitReport {
@@ -95,6 +124,8 @@ export interface FitReport {
     readonly parts: readonly string[];
   };
   readonly curves: readonly CurveError[];
+  /** The top view's longitudinal carry onto the published length (`carryFactor`). */
+  readonly carry: number;
   /** The RMS over every station of every curve, in millimetres. */
   readonly rmsMm: number;
   readonly worst: { readonly curve: string; readonly station: number; readonly errorMm: number };
@@ -133,6 +164,7 @@ function curveError(
   axis: 'x' | 'z',
   stations: readonly StationError[],
   skipped: number,
+  floorMm: (station: StationError) => number,
 ): CurveError {
   if (stations.length === 0) {
     throw new Error(`compare: no stations measured for "${name}"`);
@@ -143,6 +175,8 @@ function curveError(
       worst = station;
     }
   }
+  const floors = stations.map(floorMm);
+  const shapes = stations.map((station, index) => station.errorMm - (floors[index] as number));
   return {
     name,
     axis,
@@ -150,6 +184,9 @@ function curveError(
     rmsMm: rms(stations.map((station) => station.errorMm)),
     worst,
     skipped,
+    floorRmsMm: rms(floors),
+    shapeRmsMm: rms(shapes),
+    shapeWorstMm: shapes.reduce((largest, value) => (Math.abs(value) > Math.abs(largest) ? value : largest), 0),
   };
 }
 
@@ -174,7 +211,8 @@ function measureSideCurve(
       errorMm: (model - point.y) * 1000,
     });
   }
-  return curveError(name, 'x', stations, skipped);
+  // The side view is the view the published length calibrates, so it carries no floor at all.
+  return curveError(name, 'x', stations, skipped, () => 0);
 }
 
 /** A planform curve: the reference's own stations, against the mask's edge at that spanwise row. */
@@ -200,7 +238,10 @@ function measurePlanform(
       errorMm: (model - target) * 1000,
     });
   }
-  return curveError(name, 'z', stations, skipped);
+  // A planform station is an **x** station read off the top view, which is drawn 3.3 % short in
+  // length: that carry is the floor, and the mesh is charged for it only in `rmsMm`.
+  const carry = carryFactor();
+  return curveError(name, 'z', stations, skipped, (station) => station.reference * (carry - 1) * 1000);
 }
 
 /** A mask **row** read at a fixed step, as a polyline to draw: a planform's outline. */
@@ -745,7 +786,13 @@ export function comparePa18(options: CompareOptions = {}): FitReport {
     // The planform curves' x stations are the top view's own, and that view draws the aircraft
     // 3.3 % shorter than the published length: the planform residual carries ~37 mm at the tail
     // that is the drawing's, not the mesh's. Stated here so nobody re-tunes the airframe to it.
-    `TOP VIEW'S LONGITUDINAL STATIONS ARE 3.3% SHORT (DRAWN LENGTH ${pa18Reference.provenance.calibration.topViewLength.metres.toFixed(4)} M AGAINST ${pa18Reference.provenance.carriedOnto.length} M): THE PLANFORM X RESIDUAL CARRIES ~${(1000 * 0.0338 * 1.1).toFixed(0)} MM AT THE TAIL, THE DRAWING'S OWN SCALE ERROR`,
+    `TOP VIEW'S LONGITUDINAL STATIONS ARE 3.3% SHORT (DRAWN LENGTH ${pa18Reference.provenance.calibration.topViewLength.metres.toFixed(4)} M AGAINST ${pa18Reference.provenance.carriedOnto.length} M, CARRY ${carryFactor().toFixed(4)}): EACH PLANFORM CURVE'S FLOOR IS LISTED BESIDE ITS RESIDUAL`,
+    ...curves
+      .filter((curve) => curve.axis === 'z')
+      .map(
+        (curve) =>
+          `${curve.name.toUpperCase()}: ${curve.floorRmsMm.toFixed(1)} MM OF ITS ${curve.rmsMm.toFixed(1)} MM RMS IS THE DRAWING'S CARRY, ${curve.shapeRmsMm.toFixed(1)} MM IS THE MESH`,
+      ),
     ...curves.map(
       (curve) =>
         `${curve.name.toUpperCase()}: RMS ${curve.rmsMm.toFixed(1)} MM, WORST ${curve.worst.errorMm.toFixed(1)} MM AT ${curve.worst.station.toFixed(3)} M${curve.skipped > 0 ? `, ${curve.skipped} STATIONS UNMEASURED` : ''}`,
@@ -786,6 +833,7 @@ export function comparePa18(options: CompareOptions = {}): FitReport {
       parts,
     },
     curves,
+    carry: carryFactor(),
     rmsMm: rms(allErrors),
     worst,
     overlay: {

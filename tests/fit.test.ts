@@ -17,18 +17,20 @@
  *
  * **Where the residual is the drawing's, stated as a number.** The top view draws the aircraft
  * 1.0988 m long against the published 1.136 m, so every planform station taken from it is 3.3 %
- * short; the planform curves' `x` residual therefore carries ~37 mm at the tail that no mesh can
- * remove without moving away from the published length. And the drawing's wing chord (0.2587 m) and
- * stabiliser chord (0.1695 m) are both larger than the data's published-derived 0.2471 m and
- * 0.1420 m: the published wing area is a governing fact, and the tail's area is the DWG's estimate,
- * which the file is not allowed to change from here — so those two curves' residuals are reported,
- * not chased. `L13` of `odd/tasks/pa18-super-cub.md` carries the split, per curve.
+ * short; `L14` splits each planform curve's residual into that floor and what is left for the mesh
+ * (`floorRmsMm` and `shapeRmsMm` on every curve, and every number below is pinned with both). The
+ * drawing's wing chord (0.2587 m) is larger than the published-derived 0.2471 m: the published wing
+ * area is a governing fact, so that curve's residual is reported, not chased.
  *
- * **What this suite measures after `L13`.** The baseline it replaced was pinned at 35.9 mm, measured
- * through an instrument defect (`L13`: the union mask read its left operand's pixels, so the top line
- * never saw the wing); corrected, that same mesh is 37.7 mm over 613 stations with a 128.2 mm worst
- * station at the rudder's trailing edge. The mesh now sits at **18.3 mm**, with a 76.9 mm worst —
- * the drawing's own wingtip cap, which the published area does not allow the mesh to chase.
+ * **What this suite measures after `L14`.** The baseline `L12` pinned was 35.9 mm, measured through
+ * an instrument defect (`L13`: the union mask read its left operand's pixels, so the top line never
+ * saw the wing); corrected, that same mesh is 37.7 mm. `L13`'s refit brought it to **18.3 mm** over
+ * 613 stations, with a 76.9 mm worst — the drawing's own wingtip cap. `L14` gave the tail the
+ * owner's three-view instead of the DWG's box fill — a traced planform, a traced fin silhouette and
+ * the areas those outlines enclose — and the mesh now sits at **15.8 mm** over 614 stations, with
+ * the same 76.9 mm wingtip cap as its worst. The fin's top line fell from 22.4 mm to **1.0 mm**,
+ * and the stabiliser's two edges now agree with the drawing to **0.6 mm and 0.7 mm** of shape; the
+ * rest of what those two curves still read is the top view's own 3.3 %.
  *
  * What the reference is, and is not: the curves are measured off
  * `Reference/piper_pa_18_super_cub.jpg` — a **different** Super Cub, not the FMS airframe — and
@@ -48,7 +50,16 @@ import { join } from 'node:path';
 
 import { afterAll, describe, expect, it } from 'vitest';
 
+import { aircraftById, PA18_ID } from '../src/data/aircraft/registry';
+import {
+  CUB_PROFILE,
+  airframeDimensions,
+  finLeadingEdgeAt,
+  finTrailingEdgeAt,
+  panelChordAt,
+} from '../src/render/geometry';
 import { comparePa18 } from '../tools/fit/compare';
+import { pa18Reference } from '../tools/fit/reference';
 
 const outDir = process.env.PA18_FIT_OUT === undefined ? mkdtempSync(join(tmpdir(), 'pa18-fit-')) : null;
 const overlayPath = process.env.PA18_FIT_OUT ?? join(outDir as string, 'pa18-fit-overlay.png');
@@ -101,6 +112,15 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
     expect(curves.finTopLine.length).toBe(48);
     expect(curves.wingPlanform.length).toBe(81);
     expect(curves.tailplanePlanform.length).toBe(23);
+    // The tail's own outline: full chord across the inner 0.469 of the semi-span, then an
+    // elliptical tip, and the fin and rudder as one curved silhouette that closes on its apex.
+    expect(curves.tailplanePlanform.at(-1)?.z).toBeCloseTo(0.2283, 3);
+    expect(curves.tailplanePlanform[0]?.trailingX).toBeCloseTo(1.0721, 3);
+    expect(
+      (curves.tailplanePlanform[0]?.trailingX ?? 0) - (curves.tailplanePlanform[0]?.leadingX ?? 0),
+    ).toBeCloseTo(0.16946, 4);
+    expect(Math.max(...curves.finTopLine.map((point) => point.y))).toBeCloseTo(0.23457, 4);
+    expect(curves.finTopLine.at(-1)?.x).toBeCloseTo(1.136, 6);
     // Every station is a station: the planform reaches the panel's own tip.
     expect(curves.wingPlanform.at(-1)?.z).toBeCloseTo(0.85, 3);
     const exclusions = report.reference.provenance.exclusions.join(' ');
@@ -136,28 +156,33 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
 
   it('pins today’s error curve by curve, in millimetres', () => {
     const top = curveNamed('side top line');
-    expect(top.rmsMm).toBeCloseTo(9.8, 1);
-    // The tallest term is the rear canopy roof and the wing's trailing edge: the drawing's wing is
-    // drawn with incidence (its upper surface falls to 0.110 m at the trailing edge) and the mesh's
-    // section is symmetric on a flat seat, so that slope is the one thing this refit leaves.
-    expect(top.worst.errorMm).toBeCloseTo(24.4, 1);
+    expect(top.rmsMm).toBeCloseTo(9.7, 1);
+    // The tallest term is the wing's seat and its trailing edge: the drawing's wing is drawn with
+    // incidence (its upper surface falls to 0.110 m at the trailing edge) and the mesh's section is
+    // symmetric on a flat seat, so that slope is the one thing this refit leaves. The drawing's
+    // hood, which used to jump 16 mm onto the windshield at 0.193 m, now rises on its own line:
+    // `L14` took the hood's three stations off the trace.
+    expect(top.worst.errorMm).toBeCloseTo(25.1, 1);
     expect(top.worst.station).toBeCloseTo(0.5345, 3);
 
     const belly = curveNamed('side belly line');
     expect(belly.rmsMm).toBeCloseTo(2.1, 1);
     // The drawing's one bump under the cabin — a step or a strut fitting, 11 mm below its own
-    // belly line — is the worst station now.
-    expect(belly.worst.errorMm).toBeCloseTo(11.1, 1);
+    // belly line — is the worst station.
+    expect(belly.worst.errorMm).toBeCloseTo(10.8, 1);
     expect(belly.worst.station).toBeCloseTo(0.2547, 3);
 
     const fin = curveNamed('fin top line');
-    expect(fin.rmsMm).toBeCloseTo(22.4, 1);
-    // The fin's own height: the drawing's fin stands 0.150 m above its spine and the declared
-    // 0.031 m² needs 0.2212 m, so the two drawings disagree by ~70 mm at the top and `L13` reports
-    // it rather than bending `geometry.verticalTailArea` (out of bounds). The trailing edge itself
-    // now follows the drawn rake to within a few millimetres.
-    expect(fin.worst.errorMm).toBeCloseTo(57.6, 1);
-    expect(fin.worst.station).toBeCloseTo(1.0807, 3);
+    // The fin is the drawing's own silhouette now: measured against the traced outline it is 1.0 mm
+    // over its whole run, and the worst station is the last one, at the tailpost, where the mask's
+    // pixel grid is 1 mm short of the published length. `L13` read 22.4 mm here because the fin
+    // stood 0.2212 m above its skin where the drawing stands 0.1534 m.
+    expect(fin.rmsMm).toBeCloseTo(1.0, 1);
+    expect(fin.worst.errorMm).toBeCloseTo(3.4, 1);
+    expect(fin.worst.station).toBeCloseTo(1.136, 3);
+    // Its last station is the aft-most point of the drawing, where the mask's last column ends half
+    // a pixel inside the published length: reported as unmeasured, never quietly dropped.
+    expect(fin.skipped).toBe(1);
 
     const wingLeading = curveNamed('wing leading edge');
     expect(wingLeading.rmsMm).toBeCloseTo(27.0, 1);
@@ -165,34 +190,225 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
     // while the drawn panel's corner has already narrowed. The wing's chord is the published area's.
     expect(wingLeading.worst.errorMm).toBeCloseTo(76.9, 1);
     expect(wingLeading.worst.station).toBeCloseTo(0.8455, 3);
+    // Of that 27.0 mm, 8.2 is the top view's own carry; the rest is the drawing's wider chord and
+    // its tip cap, which the published 0.420 m² does not allow the mesh to follow.
+    expect(wingLeading.floorRmsMm).toBeCloseTo(8.2, 1);
+    expect(wingLeading.shapeRmsMm).toBeCloseTo(19.1, 1);
     const wingTrailing = curveNamed('wing trailing edge');
     expect(wingTrailing.rmsMm).toBeCloseTo(18.5, 1);
+    expect(wingTrailing.floorRmsMm).toBeCloseTo(16.6, 1);
 
     const tailplaneLeading = curveNamed('tailplane leading edge');
-    // The stabiliser is now at the drawing's own station (its trailing edge 0.9757 L aft, carried
-    // onto the published length), so what is left is the drawing's larger chord: 0.1695 m against
-    // the data's 0.1420 m, 33 mm at the root.
-    expect(tailplaneLeading.rmsMm).toBeCloseTo(54.2, 1);
-    expect(tailplaneLeading.worst.errorMm).toBeCloseTo(63.9, 1);
-    // The drawing's stabiliser is 0.457 m across and the data's 0.432 m, so the outermost stations
-    // have no model edge at all: reported as unmeasured, never quietly dropped.
-    expect(tailplaneLeading.skipped).toBe(2);
+    // The stabiliser **is** the traced planform now: its leading edge agrees with the drawing to
+    // 0.6 mm of shape over the whole span, and what the curve still reads is the top view's own
+    // 3.3 % longitudinal carry — every station of it.
+    expect(tailplaneLeading.rmsMm).toBeCloseTo(31.6, 1);
+    expect(tailplaneLeading.floorRmsMm).toBeCloseTo(31.1, 1);
+    expect(tailplaneLeading.shapeRmsMm).toBeLessThan(1);
+    expect(tailplaneLeading.worst.errorMm).toBeCloseTo(34.1, 1);
+    // The outermost station is the drawing's own tip, where the mask is one pixel short: reported
+    // as unmeasured, never quietly dropped. (It used to be two, because the data's stabiliser was
+    // 0.432 m across and the drawing's is 0.457 m.)
+    expect(tailplaneLeading.skipped).toBe(1);
     const tailplaneTrailing = curveNamed('tailplane trailing edge');
-    expect(tailplaneTrailing.rmsMm).toBeCloseTo(27.9, 1);
-    expect(tailplaneTrailing.skipped).toBe(2);
+    expect(tailplaneTrailing.rmsMm).toBeCloseTo(35.3, 1);
+    expect(tailplaneTrailing.floorRmsMm).toBeCloseTo(36.0, 1);
+    expect(tailplaneTrailing.shapeRmsMm).toBeLessThan(1);
+    expect(tailplaneTrailing.skipped).toBe(1);
     // The trailing edge's root residual **is** the drawing's own 3.3 % scale error: the model sits
     // on the station the top view's proportion gives when carried onto the published length, and
     // the raw comparison charges it the difference. Not a mesh error, and not chased.
-    const carry = report.reference.provenance.carriedOnto.length / report.reference.provenance.calibration.topViewLength.metres;
+    const carry = report.carry;
     const rootStation = report.reference.curves.tailplanePlanform[0]?.trailingX ?? 0;
     expect(carry).toBeCloseTo(1.0338, 3);
-    expect(Math.abs((tailplaneTrailing.stations[0]?.errorMm ?? 0) - (carry - 1) * rootStation * 1000)).toBeLessThan(3);
+    expect(Math.abs((tailplaneTrailing.stations[0]?.errorMm ?? 0) - (carry - 1) * rootStation * 1000)).toBeLessThan(2);
 
     // The one number a future round can argue with instead of the shape.
-    expect(report.rmsMm).toBeCloseTo(18.3, 1);
+    expect(report.rmsMm).toBeCloseTo(15.8, 1);
     expect(report.worst.curve).toBe('wing leading edge');
     expect(report.worst.errorMm).toBeCloseTo(76.9, 1);
-    expect(report.curves.reduce((total, curve) => total + curve.stations.length, 0)).toBe(613);
+    expect(report.curves.reduce((total, curve) => total + curve.stations.length, 0)).toBe(614);
+  });
+
+  it('draws the tail as the traced curve, and gives it the area that outline encloses', () => {
+    // What a silhouette alone would let slip: that the panel is *this drawing's* planform and not a
+    // taper that happens to measure close. The profile's table is the trace's own rows, and the
+    // data file's two tail areas are the areas those outlines enclose (`L14`).
+    const aircraft = aircraftById(PA18_ID).aircraft;
+    const dimensions = airframeDimensions(aircraft);
+
+    const planform = CUB_PROFILE.tailplane.planform;
+    if (planform === undefined) {
+      throw new Error('the Cub profile carries no traced planform');
+    }
+    const traced = pa18Reference.curves.tailplanePlanform;
+    const semiZ = (traced[traced.length - 1] as { z: number }).z;
+    const rootX = (traced[0] as { leadingX: number }).leadingX;
+    const rootChord =
+      (traced[0] as { trailingX: number }).trailingX - (traced[0] as { leadingX: number }).leadingX;
+    for (const row of traced) {
+      // The table is sparser than the trace (a full chord is one entry, not eleven), so each traced
+      // row is looked up in it at its own spanwise station.
+      const u = row.z / semiZ;
+      let sample = planform[0] as (typeof planform)[number];
+      for (let index = 0; index < planform.length - 1; index += 1) {
+        const from = planform[index] as (typeof planform)[number];
+        const to = planform[index + 1] as (typeof planform)[number];
+        if (u >= from.u && u <= to.u) {
+          const t = to.u === from.u ? 0 : (u - from.u) / (to.u - from.u);
+          sample = {
+            u,
+            chordToRootChord: from.chordToRootChord + (to.chordToRootChord - from.chordToRootChord) * t,
+            leadingShiftToRootChord:
+              from.leadingShiftToRootChord +
+              (to.leadingShiftToRootChord - from.leadingShiftToRootChord) * t,
+          };
+          break;
+        }
+      }
+      expect(sample.chordToRootChord).toBeCloseTo((row.trailingX - row.leadingX) / rootChord, 3);
+      expect(sample.leadingShiftToRootChord).toBeCloseTo((row.leadingX - rootX) / rootChord, 3);
+    }
+
+    // The panel the loft draws agrees with the raw trace to within the one thing that is not shape:
+    // the top view's 3.3 % longitudinal carry, which is exactly `report.carry`.
+    const curve = curveNamed('tailplane leading edge');
+    for (const station of curve.stations) {
+      expect(Math.abs(station.errorMm - station.reference * (report.carry - 1) * 1000)).toBeLessThan(2);
+    }
+
+    // The stabiliser's planform is **elliptical**, not triangular: a linear taper would carry a
+    // quarter of the root chord at three quarters of the semi-span, and the drawing's outline
+    // carries 0.758 of it. The area that shape encloses is the data file's, exactly.
+    const semi = dimensions.tailplane.span / 2;
+    expect(panelChordAt(dimensions.tailplane, semi * 0.75) / dimensions.tailplane.rootChord).toBeCloseTo(
+      0.758,
+      2,
+    );
+    expect(panelChordAt(dimensions.tailplane, semi * 0.75) / dimensions.tailplane.rootChord).toBeGreaterThan(
+      0.7,
+    );
+    expect(panelChordAt(dimensions.tailplane, semi)).toBeCloseTo(0, 9);
+    let panelArea = 0;
+    const steps = 2000;
+    for (let index = 0; index < steps; index += 1) {
+      const from = (semi * index) / steps;
+      const to = (semi * (index + 1)) / steps;
+      panelArea +=
+        ((panelChordAt(dimensions.tailplane, from) + panelChordAt(dimensions.tailplane, to)) / 2) *
+        (to - from);
+    }
+    expect((2 * panelArea) / aircraft.geometry.horizontalTailArea).toBeCloseTo(1, 6);
+
+    // The fin's outline is the side view's silhouette: its height above its own skin (the traced
+    // depth at the apex) and its rake (the trailing edge's forward sweep with height) are the
+    // traced ones, and the area between those two edges is the data file's.
+    const fin = dimensions.fin;
+    expect(fin.height).toBeCloseTo(0.1534, 4);
+    const tracedPeak = Math.max(...pa18Reference.curves.finTopLine.map((point) => point.y));
+    const tracedAft = (pa18Reference.curves.finTopLine[0] as { x: number }).x;
+    const tracedTail = (pa18Reference.curves.finTopLine.at(-1) as { x: number }).x;
+    // The base line the trace measures from: its own two ends on the fuselage.
+    const baseLine = (x: number): number => {
+      const first = pa18Reference.curves.finTopLine[0] as { x: number; y: number };
+      const last = pa18Reference.curves.finTopLine.at(-1) as { x: number; y: number };
+      return first.y + ((last.y - first.y) * (x - first.x)) / (last.x - first.x);
+    };
+    expect(fin.height).toBeCloseTo(tracedPeak - baseLine(tracedAft + 0.14), 2);
+    // The rake: the aft-most point is the tailpost, and the trailing edge sweeps forward 56 mm by the
+    // fin's apex, which is the drawing's own 0.236 root chords.
+    expect(dimensions.noseX - finTrailingEdgeAt(fin, 0)).toBeCloseTo(tracedTail, 3);
+    expect(finTrailingEdgeAt(fin, 1) - finTrailingEdgeAt(fin, 0)).toBeCloseTo(0.2367 * 0.3617, 3);
+    let finArea = 0;
+    for (let index = 0; index < steps; index += 1) {
+      const from = index / steps;
+      const to = (index + 1) / steps;
+      const chord = (v: number): number => finLeadingEdgeAt(fin, v) - finTrailingEdgeAt(fin, v);
+      finArea += ((chord(from) + chord(to)) / 2) * (to - from);
+    }
+    expect((finArea * fin.height) / aircraft.geometry.verticalTailArea).toBeCloseTo(1, 3);
+
+    // And the profile's two edges are the trace's own silhouette, point by point: every traced
+    // station of the fin's top outline sits on one of them, within the profile's sampling.
+    const trace = pa18Reference.curves.finTopLine;
+    const first = trace[0] as { x: number; y: number };
+    const last = trace[trace.length - 1] as { x: number; y: number };
+    const tracedBase = (x: number): number =>
+      first.y + ((last.y - first.y) * (x - first.x)) / (last.x - first.x);
+    const depthAt = (point: { x: number; y: number }): number => point.y - tracedBase(point.x);
+    const peak = Math.max(...trace.map(depthAt));
+    const edgeAt = (edge: readonly { v: number; forwardToRootChord: number }[], v: number): number => {
+      for (let index = 0; index < edge.length - 1; index += 1) {
+        const from = edge[index] as { v: number; forwardToRootChord: number };
+        const to = edge[index + 1] as { v: number; forwardToRootChord: number };
+        if (v >= from.v && v <= to.v) {
+          const t = to.v === from.v ? 0 : (v - from.v) / (to.v - from.v);
+          return from.forwardToRootChord + (to.forwardToRootChord - from.forwardToRootChord) * t;
+        }
+      }
+      return (edge[edge.length - 1] as { forwardToRootChord: number }).forwardToRootChord;
+    };
+    const profileOutline = CUB_PROFILE.fin.outline;
+    if (profileOutline === undefined) {
+      throw new Error('the Cub profile carries no traced fin outline');
+    }
+    for (const point of trace) {
+      const v = depthAt(point) / peak;
+      // Up to nine tenths of the height the two edges are gentle and compare one to one. Near the
+      // apex the outline turns over, so a station's *height* is the well-conditioned comparison
+      // there — and that is exactly what the `fin top line` curve in the error table measures, which
+      // is why it is pinned at 1.0 mm RMS rather than an argument about a nearly vertical edge.
+      if (v > 0.9) {
+        continue;
+      }
+      const forward = (1.136 - point.x) / 0.2367;
+      const leading = edgeAt(profileOutline.leadingEdge, v);
+      const trailing = edgeAt(profileOutline.trailingEdge, v);
+      // Within 4 mm: the profile samples the outline at 17 heights against the trace's 48, and the
+      // worst of that resampling is 3.1 mm.
+      expect(Math.min(Math.abs(forward - leading), Math.abs(forward - trailing))).toBeLessThan(
+        4 / 0.2367 / 1000,
+      );
+    }
+  });
+
+  it('follows the drawing\'s hood line instead of stepping onto the windshield', () => {
+    // The overlay showed the cowl's top line holding low and then stepping up 16 mm at the cabin's
+    // front edge (0.1926 m) where the drawing rises smoothly into the windshield. `L14` puts the
+    // hood's three stations on the trace; the jump is gone, and what is left there is under 2 mm.
+    const aircraft = aircraftById(PA18_ID).aircraft;
+    const dimensions = airframeDimensions(aircraft);
+    const curve = curveNamed('side top line');
+    const near = curve.stations.filter(
+      (station) => station.station > 0.14 && station.station < 0.24,
+    );
+    expect(near.length).toBeGreaterThan(15);
+    for (const station of near) {
+      // The greenhouse's own rounded front corner rises 2-7 mm above the line in the first
+      // centimetre aft of the windshield's base; nothing there steps.
+      expect(Math.abs(station.errorMm)).toBeLessThan(8);
+    }
+    // And no step: the model's own top line climbs at the *same* rate, station after station, from
+    // the hood through the windshield's base and up the ramp — no station rises more than 2 mm
+    // faster than the one before it. The old mesh held flat at 0.0514 m along the hood and then
+    // climbed 16 mm in one station, which is the step the overlay showed.
+    const hood = curve.stations.filter(
+      (station) => station.station > 0.14 && station.station <= 0.24,
+    );
+    expect(hood.length).toBeGreaterThan(15);
+    let previousRise: number | undefined;
+    for (let index = 1; index < hood.length; index += 1) {
+      const previous = hood[index - 1] as (typeof hood)[number];
+      const current = hood[index] as (typeof hood)[number];
+      const rise = current.model - previous.model;
+      if (previousRise !== undefined) {
+        expect(Math.abs(rise - previousRise)).toBeLessThan(0.0025);
+      }
+      previousRise = rise;
+      // ...and every one of those stations follows the drawing's own line to within 4 mm, where the
+      // old mesh was 20 mm below it at the windshield's base and 7 mm above it two stations later.
+      expect(Math.abs(current.reference - current.model)).toBeLessThan(0.004);
+    }
   });
 
   it('draws the top view so span and chord are labelled axes at the side view\'s scale', () => {

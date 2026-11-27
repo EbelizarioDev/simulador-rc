@@ -1456,3 +1456,155 @@ says "its 41.2° windshield" (line 350); it is prose, the suite passes, and it i
 edited. Nothing under `src/core/`, `src/data/` or `src/app/` was touched, and no data field had to
 move for any shape — the three data figures that would settle the two drawings' disagreement are
 named above.
+
+**L14** (S5's ruling applied: the tail is the three-view's outlines, and the areas are theirs; the commits are the parent's, so the rows stay at `—`).
+
+The owner gave the repository **two** drawings of the same tail, and they disagree. `Reference/Super_Cub.dwg`
+(`L7`) is a structure-and-parts layout with **no dimension text at all** — one MTEXT, a title block whose
+`SCALE` is the placeholder `1:1`, not one `DIMENSION` entity among its 1182 — and its tail figures (tailplane
+0.432 m over 0.0402 m², fin 0.031 m²) are a **65 % fill of outlined boxes**. `Reference/piper_pa_18_super_cub.jpg`
+(`L12`) is a genuine three-view, traced row by row into `tools/fit/pa18-reference.json`, and it draws the
+outlines themselves. **The three-view governs**: an area *is* the outline that encloses it, and a box fill that
+dimensions nothing is not a measurement of a shape. The DWG's three figures are history from here, and that is
+recorded where the data's provenance lives — the `geometry` group's own `assumption` states both sets, old beside
+new, and says why the trace won.
+
+**What the tail is now, and every number the ruling moved.**
+
+| figure | DWG (history) | three-view (now) | where it comes from |
+|---|---|---|---|
+| tailplane span | 0.432 m | **0.4567 m** | 2 × 0.22833 m: the top view's outline, whose span axis is already the published 1.700 m |
+| tailplane area | 0.0402 m² | **0.067998 m²** | 2 ∫ chord dz over that outline, carried onto the published length (+69 %) |
+| tailplane root chord | 0.1420 m | **0.1752 m** | 0.16946 m as drawn × 1.0338 carry; its mean chord 0.1489 m, aspect ratio 3.07 |
+| tailplane planform | linear taper + a 0.12 corner | **the traced rows** | full chord across the inner 0.469 of the semi-span, then an elliptical tip whose leading edge moves 0.600 of the root chord aft as the chord closes |
+| fin height above its skin | 0.2212 m | **0.1534 m** | the side view's own silhouette: 0.2346 m at its apex over a base line at 0.082 m (−31 %) |
+| fin root chord | 0.2144 m | **0.2367 m** | the traced outline's chord at its base, tailpost to leading edge |
+| fin area | 0.031 m² | **0.022344 m²** | ∫ (leading − trailing) dv × height over that outline (−28 %) |
+| fin outline | a sweep exponent + a rake | **the traced edges at 17 heights** | the drawing's own leading arc, rounded apex and trailing edge sweeping 0.086 m forward from the tailpost |
+
+**The shape is stored as the trace, not as a law fitted to it.** `PanelDimensions.planform` and
+`ShapeProfile.tailplane.planform` replace the fitted `root * (1 − u) ** 0.5` curve with the drawing's own
+rows (`PanelPlanformPoint`: spanwise fraction, chord over the root chord, and the leading edge's aft shift),
+and `FinOutline`'s two power laws become two sampled edges (`FinEdgePoint`: height fraction and how far
+forward of the tailpost). Both tables are the JSON's numbers divided by its own root chord and semi-span, and
+`tests/fit.test.ts` compares them with `tools/fit/pa18-reference.json` row by row, so the copy cannot drift.
+The two fitted fields that the tables supersede — `tipCurveExponent` and the fin's `leadingEdgeSweepExponent` /
+`trailingEdgeRake` — are **deleted**, not left dead, and the `fin.base` declaration with them: a traced outline
+starts and ends on the fuselage, so "seated on the skin" stopped being a second fact. The `seatedFinOutline` /
+`seatedRudderOutline` pair went with it (the traced plate *is* the seated plate), and the Ranger keeps the
+buried trapezium it has always drawn, untouched.
+
+**The areas drive the size, so the plate drawn and the surface flown cannot drift apart.** On a traced planform
+the root chord is `area / span / (the table's own mean chord)`; on a traced fin it is
+`area / height / (∫ (leading − trailing) dv)`. The data file's areas therefore *are* the areas the drawn
+outlines enclose — exactly, by construction, and the test measures the built panel and the two plate outlines
+and finds the ratio 1.0000. Nothing is cranked to make a tally come out; the two directions (`+69 %` on the
+stabiliser, `−28 %` on the fin) are simply what the drawing's outline is.
+
+**The two tails the drawing puts back in proportion, and what that does to the physics.** Only three derived
+numbers of the whole airframe moved, and here they are with both values:
+
+| derived | before | after |
+|---|---|---|
+| `horizontalTailVolume` | 0.247946 | **0.419398** |
+| `verticalTailVolume` | 0.027787 | **0.020028** |
+| `Cm0` (`zeroLiftPitchMoment`) | 0.009948 | **0.015506** |
+
+and one reading that follows them: the scripted demo's Cub run reads **11.8 m/s** at t=2 where it read 11.7
+(`tests/demo.test.ts`, re-pinned — no tolerance touched). Everything else the accessors report is unchanged:
+aspect ratio 6.881, mean chord 0.2471 m, wing loading 5.00 kg/m², stall 7.56 m/s, static thrust 18.53 N, the
+4.4112° rest attitude, the 13.6 % on the tail wheel, wheelbase, clearances, inertia. The tail lift slope stays
+at 3.5 /rad: the traced tail's aspect ratio is 3.07 against the 3.2 the slope was solved for, which is a
+coincidence and not a re-derivation, and the `derivatives` group now says so instead of naming the DWG's 4.65.
+
+**The nose step.** The model held the hood at 0.0519 m until the windshield's base at 0.1926 m and then climbed
+16 mm onto the glazing in one station, while the drawing rises smoothly from 0.0478 m at 0.163 m to 0.0712 m at
+the base. Three fixed the model's side of it: the hood's own stations now take the trace's three readings
+(0.557 / 0.635 / 0.829 of the half height at t = 0.1435 / 0.15 / 0.1695, in `CUB_FUSELAGE_STATIONS`); the
+greenhouse's **front ring** starts on the hood instead of a sixth of the way up the rise
+(`ShapeProfile.cabin.frontEdgeShare` — 0.02 on the Cub, and the Ranger declares 0.16 so its mesh is byte for
+byte the one it had); and the windshield's rake follows: **35.7°**, down from 39.5°, against the three-view's
+own 40.2° silhouette. The 4.5° it gives up is the hood coming onto the drawing's line, and the pin says so.
+Measured: the model's top line agrees with the drawing to **≤ 1.8 mm from 0.168 m to 0.218 m** and its rise per
+station never changes by more than 2.5 mm — the step is gone, not moved.
+
+**The fuselage's aft spine is the traced fin's base line.** The drawing's fin outline begins and ends on the
+fuselage, at 0.0854 m and 0.0787 m above the thrust line, and its top is a *constant depth above that line*.
+`cubAftStations`' top line is now `1.04 − 0.123 · s^1.2` — that same line to within 0.3 mm — where the old
+formula dropped 42 % of the half height and put the tailpost 29 mm low. `L13` had raised this and put it back
+because it lifted a fin that was already 44 % too tall; with the traced height the two agree, and the fin's
+top line falls from 22.4 mm to 1.0 mm. The cabin's rear deck follows it (+3.5 mm), and the greenhouse's rear
+ramp with it.
+
+**The instrument now separates the drawing's own scale error from the mesh's.** The top view is 3.3 % short in
+length (1.0988 m drawn against 1.136 m published), so every planform station read off it is that far from where
+a mesh on the published length must sit. `compare.ts` gained `carry`, and every `CurveError` now carries
+`floorRmsMm` / `shapeRmsMm`: the floor is `reference · (carry − 1)` per station, and the summary prints both
+beside each planform curve. A residual can therefore be split instead of argued about.
+
+| curve | before: RMS / worst (mm) | after: RMS / worst (mm) | of which the drawing's carry | of which ours |
+|---|---|---|---|---|
+| side top line | 9.8 / 24.4 (0.5345) | **9.7 / 25.1** (0.5345) | — | the wing's seat: the drawing draws incidence, the section is symmetric (`L13`) |
+| side belly line | 2.1 / 11.1 (0.2547) | **2.1 / 10.8** (0.2547) | — | one bump in the drawing under the cabin |
+| fin top line | 22.4 / 57.6 (1.0807) | **1.0 / 3.4** (1.1360) | — | the mask's last column is a pixel short of the tailpost: 1 station unmeasured |
+| wing leading edge | 27.0 / 76.9 (0.8455) | 27.0 / 76.9 (0.8455) | 8.2 | 19.1: the drawing's wider chord and its tip cap |
+| wing trailing edge | 18.5 / 44.9 (0.8500) | 18.5 / 44.9 (0.8500) | 16.6 | 8.1: the same |
+| tailplane leading edge | 54.2 / 63.9 (0.0000) | **31.6 / 34.1** (0.2141) | 31.1 | **0.6** |
+| tailplane trailing edge | 27.9 / −64.9 (0.2141) | **35.3 / 36.2** (0.1177) | 36.0 | **0.7** |
+| **all stations** | **18.3 / 76.9 over 613** | **15.8 / 76.9 (wing leading edge) over 614** | — | — |
+
+The trailing edge's RMS **rose** from 27.9 to 35.3 and that is the honest direction: the data's triangle used
+to cut diagonally across the drawing's outline, averaging part of the drawing's own 3.3 % carry away. Split by
+the new instrument, the two stabiliser edges were **28.5 mm and 49.7 mm of shape** before and are **0.6 mm and
+0.7 mm** now; the whole of what is left is the floor. The unmeasured station count went
+from four to three, and in the right places: the stabiliser used to be 0.432 m wide, so its two outermost traced
+rows had no model edge at all, and with the traced 0.4567 m only the tip row is left — one station on each of
+its two curves. The fin gains one: its outline now reaches the tailpost exactly, where the mask's last column
+ends half a pixel inside the published length (1.6990 m of span, 1.1350 m of length).
+
+**The Ranger did not move a single vertex, and the differential is exact zeros.** A `git archive 94c24d1` tree
+and this working tree (with `node_modules` symlinked) each built the Ranger's assembled model, walked its world
+matrices and dumped every mesh's vertices and colours at 17 significant digits: **18,941 lines each, 0 differing**.
+The dimension dump differs only by the two keys this entry deletes/adds — `fin.base` gone, `cabin.frontEdgeShare`
+0.16 added — and by **no existing number**.
+
+**The guards are tests, through the public interface** (`tests/render/geometry.test.ts`, `tests/fit.test.ts`,
+`tests/unit/aircraft.test.ts`, `tests/demo.test.ts`): the stabiliser **is** the traced planform — every traced
+row's chord and leading-edge shift read back off the built panel at that station, the chord 0.758 of the root at
+three quarters of the semi-span (a linear taper would carry 0.25), the tip closing on zero chord, and the drawn
+area equal to the declared one to 1e−6; the fin's two edges sit on the trace's own top outline within **3.1 mm** up to
+nine tenths of the height (above that the outline turns over, and the silhouette curve is the measurement
+there), its height is the depth the plate reaches above the skin (0.1534 m, not its bounding box), its
+trailing edge starts at the tailpost and sweeps 0.086 m forward with height, and the area between the two
+edges is the data file's to 2e−4; the two plates stand
+on the skin with nothing buried and their two outlines enclose 0.0223441 m² against the declared 0.022344
+(+0.0003 %, the rounding of the shared hinge line); the hood rises on the drawing's
+line and never steps; `tests/fit.test.ts` compares `CUB_PROFILE`'s two tables with `pa18-reference.json` row by
+row and pins every curve at both its total and its floor; the data group carries both sets of figures and the
+ruling that chose between them; and the Ranger still declares no planform, no outline, and the buried fin base
+its mesh has always had. The RED was observed **against the base commit**: these three test files copied into a
+`git archive 94c24d1` tree → **16 failed | 141 passed**, failing on the 0.432 m stabiliser, the 0.2212 m fin,
+the elevator's 0.5 share, the missing traced tables, the 39.5° rake, the DWG-only assumption and the 9.1 mm hood
+step. Green after it: **157 passed** across those three files.
+
+Verification, all green: `npx tsc --noEmit` exit 0; `npx vitest run` **639 passed | 3 skipped (642)** across 34
+files, exit 0; `npm run sign-off` **17 passed**, exit 0, its 8 rows unchanged. The overlay these numbers come from:
+`PA18_FIT_OUT=/tmp/pa18-fit-overlay-l14.png npx vitest run tests/fit.test.ts` — 1166 × 1330 px, 36 KB, 4,800
+triangles rasterised, the fin and the stabiliser now sitting on the drawing in both panels.
+
+**One pin outside this unit's surfaces was forced, and is re-read under a grant.** `tests/unit/ground.test.ts`
+pinned a taildragger's nose heading after half a second of full pedal at `toBeCloseTo(0.487, 2)`; it now reads
+**0.4812763315828355**. The cause is measured, not guessed: with **only** this entry's data file copied into the
+base tree, that tree's own test reads the same 0.481276 — the tail's areas move `Cm0`, the ground solver's pitch
+attitude follows it, and the tail wheel's grip turns the nose 1.2 % less. No `src/core/` line is involved. The
+parent granted the one-line re-read, so the two assertions now pin **0.4813** at the same two decimals their
+neighbours use (no tolerance widened, no other assertion touched, and nothing of the Ranger's), and the comment
+beside them names the cause: the traced tail areas, `Cm0` from 0.009948 to 0.015506, and the reading that
+followed. `npx vitest run` is **639 passed | 3 skipped (642)** across 34 files, exit 0.
+
+**Still not drawn, and reported rather than bent.** The wing's **tip cap** (its 76.9 mm worst station) is the
+drawing's elliptical cap against the published area's chord: a shape, not a tolerance, and the wing is outside
+this unit's request. The wing's **incidence** — the drawing's upper surface falling 32 mm to its trailing edge
+— is still a shape the mesh does not have, and it is the top line's remaining 25 mm. The three-view's **top
+view is 3.3 % short in length**; every planform residual carries it, and the report now states that share
+instead of asking a reader to know it.

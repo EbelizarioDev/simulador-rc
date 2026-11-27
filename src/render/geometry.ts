@@ -37,16 +37,17 @@
  * **Two airframes, one set of builders, and one seam between them.** The registry
  * flies two models (S6 of `odd/tasks/pa18-super-cub.md`), and the second one is not
  * a Ranger: a Super Cub is a tube-and-fabric taildragger with a rounded cabin under a
- * 39.5° windshield, a round cowling, a high wing seated on the cabin's roof, its
+ * 35.7° windshield, a round cowling, a high wing seated on the cabin's roof, its
  * own drawn tail and a single-colour livery. So the shapes the data file cannot
  * carry — the fuselage's station table, the cabin's layout and section radii, the
  * planform's tip rounding, the nose treatment, the palette and the marking set —
  * are declared per airframe as a `ShapeProfile`, and every builder reads the
  * profile of the aircraft whose dimensions it was handed. The Ranger's profile is
  * its previous values, constant for constant, so its mesh did not move a vertex;
- * the Cub's profile is the owner's drawings (`Reference/Super_Cub.dwg`, L7, and the
- * three-view `Reference/piper_pa_18_super_cub.jpg`, L12–L13, which is what the silhouette is
- * measured against) carried onto FMS's published figures. A third airframe is a third
+ * the Cub's profile is the owner's drawings — the three-view
+ * `Reference/piper_pa_18_super_cub.jpg` for its tail and the DWG `Reference/Super_Cub.dwg`
+ * (`L7`) for the rest — carried onto FMS's published figures, with the silhouette measured
+ * against the three-view (`L12`–`L14`). A third airframe is a third
  * profile, not a second copy of this file and not an `if` in a builder.
  *
  * **The profile is selected by the airframe's own name, and an unknown name is an
@@ -714,21 +715,25 @@ export interface PanelDimensions {
   readonly rootChord: number;
   readonly tipChord: number;
   /** The tip corner's radius over the tip chord. The cornered family's only shaping number; **0**
-   * on a rounded planform, which has no corner and never reads it. */
+   * on a sampled planform, which has no corner and never reads it. */
   readonly cornerToTipChord: number;
   /**
-   * The rounded tip family, when the airframe's profile declares one.
+   * The sampled planform, when the airframe's profile declares one.
    *
    * Absent — the Ranger's planform, unchanged — the chord tapers linearly to `tipChord` and the
-   * last stretch is the corner of `cornerToTipChord`. A number here replaces both: the planform's
-   * chord is `rootChord * (1 - u) ** tipCurveExponent` across the whole semi-span, `u` from the
-   * root to the tip, so it falls to **zero at the tip itself** and its trailing edge is a curve
-   * rather than a straight taper. That is the Super Cub's stabiliser (the owner's drawing and
-   * photograph both draw an elliptical-ish tail); the declared `area` and `tipChord` stay the
-   * taper the published area was solved from, and `L10` of `odd/tasks/pa18-super-cub.md` states
-   * what the curve encloses that the taper does not.
+   * last stretch is the corner of `cornerToTipChord`. A table here replaces both: the panel's chord
+   * **and** the station of its leading edge are read station by station off the table, so the
+   * planform is the outline that was measured rather than a curve fitted to it. The declared
+   * `area` is then the area that outline encloses, and the root chord is solved from it
+   * (`planformMeanChordRatio`), so a data file whose area moved would move the panel with it.
+   *
+   * That is the Super Cub's stabiliser: the owner's three-view traced in
+   * `tools/fit/pa18-reference.json`, whose planform is full-chord inboard and closes on an
+   * elliptical tip — not the triangle a linear taper draws, and not the fitted
+   * `rootChord * (1 - u) ** 0.5` curve the first version of it used either
+   * (`L14` of `odd/tasks/pa18-super-cub.md`).
    */
-  readonly tipCurveExponent?: number;
+  readonly planform?: readonly PanelPlanformPoint[];
   /** Planform area of the panel, `span * (root + tip) / 2`. */
   readonly area: number;
   readonly thickness: number;
@@ -736,6 +741,21 @@ export interface PanelDimensions {
   readonly leadingEdgeX: number;
   /** Local y (up) of the panel's mid-plane. */
   readonly midPlaneY: number;
+}
+
+/**
+ * One station of a sampled planform, in the panel's own proportions.
+ *
+ * Every number is a share of the panel's own root chord, so the same table describes the shape at
+ * any size: the data file's area and span set the root chord and the table places both edges.
+ */
+export interface PanelPlanformPoint {
+  /** Spanwise station over the panel's semi-span: 0 at the root, 1 at the tip. */
+  readonly u: number;
+  /** This station's chord, over the panel's root chord. */
+  readonly chordToRootChord: number;
+  /** How far **aft** of the root's leading edge this station's leading edge sits, over the root chord. */
+  readonly leadingShiftToRootChord: number;
 }
 
 /** The vertical fin: a panel standing on the fuselage. */
@@ -750,65 +770,52 @@ export interface FinDimensions {
    * Local y of the fin's base **at its own leading-edge station**.
    *
    * On the tail-cone base that is the straight line the plate's bottom edge is drawn on (and the
-   * plate is buried below it). On a seated one it is the highest point of the skin the plate stands
-   * on: the base edge follows `fuselageTopAt` from there aft to the hinge, so the plate's lowest
-   * point is at the hinge rather than here.
+   * plate is buried below it). On a traced outline it is the skin at the fin's forward-most base
+   * point: the base edge follows `fuselageTopAt` aft from there to the hinge, so the plate's lowest
+   * point is on the skin rather than buried under it.
    */
   readonly baseY: number;
   /**
-   * Where the fin's plate starts, and therefore what its `height` and `area` are measured from.
+   * The traced outline, when the airframe's profile declares one — or absent, the trapezium.
    *
-   * `tailCone` — the straight line at `baseY`, which is the tail cone's **bottom**, so the lower
-   * part of the plate is buried inside the fuselage. That is the Ranger's mesh, drawn that way
-   * since it was first built, and the differential pins it vertex for vertex.
-   *
-   * `skin` — the fuselage's **own top line** at the fin's station, sampled station by station, with
-   * the plate standing above it and the dorsal fillet blending the join: nothing of the plate is
-   * drawn through the hull and nothing floats unattached above it (the Cub, `L11` of
-   * `odd/tasks/pa18-super-cub.md`). On this base `height` is the fin's depth above the skin at
-   * **every** station and `area` is the visible silhouette, which is what the owner's drawing
-   * dimensioned.
-   */
-  readonly base: 'tailCone' | 'skin';
-  /**
-   * The curved outline, when the airframe's profile declares one — or absent, the trapezium.
-   *
-   * Absent (the Ranger) the leading edge is a straight sweep and the trailing edge is a vertical
-   * line. A Super Cub's fin and rudder are one curved silhouette: the leading edge leaves the
-   * dorsal fillet along an arc, the top is rounded, and the rudder's trailing edge rakes forward
-   * with height from the tailpost (`L13` of `odd/tasks/pa18-super-cub.md`; the first version bowed
-   * it aft at mid height, which left the drawn outline 128 mm high at the rudder). The two numbers
-   * are the curve's shape and nothing about its size, which is still the declared area.
+   * Absent (the Ranger) the plate starts on the tail cone's bottom line and its leading edge is a
+   * straight sweep, its trailing edge vertical. Declared, the plate is the drawing's own silhouette
+   * and therefore **stands on the skin**: its leading and trailing edges are sampled from the
+   * profile, `height` is the depth above that skin, and `rootChord` is the chord at the base —
+   * solved from the declared area, so the plate drawn and the area the physics flies are one shape
+   * (`L14` of `odd/tasks/pa18-super-cub.md`).
    */
   readonly outline?: FinOutline;
 }
 
-/** A curved fin outline's shape: how the leading edge arcs and how the rudder's edge rakes. */
+/**
+ * A traced fin outline: its leading and trailing edges, sampled at heights.
+ *
+ * The Super Cub's fin is one curved silhouette — a leading edge that springs out of the fuselage, a
+ * rounded top and a trailing edge that curves forward again to the tailpost — and no two-parameter
+ * law draws it: a sweep exponent plus a rake leaves the drawn outline 11 % short of the area the
+ * drawing encloses, and the first versions had the fin standing nearly a fifth of a metre too tall
+ * (`L13`). The owner's three-view gives the outline itself, so the profile carries it station by
+ * station, exactly as the fuselage's aft body is carried (`cubAftStations`).
+ *
+ * Both edges are **shares of the fin's own root chord** and are measured **forward of the
+ * tailpost**, which is the one station the published length fixes: the trailing edge is 0 at the
+ * base by definition and sweeps forward with height, and the leading edge starts at the fin's
+ * forward-most point on the skin (`L14`).
+ */
 export interface FinOutline {
-  /**
-   * The leading edge's sweep: `x(v) = leadingEdgeX - (rootChord - tipChord) * v ** exponent`.
-   *
-   * An exponent above 1 leaves the root's chord full and takes the sweep late, so the edge springs
-   * out of the fuselage nearly vertical and curves aft into the tip — the shape the photograph
-   * shows. 1 is the straight sweep the trapezium draws.
-   */
-  readonly leadingEdgeSweepExponent: number;
-  /**
-   * The rudder's trailing edge **rakes forward with height**:
-   * `x(v) = tailX + rakeToRootChord * rootChord * v ** exponent`.
-   *
-   * The aft-most point of the whole airframe is the rudder's trailing edge **at its base**, which is
-   * where the published length puts it; from there the edge sweeps forward to the fin's rounded top.
-   * That is the shape both of the owner's drawings show, and it is the opposite of a mid-height bow:
-   * the first version bowed the edge aft at mid height, which left the tailpost 128 mm above the
-   * drawing at the rudder's trailing edge (`L12`'s worst station).
-   */
-  readonly trailingEdgeRake: {
-    /** The forward sweep at the top of the fin, over the fin's root chord. */
-    readonly rakeToRootChord: number;
-    /** The rake's exponent: above 1 leaves the base's edge nearly vertical and sweeps late. */
-    readonly exponent: number;
-  };
+  /** The leading edge at each height fraction `v` of the fin's height. */
+  readonly leadingEdge: readonly FinEdgePoint[];
+  /** The rudder's trailing edge at each height fraction: 0 at the base, the tailpost itself. */
+  readonly trailingEdge: readonly FinEdgePoint[];
+}
+
+/** One sample of a traced fin edge: a height fraction and how far forward of the tailpost it sits. */
+export interface FinEdgePoint {
+  /** Height above the skin, over the fin's height: 0 on the skin, 1 at the top. */
+  readonly v: number;
+  /** How far forward of the tailpost this edge sits at that height, over the root chord. */
+  readonly forwardToRootChord: number;
 }
 
 /** The propeller, including the incidence the published pitch implies. */
@@ -972,6 +979,15 @@ export interface CabinDimensions {
   readonly sillY: number;
   /** The glazing's lower edge above its own station's deck, over that station's rise. */
   readonly sillToHeight: number;
+  /**
+   * How far up the windshield's rise the greenhouse's **front ring** sits, over that rise.
+   *
+   * The front ring cannot be degenerate, so it starts a little above the deck: the Ranger's 0.16 is
+   * the mesh it has always drawn, and the Super Cub's 0.02 keeps its windshield's base on the hood
+   * line the three-view draws — a 0.16 share lifted its front edge 9 mm off that line and put the
+   * step in the cowl's top line that `L14` removes.
+   */
+  readonly frontEdgeShare: number;
   /** The cabin's front and rear edges. */
   readonly frontX: number;
   readonly rearX: number;
@@ -1173,14 +1189,13 @@ function cubAftStations(): FuselageStation[] {
       t,
       // The frame narrows to a quarter of the cabin's width at the fin.
       halfWidth: 1 - 0.72 * s ** 1.15,
-      // The top line leaves the cabin's rear and drops away aft; the belly rises to meet it, and
-      // **that rise is the drawing's**: it is already at half depth under the cabin's rear and
-      // reaches the thrust line by 0.98 L, where the model used to hold a full-depth keel to 0.72 L
-      // and still sit 48 mm low at the tailpost. The top's own decline was measured and left as it
-      // was: raising it to the three-view's 0.079 m at the tailpost matched the rudder's trailing
-      // edge's lower end and lifted the fin's top 17 mm with it, which cost more than it bought
-      // (`L13`). The two lines close on a small round section at the tailpost.
-      top: 1 - 0.42 * s ** 1.7,
+      // The top line leaves the cabin's rear along **the drawing's own spine**, which stays high to
+      // the fin: 0.0893 m at the cabin's rear, 0.0855 m where the fin's leading edge springs from it
+      // and 0.0787 m at the tailpost — the line the traced fin outline's two ends sit on (`L14`). The
+      // formula below is that line to within 0.3 mm over the whole run. The belly rises to meet it and
+      // **that rise is the drawing's**: it is already at half depth under the cabin's rear and reaches
+      // the thrust line by 0.98 L. The two lines close on a small round section at the tailpost.
+      top: 1.04 - 0.123 * s ** 1.2,
       bottom: -0.502 * (1 - Math.min(s / 0.65, 1)) ** 1.15,
       // Rounder aft: the crown and the belly radii grow toward the tailpost, until the section is
       // nearly a circle instead of a rectangle with clipped corners.
@@ -1205,21 +1220,28 @@ const CUB_FUSELAGE_STATIONS: readonly FuselageStation[] = [
   { t: 0.0487, halfWidth: 0.95, top: 0.34, bottom: -0.885, shoulder: 0.98, corner: 0.98 },
   { t: 0.088, halfWidth: 1.0, top: 0.4, bottom: -0.82, shoulder: 1.0, corner: 1.0 },
   { t: 0.132, halfWidth: 1.0, top: 0.5, bottom: -0.86, shoulder: 1.0, corner: 1.0 },
-  { t: 0.15, halfWidth: 1.0, top: 0.58, bottom: -0.9, shoulder: 1.0, corner: 1.0 },
+  { t: 0.132, halfWidth: 1.0, top: 0.5, bottom: -0.86, shoulder: 1.0, corner: 1.0 },
+  // The hood rises into the windshield's base **along the drawing's smooth line**, not in one step at
+  // the cabin's front edge: the three-view's top line climbs from 0.0427 m at 0.15 m to 0.0712 m where
+  // the windshield starts, and the model used to hold the hood at 0.0519 m until the front edge and
+  // then jump 16 mm onto the glazing. `L14` takes those three readings as stations.
+  { t: 0.1435, halfWidth: 1.0, top: 0.557, bottom: -0.88, shoulder: 1.0, corner: 1.0 },
+  { t: 0.15, halfWidth: 1.0, top: 0.635, bottom: -0.9, shoulder: 1.0, corner: 1.0 },
   // **The cabin's deck rises aft, and the greenhouse's base rises with it.** The drawing's hood line
   // is low at the firewall (0.052 m above the thrust line) and its spine reaches 0.086 m at the
   // cabin's rear; a flat deck at the taller height put the windshield's base 28 mm too high and
   // buried the greenhouse's lower flank in the hull. This straight ramp is the hull's top under the
   // cabin, so `cabinDeckAt` is the same line and the glazing's sill follows it.
-  { t: 0.169548, halfWidth: 1.0, top: 0.605, bottom: -0.97, shoulder: 0.34, corner: 0.46 },
+  { t: 0.169548, halfWidth: 1.0, top: 0.829, bottom: -0.97, shoulder: 0.34, corner: 0.46 },
   { t: 0.24, halfWidth: 1.0, top: 0.6664, bottom: -1.06, shoulder: 0.34, corner: 0.46 },
   { t: 0.28, halfWidth: 1.0, top: 0.7009, bottom: -1.105, shoulder: 0.34, corner: 0.46 },
   { t: 0.34, halfWidth: 1.0, top: 0.753, bottom: -1.02, shoulder: 0.34, corner: 0.46 },
   { t: 0.4, halfWidth: 1.0, top: 0.8051, bottom: -0.92, shoulder: 0.34, corner: 0.46 },
   { t: 0.47, halfWidth: 1.0, top: 0.8659, bottom: -0.79, shoulder: 0.34, corner: 0.46 },
   { t: 0.54, halfWidth: 1.0, top: 0.9267, bottom: -0.66, shoulder: 0.34, corner: 0.46 },
-  // The cabin's rear: the deck the roof's ramp comes down to, and the belly already on its way up.
-  { t: 0.625, halfWidth: 1.0, top: 1.0, bottom: -0.502, shoulder: 0.34, corner: 0.48 },
+  // The cabin's rear: the deck the roof's ramp comes down to, on the drawing's spine (0.0893 m), and
+  // the belly already on its way up.
+  { t: 0.625, halfWidth: 1.0, top: 1.04, bottom: -0.502, shoulder: 0.34, corner: 0.48 },
   ...cubAftStations(),
 ];
 
@@ -1277,7 +1299,14 @@ export interface ShapeProfile {
     readonly mount: 'flushCrown' | 'onRoof';
   };
   readonly tailplane: {
-    readonly taperRatio: number;
+    /**
+     * Tip chord over root chord, for the **nominal** taper the cornered family draws.
+     *
+     * Declared where the planform is a linear taper (the Ranger) or where the published area was
+     * solved on one; absent where a traced `planform` table sets every station's chord, because
+     * there a taper ratio would be a number no builder reads.
+     */
+    readonly taperRatio?: number;
     /**
      * The tailplane's trailing-edge station as a share of the published length, measured aft of the
      * nose. Absent is the tailpost (the panel's trailing edge is the fuselage's end, as the Ranger's
@@ -1288,32 +1317,36 @@ export interface ShapeProfile {
      * The corner radius over the tip chord, for the **cornered** family.
      *
      * Declared only where that family is drawn — the Ranger's squared tail. A profile that draws
-     * the rounded planform has no corner to round, so it declares no radius rather than a number
+     * a traced planform has no corner to round, so it declares no radius rather than a number
      * no builder reads (`S7`: a field nobody reads is deliberate and named, never dead).
      */
     readonly tipCornerToTipChord?: number;
     /**
-     * The tip's family: absent is the squared tip with its corner arc (the Ranger's tailplane,
-     * unchanged); a number is the rounded planform whose chord is
-     * `rootChord * (1 - u) ** exponent` out to the tip (`PanelDimensions.tipCurveExponent`).
+     * The stabiliser's traced planform, when the drawing gives one — or absent, the cornered
+     * taper above.
+     *
+     * A table of stations, chord and leading-edge shift over the root chord
+     * (`PanelPlanformPoint`): the owner's three-view, read row by row. The planform's root chord is
+     * solved from the declared area and this table's own mean chord, so the drawn panel and the
+     * area the physics flies cannot drift apart.
      */
-    readonly tipCurveExponent?: number;
+    readonly planform?: readonly PanelPlanformPoint[];
   };
   readonly fin: {
     /** Fin height as a share of the tailplane's span. */
     readonly heightToTailplaneSpan: number;
-    /** Tip chord over root chord. */
-    readonly taperRatio: number;
     /**
-     * Where the fin's plate starts: the tail cone's bottom, or the fuselage's own skin
-     * (`FinDimensions.base`). A rule rather than a number, so it is declared here with the rest of
-     * the shapes.
+     * Tip chord over root chord, for the **trapezium** family only.
+     *
+     * Absent where a traced `outline` gives the edges, because there the tip chord is the outline's
+     * own top chord and a taper ratio would be a second, contradicting answer.
      */
-    readonly base: 'tailCone' | 'skin';
+    readonly taperRatio?: number;
     /**
-     * The fin's outline family: absent is the trapezium the Ranger draws — a straight swept
-     * leading edge, a vertical trailing edge and a squared top. A profile that declares one draws
-     * the curved silhouette instead (`FinDimensions.outline`).
+     * The fin's outline family: absent is the trapezium the Ranger draws on the tail cone — a
+     * straight swept leading edge, a vertical trailing edge and a squared top. A profile that
+     * declares one draws the traced silhouette instead, standing on the skin
+     * (`FinDimensions.outline`).
      */
     readonly outline?: FinOutline;
   };
@@ -1348,6 +1381,8 @@ export interface ShapeProfile {
     readonly cornerToHalfWidth: number;
     /** The glazing's lower edge above the deck, over the greenhouse's height. */
     readonly sillToHeight: number;
+    /** How far up the windshield's rise the greenhouse's front ring sits (`CabinDimensions`). */
+    readonly frontEdgeShare: number;
   };
   readonly nose: {
     /** How far the spinner's nose reaches ahead of the propeller disc, over its radius. */
@@ -1406,9 +1441,9 @@ export const RANGER_PROFILE: ShapeProfile = {
   fin: {
     heightToTailplaneSpan: FIN_HEIGHT_TO_TAILPLANE_SPAN,
     taperRatio: FIN_TAPER_RATIO,
-    // The plate starts at the tail cone's bottom and the lower third of it is buried inside the
-    // hull: the mesh this airframe has always drawn, pinned vertex for vertex by the differential.
-    base: 'tailCone',
+    // No `outline`: the trapezium this airframe has always drawn, its plate starting on the tail
+    // cone's bottom with the lower third of it buried inside the hull. Pinned vertex for vertex by
+    // the differential.
   },
   elevator: { hinge: 'constantChord', chordToLocalChordMax: 1 },
   cabin: {
@@ -1419,6 +1454,8 @@ export const RANGER_PROFILE: ShapeProfile = {
     widthToFuselageWidth: CABIN_WIDTH_TO_FUSELAGE_WIDTH,
     cornerToHalfWidth: CABIN_CORNER_TO_HALF_WIDTH,
     sillToHeight: CABIN_SILL_TO_HEIGHT,
+    // The Ranger's front ring, unchanged: a sixth of the rise above the deck.
+    frontEdgeShare: 0.16,
   },
   nose: { spinnerLengthToPropRadius: SPINNER_LENGTH_TO_PROP_RADIUS, cowling: 'blunt' },
   livery: LIVERY,
@@ -1443,19 +1480,19 @@ export const RANGER_PROFILE: ShapeProfile = {
  * rise ratio is derived rather than read. It is set by the **wing's top line**: `onRoof`
  * stands the section on the crown, so the crown is `2 x the section's half thickness` below
  * the drawing's 0.1416 m peak — 0.1278 m, a 0.0589 m greenhouse over the 0.1717 m hull. The
- * drawn 59.6-unit rise over the cabin model's 0.16 front-edge fraction then gives a 39.5°
- * ramp on the 0.0773 m front run, which is 0.7° from the three-view's own 40.2° windshield
- * and 1.7° from the DWG's 41.2° — the crown the refit lowered is what those 1.7° were.
+ * drawn 59.6-unit rise then gives a 36.2° deck-to-crown ramp on the 0.0773 m front run, and a
+ * 35.7° drawn ramp because the greenhouse's front edge sits on the hood (`frontEdgeShare` 0.02):
+ * the three-view's own silhouette climbs 40.2° from the hood to the wing's top, and the 4.5° it
+ * keeps are the ramp the wing's own peak constrains. `L14` moved the hood onto the drawing's line
+ * and took the step out of the cowl's top line; the rake followed.
  *
- * The tail is the drawing's outlines and not its detached part `D8E`, which is not the
- * installed fin shape (L7): the tailplane spans 467.47 units (0.432 m at the spanwise
- * factor) over a 125.19-unit root chord (0.1420 m at the drawing's own scale), and the
- * fin stands 195 units (0.2212 m) with a 189-unit root chord (0.2144 m). The taper ratios
- * below are what the file's published *areas* need to land on those chords, so the
- * planform and the area the physics reads cannot drift apart.
+ * The tail is the **three-view's** outlines, not the DWG's and not its detached part `D8E`: `L14`
+ * rules that the genuine three-view (`Reference/piper_pa_18_super_cub.jpg`) governs the tail because
+ * the DWG carries no dimension at all, so the stabiliser's planform and the fin's silhouette are the
+ * traced curves (`CUB_TAILPLANE_PLANFORM`, `CUB_FIN_LEADING_EDGE`, `CUB_FIN_TRAILING_EDGE`) and the
+ * areas the data file carries are the areas those outlines enclose.
  *
- * The wing's section is 6 % of the mean chord, measured on the three-view's own root section
- * (about 15 mm over a 0.24 m chord): a fabric wing, not the EPO trainer's 10 %, and the number
+ * The wing's section is 6 % of the mean chord, measured on the three-view's own root section * (about 15 mm over a 0.24 m chord): a fabric wing, not the EPO trainer's 10 %, and the number
  * that puts its top at the drawing's peak once the crown is at 0.1278 m.
  *
  * The wing is the drawing's rectangle over the published span, at the **published mean
@@ -1469,6 +1506,93 @@ export const RANGER_PROFILE: ShapeProfile = {
  * wing's leading edge sits at the drawing's station — 0.2643 m behind the spinner, which is
  * the roof's front corner, and 0.2643 m is 23.26 % of the length.
  */
+/**
+ * The stabiliser's planform, traced off the owner's three-view.
+ *
+ * `tools/fit/pa18-reference.json`'s `tailplanePlanform` — the top view's outermost ink per row, its
+ * stations over the panel's own semi-span and its chord over the root chord. The inner 0.469 of the
+ * semi-span is full chord, so only that one station is listed there; from there the tip closes on an
+ * ellipse, and the leading edge moves aft as the chord shrinks (0.600 of the root chord at the tip),
+ * which is why both edges of the planform are curves and neither is the straight taper that draws a
+ * triangle. Every station is listed at the drawing's own resolution: `L12` extracted them and `L14`
+ * carries them here unchanged.
+ */
+const CUB_TAILPLANE_PLANFORM: readonly PanelPlanformPoint[] = [
+  { u: 0.0, chordToRootChord: 1.0, leadingShiftToRootChord: 0.0 },
+  // 0.1070 m out: the last station with the full 0.16946 m chord.
+  { u: 0.46875, chordToRootChord: 1.0, leadingShiftToRootChord: 0.0 },
+  { u: 0.51563, chordToRootChord: 0.97895, leadingShiftToRootChord: 0.01053 },
+  { u: 0.5625, chordToRootChord: 0.94737, leadingShiftToRootChord: 0.03158 },
+  { u: 0.60938, chordToRootChord: 0.90526, leadingShiftToRootChord: 0.06316 },
+  { u: 0.65625, chordToRootChord: 0.86316, leadingShiftToRootChord: 0.09474 },
+  { u: 0.70313, chordToRootChord: 0.82105, leadingShiftToRootChord: 0.12632 },
+  { u: 0.75, chordToRootChord: 0.75789, leadingShiftToRootChord: 0.16842 },
+  { u: 0.79688, chordToRootChord: 0.69474, leadingShiftToRootChord: 0.21053 },
+  { u: 0.84375, chordToRootChord: 0.62105, leadingShiftToRootChord: 0.26316 },
+  { u: 0.89063, chordToRootChord: 0.52632, leadingShiftToRootChord: 0.32632 },
+  { u: 0.9375, chordToRootChord: 0.38947, leadingShiftToRootChord: 0.4 },
+  { u: 0.98438, chordToRootChord: 0.18947, leadingShiftToRootChord: 0.50526 },
+  // The tip closes on its own leading edge: a chord of 0, 0.6 root chords aft of the root's.
+  { u: 1.0, chordToRootChord: 0.0, leadingShiftToRootChord: 0.6 },
+];
+
+/**
+ * The fin's leading edge, traced off the owner's three-view at seventeen heights.
+ *
+ * `pa18-reference.json`'s `finTopLine` — the side view's uppermost ink over the fin — read as the
+ * height above the fin's own base line, over the fin's height (0.1534 m), and each station as the
+ * distance forward of the tailpost over the fin's root chord (0.2367 m). The base line is the one
+ * the drawing's own outline gives: the outline begins and ends on the fuselage, at 0.0854 m and
+ * 0.0787 m above the thrust line, and `CUB_FUSELAGE_STATIONS` is fitted to that same line (`L14`).
+ */
+const CUB_FIN_LEADING_EDGE: readonly FinEdgePoint[] = [
+  { v: 0, forwardToRootChord: 1.0 },
+  { v: 0.02, forwardToRootChord: 0.9507 },
+  { v: 0.05, forwardToRootChord: 0.92268 },
+  { v: 0.1, forwardToRootChord: 0.88982 },
+  { v: 0.15, forwardToRootChord: 0.86597 },
+  { v: 0.2, forwardToRootChord: 0.84389 },
+  { v: 0.3, forwardToRootChord: 0.79966 },
+  { v: 0.4, forwardToRootChord: 0.75891 },
+  { v: 0.5, forwardToRootChord: 0.71991 },
+  { v: 0.6, forwardToRootChord: 0.67744 },
+  { v: 0.7, forwardToRootChord: 0.63562 },
+  { v: 0.8, forwardToRootChord: 0.59249 },
+  { v: 0.85, forwardToRootChord: 0.56676 },
+  { v: 0.9, forwardToRootChord: 0.53519 },
+  { v: 0.94, forwardToRootChord: 0.49939 },
+  { v: 0.97, forwardToRootChord: 0.46116 },
+  { v: 1, forwardToRootChord: 0.3617 },
+];
+
+/**
+ * The rudder's trailing edge, traced off the same curve from the other side.
+ *
+ * At 0 it is the tailpost — the aft-most point of the whole airframe, exactly where the published
+ * 1.136 m puts it — and it sweeps forward with height to the fin's apex, which is where it meets the
+ * leading edge above: the two share their last point, so the traced outline closes on itself and the
+ * rudder's top chord is the drawing's own zero.
+ */
+const CUB_FIN_TRAILING_EDGE: readonly FinEdgePoint[] = [
+  { v: 0, forwardToRootChord: 0.0 },
+  { v: 0.02, forwardToRootChord: 0.00186 },
+  { v: 0.05, forwardToRootChord: 0.00466 },
+  { v: 0.1, forwardToRootChord: 0.00931 },
+  { v: 0.15, forwardToRootChord: 0.01397 },
+  { v: 0.2, forwardToRootChord: 0.01863 },
+  { v: 0.3, forwardToRootChord: 0.03297 },
+  { v: 0.4, forwardToRootChord: 0.05069 },
+  { v: 0.5, forwardToRootChord: 0.07198 },
+  { v: 0.6, forwardToRootChord: 0.09825 },
+  { v: 0.7, forwardToRootChord: 0.13458 },
+  { v: 0.8, forwardToRootChord: 0.17523 },
+  { v: 0.85, forwardToRootChord: 0.20307 },
+  { v: 0.9, forwardToRootChord: 0.23648 },
+  { v: 0.94, forwardToRootChord: 0.26733 },
+  { v: 0.97, forwardToRootChord: 0.29785 },
+  { v: 1, forwardToRootChord: 0.3617 },
+];
+
 export const CUB_PROFILE: ShapeProfile = {
   aircraftNamePrefix: 'FMS PA-18 Super Cub 1700',
   label: 'PA-18 Super Cub 1700',
@@ -1497,56 +1621,41 @@ export const CUB_PROFILE: ShapeProfile = {
   },
   tailplane: {
     // The published 0.0402 m2 over the drawn 0.1420 m root chord: tip/root 0.3105. This stays the
-    // **nominal** taper — the one `span * (root + tip) / 2` equals the published area through —
-    // while the planform that is drawn below is the curve, whose enclosed area is stated in L10.
-    taperRatio: 0.3105,
     // The stabiliser ends **short of the rudder's trailing edge**, as the three-view draws it:
     // 0.9757 L is 1.1084 m aft of the nose, the drawing's 1.0721 m station carried onto the
     // published length (its top view is drawn 1.0988 m long against the published 1.136, so a
-    // longitudinal station taken from it carries that 3.3 %). The mesh used to end the tailplane
-    // flush with the tailpost, 64 mm aft of the drawn station and with no visible gap to the rudder.
+    // longitudinal station taken from it carries that 3.3 %).
     trailingEdgeToLength: 0.9757,
-    // The drawn tailplane is a pointed ellipse: the chord follows `root * sqrt(1 - u)` out to the
-    // tip, so the tip rounds off over the last few per cent of the span instead of ending square
-    // and the elevator's trailing edge is a curve. 1.7 % more area than the nominal taper
-    // encloses; L10 states it. No `tipCornerToTipChord`: a rounded planform has no corner.
-    tipCurveExponent: 0.5,
+    // The stabiliser's planform is the three-view's own outline, row by row: full chord across the
+    // inner 0.469 of the semi-span, then an elliptical tip that closes on the centreline point
+    // 0.109 m ahead of the root trailing edge. These stations are `pa18-reference.json`'s
+    // `tailplanePlanform` divided by its own root chord and semi-span, so the leading and trailing
+    // edges are where the drawing puts them (`L14`) — not a linear taper, which draws a triangle.
+    // No `taperRatio` and no `tipCornerToTipChord`: a traced planform sets every chord itself.
+    planform: CUB_TAILPLANE_PLANFORM,
   },
   fin: {
-    // The drawn 195-unit fin over the published 0.432 m tailplane span: 0.5120.
-    heightToTailplaneSpan: 0.512,
-    // The published 0.031 m2 over the drawn 0.2144 m root chord: tip/root 0.3073.
-    taperRatio: 0.3073,
-    // Seated on the airframe: the plate starts on the fuselage's own top line and stands the drawn
-    // height above it, so the fin that is drawn is the fin the drawing measured (`L11`).
-    base: 'skin',
-    // The side view's fin is one curved silhouette: a leading edge that springs out of the dorsal
-    // fillet and arcs aft into a rounded top, and a rudder whose trailing edge **rakes forward with
-    // height** — the aft-most point of the whole model is the rudder's trailing edge at its base,
-    // exactly the station the published 1.136 m puts it at, and from there the edge sweeps forward
-    // 96 mm to the fin's rounded top. The rake and its exponent are read off the drawn silhouette
-    // (the last 100 mm of its height follow `rake * v ** 1.5` to within a millimetre); the area the
-    // outline encloses against the declared 0.031 m2 is L12's number.
+    // The traced fin stands 0.1534 m above its own skin over the 0.4567 m tailplane span: 0.3359.
+    // The drawing's fin is a **shallow, wide** surface — its height is 0.65 of its root chord — and
+    // the 0.2212 m the DWG's 0.031 m2 needed was 44 % taller than the one the owner is looking at
+    // (`L13` reported that; `L14` draws his three-view instead of the DWG's area-derived height).
+    heightToTailplaneSpan: 0.33592,
+    // The fin's silhouette, sampled at seventeen heights: the leading edge springs off the skin
+    // 0.2367 m ahead of the tailpost and arcs up, the top is one rounded apex, and the rudder's
+    // trailing edge starts **at** the tailpost — the published 1.136 m — and sweeps forward with
+    // height. Both edges are `pa18-reference.json`'s `finTopLine` over its own root chord, so the
+    // outline drawn is the one measured; the area it encloses is `geometry.verticalTailArea`.
+    // No `taperRatio`: the outline's own top chord is the tip chord.
     outline: {
-      leadingEdgeSweepExponent: 1.2,
-      // 0.26 of the root chord: the aft-most point stays the tailpost's own station (the published
-      // 1.136 m) and the edge sweeps 56 mm forward to the fin's top, which leaves a 10 mm top chord.
-      // More than that and the top chord closes to a knife edge on this fin; the drawn top's own
-      // trailing edge (1.04 m) belongs to a fin 0.15 m tall, and the height the declared 0.031 m²
-      // needs is 0.221 m — the two drawings' disagreement, reported with `geometry.verticalTailArea`
-      // in `L13` and not bent here. The rake costs the drawn outline 11 % of the declared area
-      // (0.0276 m²), which is the direction the drawing itself is smaller in.
-      trailingEdgeRake: { rakeToRootChord: 0.26, exponent: 1.5 },
+      leadingEdge: CUB_FIN_LEADING_EDGE,
+      trailingEdge: CUB_FIN_TRAILING_EDGE,
     },
   },
   elevator: {
-    // A planform whose chord shrinks about its mid-chord has one straight hinge that stays behind
-    // its own leading edge at every station: that mid-chord line. The surface covers the aft half of
-    // every station's chord, which on the 0.1415 m root chord is 0.0708 m — within a millimetre of
-    // the 0.070 m elevator chord the data file carries, and a straight hinge a real elevator hangs
-    // on. The drawing's 42.1 % share is measured on a *different* planform (its chord curves), so it
-    // is not the number this family can honour.
-    hinge: 'midChord',
+    // A constant share of each station's own chord: 0.070 m of the traced 0.1754 m root chord is
+    // 0.399, and the planform's chord shrinks about its mid-chord, so that share traces a hinge
+    // line that is straight to within a few millimetres (`tracedElevatorHingeX`).
+    hinge: 'chordFraction',
     chordToLocalChordMax: 0.5,
   },
   cabin: {
@@ -1576,6 +1685,9 @@ export const CUB_PROFILE: ShapeProfile = {
     // 131 mm cabin) and the belly turns on the same radius into the deck.
     cornerToHalfWidth: 0.5,
     sillToHeight: 0.06,
+    // The greenhouse's front edge sits on the hood (a fiftieth of the rise, so the ring is not
+    // degenerate): the hierarchy the drawing draws, and no step between the cowl and the glazing.
+    frontEdgeShare: 0.02,
   },
   // The drawing draws a shorter spinner than the trainer's half a prop radius: 50 mm of cone, which
   // is where its cowl's full-depth face begins 64 mm behind the tip. A declared shape, not a
@@ -1840,35 +1952,27 @@ export interface PanelPlanform {
  *
  * Two families, and which one a panel belongs to is its own declaration:
  *
- * - **the cornered tip** (no `tipCurveExponent`: the Ranger's wing and tailplane, unchanged) —
+ * - **the cornered tip** (no `planform`: the Ranger's wing and tailplane, unchanged) —
  *   the taper is linear to `panelRoundStart`, where the chord is the published tip chord, and the
  *   last stretch is the **corner**: the leading edge moves aft and the trailing edge forward along
  *   a circular arc, so the tip is squared with softly rounded corners rather than elliptical. That
  *   is what the owner's photographs show (`Reference/Tres cuartos - superior.jpg`), and a corner
  *   radius of `TIP_CORNER_TO_TIP_CHORD` of the tip chord is small enough to read as a radius and
  *   large enough to have vertices.
- * - **the rounded planform** (`tipCurveExponent` declared: the Cub's stabiliser) —
- *   `chord(z) = rootChord * (1 - u) ** exponent` across the whole semi-span, with the leading edge
- *   on its station. The chord falls to **zero at the tip** along a curve whose slope is steep there
- *   and gentle at the root, so the tip rounds off over the last few per cent of the span, the
- *   trailing edge — which is the elevator's trailing edge — is a curve, and a square tip cannot be
- *   drawn from it. The published area and the nominal tip chord stay the numbers the data file
- *   solved (`PanelDimensions.area`); `L10` states what the curve encloses.
+ * - **the sampled planform** (`planform` declared: the Cub's stabiliser) —
+ *   the chord **and** the station of the leading edge are read off the profile's table at every
+ *   station, so the outline the loft draws is the outline that was measured: a Super Cub's
+ *   stabiliser is full-chord inboard and closes on an elliptical tip, with both of its edges
+ *   curving, and no taper ratio plus corner radius can express that (`L14`).
  */
 export function panelPlanformAt(panel: PanelDimensions, absZ: number): PanelPlanform {
-  if (panel.tipCurveExponent !== undefined) {
+  if (panel.planform !== undefined) {
     const semi = panel.span / 2;
     const u = Math.min(Math.max(absZ / semi, 0), 1);
-    // The chord falls from the root along `(1 - u) ** exponent`, on the **leading edge's own
-    // station**: the trailing edge is the curve, which is the family the owner's photograph and
-    // the drawing both show, and it is what keeps the drawn panel's area within 2 % of the
-    // declared one (the nominal taper's `span * (root + tip) / 2`). A planform that curves *both*
-    // edges about the mid-chord was drawn and measured first: it follows the drawing's own
-    // centre-panel-plus-cap shape, but on this root chord it encloses 33 % more than the 0.0402 m²
-    // the data carries, and the surface the physics flies would no longer be the surface drawn.
+    const point = planformPointAt(panel.planform, u);
     return {
-      leadingX: panel.leadingEdgeX,
-      chord: panel.rootChord * (1 - u) ** panel.tipCurveExponent,
+      leadingX: panel.leadingEdgeX - point.leadingShiftToRootChord * panel.rootChord,
+      chord: point.chordToRootChord * panel.rootChord,
     };
   }
   const cornerStart = panelRoundStart(panel);
@@ -1884,6 +1988,61 @@ export function panelPlanformAt(panel: PanelDimensions, absZ: number): PanelPlan
   return { leadingX: panel.leadingEdgeX - inset, chord: panel.tipChord - 2 * inset };
 }
 
+/**
+ * A sampled planform's station at a spanwise fraction, linearly between the table's own points.
+ *
+ * The table's points are the drawing's rows, and the loft is given exactly those stations
+ * (`tailplaneGeometry`), so the outline the silhouette measures is the drawing's own and not a
+ * coarser resampling of it.
+ */
+export function planformPointAt(
+  planform: readonly PanelPlanformPoint[],
+  u: number,
+): PanelPlanformPoint {
+  const first = planform[0];
+  const last = planform[planform.length - 1];
+  if (first === undefined || last === undefined) {
+    throw new Error('planformPointAt: a sampled planform declares no stations');
+  }
+  if (u <= first.u) {
+    return first;
+  }
+  for (let index = 0; index < planform.length - 1; index += 1) {
+    const point = planform[index] as PanelPlanformPoint;
+    const next = planform[index + 1] as PanelPlanformPoint;
+    if (u <= next.u) {
+      const t = next.u === point.u ? 0 : (u - point.u) / (next.u - point.u);
+      return {
+        u,
+        chordToRootChord:
+          point.chordToRootChord + (next.chordToRootChord - point.chordToRootChord) * t,
+        leadingShiftToRootChord:
+          point.leadingShiftToRootChord +
+          (next.leadingShiftToRootChord - point.leadingShiftToRootChord) * t,
+      };
+    }
+  }
+  return last;
+}
+
+/**
+ * The mean chord of a sampled planform, over its root chord: `span * meanChord * rootChord` is the
+ * area the drawn outline encloses, so the root chord a data file's area implies is
+ * `area / span / this` (`L14`).
+ *
+ * Trapezoidal over the table's stations, which is exactly what the loft's piecewise-linear outline
+ * encloses — the same integral the geometry test measures the drawn panel with.
+ */
+export function planformMeanChordRatio(planform: readonly PanelPlanformPoint[]): number {
+  let integral = 0;
+  for (let index = 0; index < planform.length - 1; index += 1) {
+    const point = planform[index] as PanelPlanformPoint;
+    const next = planform[index + 1] as PanelPlanformPoint;
+    integral += ((point.chordToRootChord + next.chordToRootChord) / 2) * (next.u - point.u);
+  }
+  return integral;
+}
+
 /** The chord of a tapered panel at an absolute spanwise station, tip corner included. */
 export function panelChordAt(panel: PanelDimensions, absZ: number): number {
   return panelPlanformAt(panel, absZ).chord;
@@ -1891,17 +2050,18 @@ export function panelChordAt(panel: PanelDimensions, absZ: number): number {
 
 /** The section thickness of a tapered panel at an absolute spanwise station. */
 function panelThicknessAt(panel: PanelDimensions, absZ: number): number {
-  const meanPanelChord = (panel.rootChord + panel.tipChord) / 2;
+  const meanPanelChord =
+    panel.planform === undefined
+      ? (panel.rootChord + panel.tipChord) / 2
+      : panel.area / panel.span;
   return panel.thickness * (panelChordAt(panel, absZ) / meanPanelChord);
 }
 
 /** Where a panel's tip corner begins, in metres from the centreline. */
 function panelRoundStart(panel: PanelDimensions): number {
-  // A rounded planform has no corner to start: its curve runs from the root to the tip, and the
+  // A sampled planform has no corner to start: its curve runs from the root to the tip, and the
   // "round start" the aileron and the elevator bay asked for is the tip itself.
-  return panel.tipCurveExponent === undefined
-    ? panel.span / 2 - panel.tipChord * panel.cornerToTipChord
-    : panel.span / 2;
+  return panel.planform === undefined ? panel.span / 2 - panel.tipChord * panel.cornerToTipChord : panel.span / 2;
 }
 
 /** Every gear number that is a placeable length or radius: the station id is a name, not one. */
@@ -2137,6 +2297,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     corner: cabinCorner,
     sillY: deckSection.top + cabinHeight * profile.cabin.sillToHeight,
     sillToHeight: profile.cabin.sillToHeight,
+    frontEdgeShare: profile.cabin.frontEdgeShare,
     frontX,
     rearX,
     roofRearX,
@@ -2182,9 +2343,28 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   };
 
   const tailplaneMeanChord = geometry.horizontalTailArea / geometry.horizontalTailSpan;
+  const tailplanePlanform = profile.tailplane.planform;
+  // The planform's own mean chord, over its root chord: on a traced planform the root chord is what
+  // `area / span / this` gives, so the panel the loft draws encloses exactly the declared area
+  // (`L14`). The cornered family keeps the nominal taper it has always been solved on.
+  const tailplaneShapeMean =
+    tailplanePlanform === undefined ? undefined : planformMeanChordRatio(tailplanePlanform);
+  const tailplaneTaper = profile.tailplane.taperRatio;
+  if (tailplaneShapeMean === undefined && tailplaneTaper === undefined) {
+    throw new Error(
+      `airframeDimensions: aircraft "${aircraft.name}" declares neither a tailplane taperRatio ` +
+        'nor a traced planform; one of the two is what gives the stabiliser its chord',
+    );
+  }
   const tailplaneRootChord =
-    (2 * tailplaneMeanChord) / (1 + profile.tailplane.taperRatio);
-  const tailplaneTipChord = tailplaneRootChord * profile.tailplane.taperRatio;
+    tailplaneShapeMean === undefined
+      ? (2 * tailplaneMeanChord) / (1 + (tailplaneTaper as number))
+      : tailplaneMeanChord / tailplaneShapeMean;
+  const tailplaneTipChord =
+    tailplaneShapeMean === undefined
+      ? tailplaneRootChord * (tailplaneTaper as number)
+      : tailplaneRootChord *
+        ((tailplanePlanform as readonly PanelPlanformPoint[]).at(-1)?.chordToRootChord ?? 0);
   // The stabiliser's trailing-edge station: the tailpost, or the drawn station on an airframe whose
   // three-view puts it short of the rudder's trailing edge (the Cub, 0.9757 L, carried onto the
   // published length from the top view's own 3.3 %-short scale).
@@ -2196,15 +2376,18 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     span: geometry.horizontalTailSpan,
     rootChord: tailplaneRootChord,
     tipChord: tailplaneTipChord,
-    // The cornered family's radius, and 0 on a rounded planform — which has no corner to round and
+    // The cornered family's radius, and 0 on a sampled planform — which has no corner to round and
     // never reads it, so no number is stored that no builder uses.
     cornerToTipChord: profile.tailplane.tipCornerToTipChord ?? 0,
-    // Only an airframe whose profile declares the rounded planform gets the family at all: the
+    // Only an airframe whose profile declares the traced planform gets the family at all: the
     // Ranger's dimensions keep the key absent, so its planform is byte for byte the one it had.
-    ...(profile.tailplane.tipCurveExponent === undefined
-      ? {}
-      : { tipCurveExponent: profile.tailplane.tipCurveExponent }),
-    area: (geometry.horizontalTailSpan * (tailplaneRootChord + tailplaneTipChord)) / 2,
+    ...(tailplanePlanform === undefined ? {} : { planform: tailplanePlanform }),
+    // The area the drawn outline encloses, station by station: on a traced planform it is the
+    // declared area by construction, and stating it as the shape's own integral is what keeps the
+    // two from drifting apart.
+    area: tailplaneShapeMean === undefined
+      ? (geometry.horizontalTailSpan * (tailplaneRootChord + tailplaneTipChord)) / 2
+      : geometry.horizontalTailSpan * tailplaneRootChord * tailplaneShapeMean,
     thickness: tailplaneMeanChord * TAILPLANE_THICKNESS_TO_CHORD,
     // The trailing edge at the root: the tail tip, or the drawn station the Cub's stabiliser ends on.
     leadingEdgeX: tailplaneTrailingEdgeX + tailplaneRootChord,
@@ -2213,25 +2396,43 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
 
   const finHeight = geometry.horizontalTailSpan * profile.fin.heightToTailplaneSpan;
   const finMeanChord = geometry.verticalTailArea / finHeight;
-  const finRootChord = (2 * finMeanChord) / (1 + profile.fin.taperRatio);
+  const finOutline = profile.fin.outline;
+  // On a traced outline the root chord is what the declared area needs: the outline's own
+  // `∫ (leading - trailing) dv` is the share of it the plate encloses, so `rootChord = area / (height
+  // * that)` — the plate drawn and the area the tail volume divides are then one shape (`L14`).
+  // The trapezium keeps the nominal taper it has always been solved on.
+  const finShapeMean = finOutline === undefined ? undefined : finEdgeMeanChord(finOutline);
+  const finTaper = profile.fin.taperRatio;
+  if (finShapeMean === undefined && finTaper === undefined) {
+    throw new Error(
+      `airframeDimensions: aircraft "${aircraft.name}" declares neither a fin taperRatio nor a ` +
+        'traced outline; one of the two is what gives the fin its chord',
+    );
+  }
+  const finRootChord =
+    finShapeMean === undefined
+      ? (2 * finMeanChord) / (1 + (finTaper as number))
+      : finMeanChord / finShapeMean;
+  const finTipChord = rootTipChord(finOutline, finRootChord, finTaper);
   const fin: FinDimensions = {
     height: finHeight,
     rootChord: finRootChord,
-    tipChord: finRootChord * profile.fin.taperRatio,
-    area: (finHeight * (finRootChord + finRootChord * profile.fin.taperRatio)) / 2,
+    tipChord: finTipChord,
+    area:
+      finShapeMean === undefined
+        ? (finHeight * (finRootChord + finRootChord * (finTaper as number))) / 2
+        : finHeight * finRootChord * finShapeMean,
     thickness: finMeanChord * FIN_THICKNESS_TO_CHORD,
     leadingEdgeX: tailX + finRootChord,
-    // Where the plate starts. `tailCone` is the *bottom* of the tail section, so its lower part is
-    // buried in the hull — the Ranger's mesh, unchanged. `skin` is the fuselage's own top line,
-    // read at the fin's own leading-edge station: the highest point of the base edge, which then
-    // follows the skin aft to the hinge.
-    base: profile.fin.base,
+    // Where the plate starts, which the outline itself decides: a traced outline begins and ends on
+    // the fuselage, so its base is the skin. The trapezium starts at the tail cone's **bottom**, and
+    // its lower part is buried in the hull — the Ranger's mesh, unchanged.
     baseY:
-      profile.fin.base === 'skin'
-        ? fuselageTopAt(frame, tailX + finRootChord)
-        : (fuselageHeight / 2) * (stations[stations.length - 1] as FuselageStation).bottom,
+      finOutline === undefined
+        ? (fuselageHeight / 2) * (stations[stations.length - 1] as FuselageStation).bottom
+        : fuselageTopAt(frame, tailX + finRootChord),
     // Absent on the Ranger: its outline is the trapezium, unchanged.
-    ...(profile.fin.outline === undefined ? {} : { outline: profile.fin.outline }),
+    ...(finOutline === undefined ? {} : { outline: finOutline }),
   };
 
   const propeller: PropellerDimensions = {
@@ -2360,13 +2561,16 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   const tipY = wing.midPlaneY + Math.tan(WING_DIHEDRAL_RAD) * tipZ;
   const tipX = wing.leadingEdgeX - panelChordAt(wing, tipZ) * 0.4;
   const finTopY = fin.baseY + fin.height;
-  // The tail lens sits on the fin's top at its own station, not at the plate's root: on a seated
-  // fin the top edge **follows the skin**, so it is read there; the Ranger's top is horizontal and
-  // its own expression is untouched.
+  // The tail lens sits on the rudder's trailing edge near its top. On a traced outline that edge is
+  // the drawing's own curve, so the lens is read off it at nine tenths of the fin's height — where the
+  // owner's side view draws it — and sits a couple of lens radii inside the surface; the buried
+  // trapezium keeps its own expression and its own position, untouched.
+  const tailLensX =
+    fin.outline === undefined ? tailX + lightRadius : finTrailingEdgeAt(fin, 0.9);
   const tailLensY =
-    fin.base === 'skin'
-      ? fuselageTopAt(frame, tailX + lightRadius) + fin.height
-      : finTopY;
+    fin.outline === undefined
+      ? finTopY
+      : fuselageTopAt(frame, tailLensX) + fin.height * 0.9;
   const navLights: readonly NavLightDimensions[] = [
     { name: 'left', x: tipX, y: tipY, z: -tipZ, radius: lightRadius },
     { name: 'right', x: tipX, y: tipY, z: tipZ, radius: lightRadius },
@@ -2374,7 +2578,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     // and its wire stay with the airframe while the rudder swings.
     {
       name: 'tail',
-      x: tailX + lightRadius,
+      x: tailLensX,
       y: tailLensY - lightRadius * 2.5,
       z: 0,
       radius: lightRadius,
@@ -2818,7 +3022,7 @@ export function tailplaneGeometry(dimensions: AirframeDimensions): BufferGeometr
   const coverage = (absZ: number): number => Math.min(1, fixedChord / panelChordAt(panel, absZ));
 
   const right: PanelStation[] = [];
-  if (panel.tipCurveExponent === undefined) {
+  if (panel.planform === undefined) {
     for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
       const absZ = outer * fraction;
       right.push({ z: absZ, u0: 0, u1: coverage(absZ) });
@@ -2830,12 +3034,12 @@ export function tailplaneGeometry(dimensions: AirframeDimensions): BufferGeometr
       right.push({ z: outer + (semi - outer) * fraction, u0: 0, u1: 1 });
     }
   } else {
-    // A rounded planform is one continuous outline to the tip: there is no corner to step out
-    // of, so the panel carries its full chord at every station and the elevator lies on it the
-    // way the aileron lies on the wing. The stations crowd toward the tip, where the chord's
-    // curve turns hardest and the outline needs the vertices to stay a curve and not a cone.
-    for (const fraction of [0, 0.2, 0.4, 0.55, 0.68, 0.79, 0.87, 0.93, 0.97, 1]) {
-      right.push({ z: semi * fraction, u0: 0, u1: 1 });
+    // A traced planform is one continuous outline to the tip, so the panel carries its full chord at
+    // every station and the elevator lies on it the way the aileron lies on the wing. The stations
+    // **are the profile's own samples** — the drawing's rows — so the outline the silhouette measures
+    // is the drawing's and not a coarser resampling of it (`L14`).
+    for (const point of panel.planform) {
+      right.push({ z: semi * point.u, u0: 0, u1: 1 });
     }
   }
   const left: PanelStation[] = [...right]
@@ -2999,19 +3203,15 @@ export function flapGeometry(dimensions: AirframeDimensions, side: 1 | -1): Hing
 }
 
 /**
- * Where a rounded planform's elevator hinge sits at a spanwise station.
+ * Where a traced planform's elevator hinge sits: one straight line across the tail.
  *
- * One straight line from the root hinge point — the drawn share of the root chord — to the tip's
- * own leading edge, where the chord has closed. A real elevator swings on a straight hinge, and
- * the drawn leading edge is that line at every station, so a deflection cannot open a gap between
- * the surface and the panel behind it.
+ * The hinge is `chordFraction` of the **root** chord forward of its trailing edge — on the Cub's
+ * stabiliser that is 0.070 m of the 0.175 m root chord — and it crosses the tail at one x, which is
+ * what a real elevator swings on. Outboard, where the traced chord has shrunk below that line, the
+ * surface simply takes the whole local chord; the panel's leading edge is then its own forward edge.
  */
-function roundedElevatorHingeX(panel: PanelDimensions): number {
-  // One straight hinge across a planform whose chord shrinks from the leading edge: the root's
-  // **mid-chord** station. It stays behind the leading edge at every station and the surface covers
-  // more than half of each station's chord outboard, the way a tapered elevator's does — 0.0708 m on
-  // the Cub's 0.1415 m root, within a millimetre of the 0.070 m chord the data file carries.
-  return panel.leadingEdgeX - panel.rootChord / 2;
+function tracedElevatorHingeX(panel: PanelDimensions, chordFraction: number): number {
+  return panel.leadingEdgeX - panel.rootChord * (1 - chordFraction);
 }
 
 /** The elevator: one part across the tail, hinged where its profile puts the hinge. */
@@ -3036,20 +3236,19 @@ export function elevatorGeometry(dimensions: AirframeDimensions): HingedGeometry
   // while its trailing edge stays the planform's own: the root's trailing edge *is* the published
   // tail tip, and a millimetre past it (the pride the aileron takes in mid-wing) would make the
   // whole model a millimetre longer than FMS's 1.136 m.
-  const proud = panel.tipCurveExponent !== undefined;
+  const proud = panel.planform !== undefined;
   if (proud) {
-    // The rounded planform's bay: its chord shrinks about the **mid-chord**, so the one straight
-    // hinge that stays behind its own leading edge at every station is that mid-chord line, and the
-    // surface runs from it to the planform's own curved trailing edge out to the tip. The stations
-    // crowd toward the tip for the same reason the panel's do.
-    const midChord = roundedElevatorHingeX(panel);
+    // The traced planform has no bay — its loft is the full chord at every station — so the surface
+    // is laid on it from the one straight hinge line the root's chord fraction puts across the tail,
+    // and the stations crowd toward the tip where the chord closes.
+    const hingeX = tracedElevatorHingeX(panel, dimensions.elevator.chordFraction);
     const right: PanelStation[] = [
       0, 0.15, 0.3, 0.45, 0.6, 0.72, 0.82, 0.9, 0.95, 0.98, 0.995, 1,
     ].map((fraction) => {
       const absZ = semi * fraction;
       const planform = panelPlanformAt(panel, absZ);
       const chord = planform.chord;
-      const u0 = chord > 0 ? (planform.leadingX - midChord) / chord : 1;
+      const u0 = chord > 0 ? (planform.leadingX - hingeX) / chord : 1;
       return { z: absZ, u0: Math.min(Math.max(u0, 0), 1), u1: 1 };
     });
     const mirrored = right
@@ -3057,7 +3256,7 @@ export function elevatorGeometry(dimensions: AirframeDimensions): HingedGeometry
       .map((station) => ({ ...station, z: -station.z }))
       .reverse();
     stations.push(...mirrored, ...right);
-    // The hinge axis is the mid-chord station itself: a line across the tail at one x.
+    // The hinge axis is the straight line across the tail: the constant x the root's share gives.
     hingeAxis = new Vector3(0, 0, 1);
   } else {
     // The elevator stops where the tip starts to round off, like the aileron, so
@@ -3115,10 +3314,9 @@ export function elevatorGeometry(dimensions: AirframeDimensions): HingedGeometry
  * The fin's chord at a height fraction `v` of its height.
  *
  * On a **trapezium** (no `outline`: the Ranger) this is the nominal taper the published area was
- * solved on, and nothing about it has changed. On a **curved outline** it is the chord that is
- * actually drawn — the arced leading edge to the bowed trailing edge at that height — because that
- * is what the plate is extruded from and what a reader measuring the silhouette will find. The
- * nominal taper stays on the dimensions either way: it is the published area's own arithmetic.
+ * solved on, and nothing about it has changed. On a **traced outline** it is the chord actually
+ * drawn — the measured leading edge to the measured trailing edge at that height — because that is
+ * what the plate is extruded from and what a reader measuring the silhouette will find.
  */
 export function finChordAt(fin: FinDimensions, v: number): number {
   if (fin.outline === undefined) {
@@ -3127,54 +3325,113 @@ export function finChordAt(fin: FinDimensions, v: number): number {
   return finLeadingEdgeAt(fin, v) - finTrailingEdgeAt(fin, v);
 }
 
+/** One traced edge's station at a height fraction, linearly between the profile's own samples. */
+function finEdgeAt(edge: readonly FinEdgePoint[], v: number): FinEdgePoint {
+  const first = edge[0];
+  const last = edge[edge.length - 1];
+  if (first === undefined || last === undefined) {
+    throw new Error('finEdgeAt: a traced fin edge declares no samples');
+  }
+  const height = Math.min(Math.max(v, 0), 1);
+  if (height <= first.v) {
+    return first;
+  }
+  for (let index = 0; index < edge.length - 1; index += 1) {
+    const point = edge[index] as FinEdgePoint;
+    const next = edge[index + 1] as FinEdgePoint;
+    if (height <= next.v) {
+      const t = next.v === point.v ? 0 : (height - point.v) / (next.v - point.v);
+      return {
+        v: height,
+        forwardToRootChord:
+          point.forwardToRootChord +
+          (next.forwardToRootChord - point.forwardToRootChord) * t,
+      };
+    }
+  }
+  return last;
+}
+
+/**
+ * The share of the root chord a traced outline encloses: `∫ (leading - trailing) dv`.
+ *
+ * The plate's area is `height * rootChord * this`, so the root chord the declared area implies is
+ * `area / height / this` — which is what makes the drawn fin and the flown fin the same shape
+ * (`L14`). Trapezoidal over the profile's own samples, which is exactly what the two plates' edges
+ * enclose.
+ */
+export function finEdgeMeanChord(outline: FinOutline): number {
+  const heights = [...new Set([...outline.leadingEdge, ...outline.trailingEdge].map((p) => p.v))].sort(
+    (a, b) => a - b,
+  );
+  let integral = 0;
+  for (let index = 0; index < heights.length - 1; index += 1) {
+    const v = heights[index] as number;
+    const next = heights[index + 1] as number;
+    const chordAt = (at: number): number =>
+      finEdgeAt(outline.leadingEdge, at).forwardToRootChord -
+      finEdgeAt(outline.trailingEdge, at).forwardToRootChord;
+    integral += ((chordAt(v) + chordAt(next)) / 2) * (next - v);
+  }
+  return integral;
+}
+
+/** The tip chord: the outline's own top chord when traced, the nominal taper otherwise. */
+function rootTipChord(
+  outline: FinOutline | undefined,
+  rootChord: number,
+  taper: number | undefined,
+): number {
+  if (outline === undefined) {
+    return rootChord * (taper as number);
+  }
+  return (
+    rootChord *
+    (finEdgeAt(outline.leadingEdge, 1).forwardToRootChord -
+      finEdgeAt(outline.trailingEdge, 1).forwardToRootChord)
+  );
+}
+
 /**
  * The fin's leading edge at a height fraction.
  *
- * `Reference/Tres cuartos lateral.jpg` and `Tres cuartos - superior.jpg` show a
- * **swept** leading edge on a squared fin, not the vertical one slice 2 drew. The
- * sweep is exactly the chord the tip loses, which is what keeps the trailing edge —
- * and so the rudder's hinge — a straight vertical line.
+ * On a **trapezium** the edge is swept by exactly the chord the tip loses, which is what keeps the
+ * trailing edge — and so the rudder's hinge — a straight vertical line.
  *
- * A **curved** outline (`FinDimensions.outline`) bends that line: the edge leaves the fuselage
- * with the root's full chord and arcs aft into the tip, which is what the owner's photograph of a
- * Super Cub shows (L10). Same root, same tip, same endpoint of the taper; a curve between them.
+ * A **traced** edge (`FinDimensions.outline`) is the drawing's own curve: measured forward of the
+ * tailpost, sampled from `pa18-reference.json`, and therefore no law at all (`L14`).
  */
 export function finLeadingEdgeAt(fin: FinDimensions, v: number): number {
   if (fin.outline === undefined) {
     return fin.leadingEdgeX - (fin.rootChord - fin.tipChord) * v;
   }
-  const height = Math.min(Math.max(v, 0), 1);
-  return (
-    fin.leadingEdgeX -
-    (fin.rootChord - fin.tipChord) * height ** fin.outline.leadingEdgeSweepExponent
-  );
+  const tailX = fin.leadingEdgeX - fin.rootChord;
+  return tailX + finEdgeAt(fin.outline.leadingEdge, v).forwardToRootChord * fin.rootChord;
 }
 
 /**
  * The fin's trailing edge at a height fraction.
  *
- * On a trapezium this is the published tail tip at every height. Written as "leading edge minus
- * chord" rather than as a constant so the sweep and the taper have to stay in step for it to be
- * vertical.
+ * On a trapezium this is the published tail tip at every height, written as "leading edge minus
+ * chord" so the sweep and the taper have to stay in step for it to be vertical.
  *
- * On a curved outline it **rakes forward**: the edge is the tailpost at the base — so the airframe's
- * aft-most point is still exactly the station the published length puts it at — and sweeps forward
- * with height along `rake * v ** exponent`, which is the curve the owner's three-view draws.
+ * On a **traced** outline it is the rudder's trailing edge: **0** at the base — the tailpost itself,
+ * so the airframe's aft-most point is still exactly the station the published length puts it at — and
+ * sweeping forward with height along the drawing's own curve to the fin's apex.
  */
 export function finTrailingEdgeAt(fin: FinDimensions, v: number): number {
   if (fin.outline === undefined) {
     return finLeadingEdgeAt(fin, v) - finChordAt(fin, v);
   }
-  const rake = fin.rootChord * fin.outline.trailingEdgeRake.rakeToRootChord;
-  const height = Math.min(Math.max(v, 0), 1) ** fin.outline.trailingEdgeRake.exponent;
-  return fin.leadingEdgeX - fin.rootChord + rake * height;
+  const tailX = fin.leadingEdgeX - fin.rootChord;
+  return tailX + finEdgeAt(fin.outline.trailingEdge, v).forwardToRootChord * fin.rootChord;
 }
 
 /**
  * The fin's aft edge, which is the rudder's forward edge: the line the rudder hinges on.
  *
  * On a trapezium it is the constant share of each station's chord the profile declares — a straight
- * raked line, because there the sweep and the taper are one relation. On a curved outline that same
+ * raked line, because there the sweep and the taper are one relation. On a traced outline that same
  * share would itself be a curve, and a rudder cannot hinge on a curve: the hinge is the **straight**
  * line between the root's and the top's hinge points, which is what a real rudder hangs on, so the
  * fin's aft edge and the rudder's front edge are one line and a deflection cannot open a gap.
@@ -3188,16 +3445,10 @@ function finHingeLine(fin: FinDimensions, chordFraction: number, v: number): num
   return root + (top - root) * Math.min(Math.max(v, 0), 1);
 }
 
-/** How many samples a curved fin's leading edge is drawn with, fillet's crest to tip's corner. */
-const FIN_LEADING_EDGE_SAMPLES = 8;
-
-/** How many samples a curved rudder's bowed trailing edge is drawn with. */
-const FIN_TRAILING_EDGE_SAMPLES = 7;
-
-/** How many samples a seated plate's bottom edge is drawn with along the fuselage's top line. */
+/** How many samples a plate's bottom edge is drawn with along the fuselage's top line. */
 const FIN_BASE_SAMPLES = 6;
 
-/** How many samples a seated plate's top edge is drawn with between its two rounded corners. */
+/** How many samples a plate's top chord is drawn with between its two forward/aft ends. */
 const FIN_TOP_SAMPLES = 3;
 
 /** A point on a quarter arc, for the rounded corners and the tip of a plate. */
@@ -3265,10 +3516,10 @@ function plateGeometry(
 /**
  * The rudder's hinge in the fin's own plane, at a height fraction `v`.
  *
- * On a trapezium this is the swept hinge the profile declares; on a curved outline it is the
+ * On a trapezium this is the swept hinge the profile declares; on a traced outline it is the
  * straight line between the root's and the top's hinge points (`finHingeLine`). The `y` is the
- * plate's own height: from `baseY` on the tail-cone base, and from the skin at that station on a
- * seated one — so the two ends of the line are the two points the plate's forward edge passes
+ * plate's own height: from `baseY` on the buried trapezium, and from the skin at that station on a
+ * traced outline — so the two ends of the line are the two points the plate's forward edge passes
  * through, which is what makes a deflection a rotation about the drawn hinge.
  */
 export function finHingeAt(
@@ -3277,12 +3528,12 @@ export function finHingeAt(
 ): { x: number; y: number } {
   const { fin } = dimensions;
   const x = finHingeLine(fin, dimensions.rudder.chordFraction, v);
-  if (fin.base !== 'skin') {
+  if (fin.outline === undefined) {
     return { x, y: fin.baseY + fin.height * v };
   }
-  // The seated hinge: its root on the skin at its own station, its top the same skin plus the
-  // drawn height, and a straight line between them — so both plates' edges start at the skin and
-  // the surface swings about the line it is drawn on.
+  // The traced hinge: its root on the skin at its own station, its top the same skin plus the drawn
+  // height, and a straight line between them — so both plates' edges start at the skin and the
+  // surface swings about the line it is drawn on.
   const fraction = dimensions.rudder.chordFraction;
   const rootX = finHingeLine(fin, fraction, 0);
   const topX = finHingeLine(fin, fraction, 1);
@@ -3292,96 +3543,64 @@ export function finHingeAt(
 }
 
 /**
- * The seated fin's outline: the plate standing on the fuselage's own top line.
+ * The traced fin's outline: the drawing's own silhouette, standing on the skin.
  *
- * The construction is the same shape as the tail-cone family's with one substitution: a point's
- * height is measured **above the skin at its own station** instead of above a straight line at
- * `baseY`. So the bottom edge is the skin itself, the top edge is the skin plus `fin.height`, the
- * leading edge's arc and the tip's corners are the same curves carried onto that base, and the
- * dorsal fillet is the ridge that rises from the spine forward of the leading edge and blends the
- * join. Nothing is sectioned away and nothing is buried: the plate is the visible fin.
+ * Three edges, and every one of them is measured rather than constructed: the bottom is
+ * `fuselageTopAt` between the hinge's foot and the fin's forward-most base point, the upper boundary
+ * is the leading edge sampled from the profile up to the fin's apex, and the aft edge is the hinge
+ * line the rudder hangs on. Nothing is rounded off afterwards — the trace already carries the rounded
+ * top and the curving leading edge, so a corner arc here would cut the shape the drawing gives.
  */
-function seatedFinOutline(
-  dimensions: AirframeDimensions,
-  shape: {
-    readonly leading: number;
-    readonly corner: number;
-    readonly filletRun: number;
-    readonly filletRise: number;
-  },
-): { x: number; y: number }[] {
+function tracedFinOutline(dimensions: AirframeDimensions): { x: number; y: number }[] {
   const { fin } = dimensions;
-  const { leading, corner, filletRun, filletRise } = shape;
-  const baseY = fin.baseY;
+  const outline = fin.outline as FinOutline;
   const skin = (x: number): number => fuselageTopAt(dimensions, x);
-  const hinge = (v: number): { x: number; y: number } => finHingeAt(dimensions, v);
-  /** A point at a height above the skin at its own station. */
-  const seated = (x: number, depth: number): { x: number; y: number } => ({
-    x,
-    y: skin(x) + depth,
-  });
+  const seated = (x: number, depth: number): { x: number; y: number } => ({ x, y: skin(x) + depth });
 
-  const outline: { x: number; y: number }[] = [];
-  // The bottom edge, from the hinge forward along the fuselage's top line. It is sampled, not a
-  // chord: a straight line between two points of a curved deck would lift off it in between.
-  const aft = hinge(0).x;
-  const fore = leading + filletRun;
+  const points: { x: number; y: number }[] = [];
+  // The bottom edge, from the hinge's foot forward along the fuselage's top line.
+  const aft = finHingeAt(dimensions, 0).x;
+  const fore = finLeadingEdgeAt(fin, 0);
   for (let step = 0; step <= FIN_BASE_SAMPLES; step += 1) {
-    outline.push(seated(aft + ((fore - aft) * step) / FIN_BASE_SAMPLES, 0));
+    points.push(seated(aft + ((fore - aft) * step) / FIN_BASE_SAMPLES, 0));
   }
-  // The dorsal fillet: forward along the spine (already on it, at the bottom edge's end), then up
-  // to its crest at the leading edge's own station — where it hands over to the leading edge.
-  const vCrest = Math.min(Math.max(filletRise / fin.height, 0), 1);
-  for (const distance of [0.85, 0.6, 0.35, 0.15, 0]) {
-    const x = distance === 0 ? finLeadingEdgeAt(fin, vCrest) : leading + filletRun * distance;
-    outline.push(seated(x, filletRise * (1 - distance) ** 1.5));
+  // The leading edge, station by station, from the skin to the apex.
+  for (const point of outline.leadingEdge) {
+    if (point.v <= 0) {
+      continue;
+    }
+    points.push(seated(finLeadingEdgeAt(fin, point.v), fin.height * point.v));
   }
-  // The leading edge: the same arc the curved family samples, carried onto the skin.
-  const vTop = 1 - corner / fin.height;
-  for (let step = 1; step <= FIN_LEADING_EDGE_SAMPLES; step += 1) {
-    const v = vCrest + (vTop - vCrest) * (step / FIN_LEADING_EDGE_SAMPLES);
-    outline.push(seated(finLeadingEdgeAt(fin, v), fin.height * v));
-  }
-  // The rounded tip, in the same height-above-skin coordinates as everything else. A corner arc's
-  // centre sits inside the material, so rounding takes the corner off instead of growing a spur.
-  const leadingCornerX = finLeadingEdgeAt(fin, vTop);
-  for (const point of arcPoint(leadingCornerX - corner, fin.height - corner, corner, 0, 90, 3)) {
-    outline.push(seated(point.x, point.y));
-  }
-  // The top edge, between the two rounded corners: the skin plus the height, which is what makes
-  // the drawn depth the same number along the whole fin and draws the shallow aft slope the
-  // fuselage's own top line has under it.
-  const topX = hinge(1).x;
+  // The top edge, from the leading edge's apex to the hinge's: at the drawing's own apex the two
+  // meet, and on a fin whose traced top chord is not zero this is the short edge between them.
+  const topFore = finLeadingEdgeAt(fin, 1);
+  const topAft = finHingeAt(dimensions, 1).x;
   for (let step = 1; step <= FIN_TOP_SAMPLES; step += 1) {
-    const from = leadingCornerX - corner;
-    const to = topX + corner;
-    outline.push(seated(from + ((to - from) * step) / (FIN_TOP_SAMPLES + 1), fin.height));
+    const x = topFore + ((topAft - topFore) * step) / (FIN_TOP_SAMPLES + 1);
+    points.push(seated(x, fin.height));
   }
-  for (const point of arcPoint(topX + corner, fin.height - corner, corner, 90, 180, 3)) {
-    outline.push(seated(point.x, point.y));
-  }
-  // The trailing edge is the rudder's hinge line, down to the skin it stands on, where the outline
-  // closes onto the bottom edge's own first point.
-  outline.push(hinge(0.75));
-  outline.push(hinge(0.5));
-  outline.push(hinge(0.25));
-  return outline;
+  // Down the hinge, which is the rudder's forward edge: the two plates share this line exactly.
+  points.push(finHingeAt(dimensions, 0.75));
+  points.push(finHingeAt(dimensions, 0.5));
+  points.push(finHingeAt(dimensions, 0.25));
+  return points;
 }
 
 /**
  * The fin's outline in the airframe's x-y plane: the plate a fin's silhouette is extruded from.
  *
- * **Where the plate starts is the fin's `base`.** On the tail-cone base (the Ranger's) the bottom
- * edge is the straight line at `baseY`, which is the *bottom* of the tail section, so the lower
- * part of the plate is buried inside the fuselage — the mesh this repository has drawn since the
- * fin existed, and the differential pins it. On the skin base (the Cub's, `L11` of
- * `odd/tasks/pa18-super-cub.md`) the bottom edge follows `fuselageTopAt` from the hinge to the
- * fillet, so **nothing of the plate is drawn through the hull**: the plate stands on the airframe's
- * own top line, the drawn `height` is its depth above that line at every station, and the fillet is
- * the fairing that runs forward from the leading edge along the spine.
+ * **A traced outline is a plate standing on the skin; a trapezium is one buried in the tail cone.**
+ * On the tail-cone base (the Ranger's) the bottom edge is the straight line at `baseY`, which is the
+ * *bottom* of the tail section, so the lower part of the plate is buried inside the fuselage — the
+ * mesh this repository has drawn since the fin existed, and the differential pins it. A traced
+ * outline (the Cub's, `L14`) is the drawing's own silhouette, so its bottom edge follows
+ * `fuselageTopAt` from the hinge forward and **nothing is drawn through the hull**.
  */
 export function finOutline(dimensions: AirframeDimensions): { x: number; y: number }[] {
   const { fin } = dimensions;
+  if (fin.outline !== undefined) {
+    return tracedFinOutline(dimensions);
+  }
   const baseY = fin.baseY;
   const topY = baseY + fin.height;
   const leading = finLeadingEdgeAt(fin, 0);
@@ -3397,10 +3616,6 @@ export function finOutline(dimensions: AirframeDimensions): { x: number; y: numb
     fuselageTopAt(dimensions, leading) + fin.height * DORSAL_FILLET_RISE_TO_FIN_HEIGHT;
   const filletRise = filletTopY - fuselageTopAt(dimensions, leading);
 
-  if (fin.base === 'skin') {
-    return seatedFinOutline(dimensions, { leading, corner, filletRun, filletRise });
-  }
-
   const outline: { x: number; y: number }[] = [];
   // Bottom edge, aft to forward, along the line the tail cone rises above.
   outline.push({ x: hinge(0), y: baseY });
@@ -3415,38 +3630,11 @@ export function finOutline(dimensions: AirframeDimensions): { x: number; y: numb
       y: fuselageTopAt(dimensions, x) + filletRise * (1 - distance) ** 1.5,
     });
   }
-  // Leading edge up, the rounded tip, then the trailing edge back down. A corner
-  // arc's centre sits *inside* the material, so rounding removes the corner
-  // instead of growing a spur forward of the leading edge.
-  if (fin.outline === undefined) {
-    outline.push({ x: leadingTop, y: topY - corner });
-  } else {
-    // The curved leading edge: sampled from the fillet's crest up to the height the tip's corner
-    // arc begins at, so the plate's forward edge *is* the arc the owner's photograph shows rather
-    // than one straight segment chording across it. The last sample and the arc's start point are
-    // the same point, so the edge is continuous.
-    const crestY = filletTopY;
-    const vCrest = Math.min(Math.max((crestY - baseY) / fin.height, 0), 1);
-    const vTop = 1 - corner / fin.height;
-    for (let step = 1; step <= FIN_LEADING_EDGE_SAMPLES; step += 1) {
-      const v = vCrest + (vTop - vCrest) * (step / FIN_LEADING_EDGE_SAMPLES);
-      outline.push({ x: finLeadingEdgeAt(fin, v), y: baseY + fin.height * v });
-    }
-  }
-  const leadingCornerX =
-    fin.outline === undefined
-      ? leadingTop
-      : finLeadingEdgeAt(fin, 1 - corner / fin.height);
-  outline.push(...arcPoint(leadingCornerX - corner, topY - corner, corner, 0, 90, 3));
+  outline.push({ x: leadingTop, y: topY - corner });
+  outline.push(...arcPoint(leadingTop - corner, topY - corner, corner, 0, 90, 3));
   outline.push(...arcPoint(hinge(1) + corner, topY - corner, corner, 90, 180, 3));
-  if (fin.outline === undefined) {
-    outline.push({ x: hinge(0.8), y: baseY + fin.height * 0.8 });
-    outline.push({ x: hinge(0.4), y: baseY + fin.height * 0.4 });
-  } else {
-    // The hinge is a straight line, so two samples between the top and the base are exact.
-    outline.push({ x: hinge(0.66), y: baseY + fin.height * 0.66 });
-    outline.push({ x: hinge(0.33), y: baseY + fin.height * 0.33 });
-  }
+  outline.push({ x: hinge(0.8), y: baseY + fin.height * 0.8 });
+  outline.push({ x: hinge(0.4), y: baseY + fin.height * 0.4 });
   return outline;
 }
 
@@ -3457,11 +3645,13 @@ export function finGeometry(dimensions: AirframeDimensions): BufferGeometry {
 }
 
 /**
- * The rudder: the aft share of the fin, hinged on a raked line and swinging about
- * its own local +y axis.
+ * The rudder: the aft share of the fin, hinged on the straight line its own forward edge is drawn on.
  */
 export function rudderOutline(dimensions: AirframeDimensions): { x: number; y: number }[] {
   const { fin } = dimensions;
+  if (fin.outline !== undefined) {
+    return tracedRudderOutline(dimensions);
+  }
   const fraction = dimensions.rudder.chordFraction;
   const baseY = fin.baseY;
   const topY = baseY + fin.height;
@@ -3472,24 +3662,11 @@ export function rudderOutline(dimensions: AirframeDimensions): { x: number; y: n
   const trailingAt = (v: number): number => finTrailingEdgeAt(fin, v);
   const corner = Math.min((hingeAt(1) - trailingAt(1)) * 0.4, fin.height * 0.12);
 
-  if (fin.base === 'skin') {
-    return seatedRudderOutline(dimensions, { hingeAt, trailingAt, corner });
-  }
-
   const outline: { x: number; y: number }[] = [];
   outline.push({ x: hingeAt(0), y: baseY });
   outline.push({ x: trailingAt(0), y: baseY });
-  if (fin.outline === undefined) {
-    for (const v of [0.33, 0.66]) {
-      outline.push({ x: trailingAt(v), y: baseY + fin.height * v });
-    }
-  } else {
-    // The bowed trailing edge, sampled: one straight edge here would be the box the owner saw.
-    // The sampling stops short of the top, where the corner's own arc closes the outline.
-    for (let step = 1; step < FIN_TRAILING_EDGE_SAMPLES; step += 1) {
-      const v = step / FIN_TRAILING_EDGE_SAMPLES;
-      outline.push({ x: trailingAt(v), y: baseY + fin.height * v });
-    }
+  for (const v of [0.33, 0.66]) {
+    outline.push({ x: trailingAt(v), y: baseY + fin.height * v });
   }
   // Rounded aft-top corner, the top edge, then the rounded hinge-top corner.
   outline.push({ x: trailingAt(1), y: topY - corner });
@@ -3502,67 +3679,45 @@ export function rudderOutline(dimensions: AirframeDimensions): { x: number; y: n
 }
 
 /**
- * The seated rudder's outline: the plate standing on the fuselage's own top line.
+ * The traced rudder's outline: the aft share of the measured silhouette.
  *
- * Its forward edge is the fin's own hinge line — the same two ends, so the two plates meet at the
- * hinge with no gap and no overlap — and its trailing edge is the fin's bowed one, measured above
- * the skin at its own station like every other point of a seated plate. The base is the skin
- * between the hinge and the trailing edge, so the rudder is never half inside the hull either.
+ * Its forward edge is the fin's own hinge line — the same two ends, so the two plates meet there with
+ * no gap and no overlap — its bottom edge is the skin between the hinge's foot and the tailpost, and
+ * its aft edge is the drawing's trailing edge. The top is the outline's own top chord, which on the
+ * owner's three-view closes to nothing: the two plates meet at the fin's apex.
  */
-function seatedRudderOutline(
-  dimensions: AirframeDimensions,
-  shape: {
-    readonly hingeAt: (v: number) => number;
-    readonly trailingAt: (v: number) => number;
-    readonly corner: number;
-  },
-): { x: number; y: number }[] {
+function tracedRudderOutline(dimensions: AirframeDimensions): { x: number; y: number }[] {
   const { fin } = dimensions;
-  const { hingeAt, trailingAt, corner } = shape;
+  const outline = fin.outline as FinOutline;
   const skin = (x: number): number => fuselageTopAt(dimensions, x);
-  /** A point at a height above the skin at its own station. */
-  const seated = (x: number, depth: number): { x: number; y: number } => ({
-    x,
-    y: skin(x) + depth,
-  });
+  const seated = (x: number, depth: number): { x: number; y: number } => ({ x, y: skin(x) + depth });
 
-  const outline: { x: number; y: number }[] = [];
-  outline.push(finHingeAt(dimensions, 0));
-  // The base: the skin from the hinge aft to the trailing edge, sampled along it.
-  const fore = hingeAt(0);
-  const aft = trailingAt(0);
+  const points: { x: number; y: number }[] = [finHingeAt(dimensions, 0)];
+  // The base: the skin from the hinge aft to the tailpost, sampled along it.
+  const fore = finHingeAt(dimensions, 0).x;
+  const aft = finTrailingEdgeAt(fin, 0);
   for (let step = 1; step <= FIN_BASE_SAMPLES; step += 1) {
-    outline.push(seated(fore + ((aft - fore) * step) / FIN_BASE_SAMPLES, 0));
+    points.push(seated(fore + ((aft - fore) * step) / FIN_BASE_SAMPLES, 0));
   }
-  // The bowed trailing edge, in heights above the skin.
-  for (let step = 1; step < FIN_TRAILING_EDGE_SAMPLES; step += 1) {
-    const v = step / FIN_TRAILING_EDGE_SAMPLES;
-    outline.push(seated(trailingAt(v), fin.height * v));
+  // The trailing edge, station by station, from the tailpost up to the apex.
+  for (const point of outline.trailingEdge) {
+    if (point.v <= 0) {
+      continue;
+    }
+    points.push(seated(finTrailingEdgeAt(fin, point.v), fin.height * point.v));
   }
-  // The rounded aft-top corner, the top edge forward, then the rounded hinge-top corner.
-  outline.push(seated(trailingAt(1), fin.height - corner));
-  for (const point of arcPoint(
-    trailingAt(1) + corner,
-    fin.height - corner,
-    corner,
-    180,
-    90,
-    3,
-  )) {
-    outline.push(seated(point.x, point.y));
-  }
+  // The top chord back to the hinge's own top.
+  const topAft = finTrailingEdgeAt(fin, 1);
+  const topFore = finHingeAt(dimensions, 1).x;
   for (let step = 1; step <= FIN_TOP_SAMPLES; step += 1) {
-    const from = trailingAt(1) + corner;
-    const to = hingeAt(1) - corner;
-    outline.push(seated(from + ((to - from) * step) / (FIN_TOP_SAMPLES + 1), fin.height));
+    const x = topAft + ((topFore - topAft) * step) / (FIN_TOP_SAMPLES + 1);
+    points.push(seated(x, fin.height));
   }
-  for (const point of arcPoint(hingeAt(1) - corner, fin.height - corner, corner, 90, 0, 3)) {
-    outline.push(seated(point.x, point.y));
-  }
-  // Down the fin's own hinge line: the same line the fin's aft edge is drawn on.
-  outline.push(finHingeAt(dimensions, 0.66));
-  outline.push(finHingeAt(dimensions, 0.33));
-  return outline;
+  // Down the hinge.
+  points.push(finHingeAt(dimensions, 0.75));
+  points.push(finHingeAt(dimensions, 0.5));
+  points.push(finHingeAt(dimensions, 0.25));
+  return points;
 }
 
 /** The rudder: the plate its outline is extruded from, in its own hinge frame. */
@@ -3576,10 +3731,11 @@ export function rudderGeometry(dimensions: AirframeDimensions): HingedGeometry {
   const base = finHingeAt(dimensions, 0);
   const top = finHingeAt(dimensions, 1);
   const origin = new Vector3(base.x, base.y, 0);
-  // The line the surface swings on: the two ends of its own forward edge, which on a seated base
-  // also carry the rise from the skin at the root to the skin plus the height at the top.
+  // The line the surface swings on: the two ends of its own forward edge. On a traced outline those
+  // two points already carry the rise from the skin at the root to the skin plus the height at the
+  // top, so the axis is the hinge itself; the buried trapezium keeps its own expression, unchanged.
   const axis =
-    fin.base === 'skin'
+    fin.outline !== undefined
       ? new Vector3(top.x - base.x, top.y - base.y, 0)
       : new Vector3(top.x - base.x, fin.height, 0);
   const orientation = new Quaternion().setFromUnitVectors(
@@ -3685,8 +3841,12 @@ function cabinStations(cabin: CabinDimensions): { x: number; top: number; bottom
     return { x, top: bottom + (cabin.roofY - bottom) * riseShare, bottom };
   };
   return [
-    // The windshield's base, one steep run up to the roof.
-    at(cabin.frontX, 0.16),
+    // The windshield's base, one steep run up to the roof. Its front station sits **on the deck**
+    // — a fiftieth of the rise, which is what keeps the ring from being degenerate — because the
+    // greenhouse's base is now the hull's own top line: a 0.16 share here lifted the front edge
+    // 9 mm above the hood and drew the cowl's top line with a step in it, which is the defect `L14`
+    // removes (`PA18`'s hood is the drawing's line to the windshield's base).
+    at(cabin.frontX, cabin.frontEdgeShare),
     { x: cabin.roofFrontX, top: cabin.roofY, bottom: cabinDeckAt(cabin, cabin.roofFrontX) },
     // The flat roof, shorter than the cabin's base.
     { x: cabin.roofRearX, top: cabin.roofY, bottom: cabinDeckAt(cabin, cabin.roofRearX) },
@@ -4779,9 +4939,9 @@ export function panelLinesGeometry(dimensions: AirframeDimensions): BufferGeomet
       dimensions.tailplane,
       false,
       // The tailplane's hinge line, on whichever family its planform belongs to: a share of the
-      // root chord on the squared tail, and on a rounded one the mid-chord share itself — its
-      // hinge is the straight mid-chord line, so the share is constant by construction.
-      dimensions.tailplane.tipCurveExponent === undefined
+      // root chord on the squared tail, and on a traced planform the constant share its hinge is
+      // placed at (`tracedElevatorHingeX`), read per station.
+      dimensions.tailplane.planform === undefined
         ? dimensions.elevator.fixedChord / dimensions.tailplane.rootChord
         : dimensions.elevator.chordFraction,
       0.02,
@@ -4792,8 +4952,8 @@ export function panelLinesGeometry(dimensions: AirframeDimensions): BufferGeomet
   // The rudder's hinge line: a thin bar down the fin's trailing edge.
   const rudderRings: Vector3[][] = [];
   for (const v of [0, 0.25, 0.5, 0.75, 1]) {
-    // The hinge the rudder is drawn with — its two ends are read from the fin's own base, so the
-    // bar lies on the part whether the plate stands on the tail cone or on the skin.
+    // The hinge the rudder is drawn with — its two ends are read from the fin's own outline, so the
+    // bar lies on the part whether the plate is the buried trapezium or the traced silhouette.
     const hinge = finHingeAt(dimensions, v);
     const x = hinge.x;
     const y = hinge.y;

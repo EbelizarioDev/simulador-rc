@@ -1054,34 +1054,24 @@ describe('the wheels an airframe actually has', () => {
 });
 
 /**
- * The tail the owner's drawing measures.
+ * The tail the owner's **three-view** measures.
  *
- * `Reference/Super_Cub.dwg` is an AutoCAD AC1014 drawing of a Super Cub, and it is
- * **not** this airframe: the owner handed it over as a source of proportions
- * ("no es el de FMS directamente pero te puedes basar en el y ajustar las
- * proporciones"). It carries no dimension text at all — one MTEXT, a title block
- * whose SCALE attribute is the placeholder `1:1`, and not one DIMENSION entity —
- * so no number in it may be copied as a millimetre, and every one the `geometry`
- * group takes is a **measured ratio** carried onto FMS's published figures. These
- * tests pin the ratios the drawing actually draws, in drawing units, so the group
- * cannot drift away from them behind a scale factor nobody re-checked; and they
- * pin that the three published figures beside those ratios are still published.
+ * `L14` of `odd/tasks/pa18-super-cub.md` records the ruling this suite pins. Two of the owner's
+ * drawings carry the tail, and they disagree: `Reference/Super_Cub.dwg` — an AutoCAD AC1014
+ * structure-and-parts layout with no dimension text at all (one MTEXT, a title block whose SCALE is
+ * the placeholder `1:1`, not one DIMENSION entity) — measures the stabiliser at 0.432 m of span and
+ * 0.0402 m² of area and the fin at 0.031 m², as a 65 % fill of outlined boxes; and
+ * `Reference/piper_pa_18_super_cub.jpg` is a genuine three-view, traced into
+ * `tools/fit/pa18-reference.json`. **The three-view governs**: it draws the outline, an outline is
+ * what an area is, and a box fill that dimensions nothing does not. So the DWG's three figures are
+ * history, and the numbers below are the traced outlines' own areas carried onto FMS's published
+ * span and length. The three published figures beside them are still published.
  *
- * The drawing's own measures, with the entity handle each was read from:
- *
- * - wing panel: root at `710` (x = 247.00) to the tip outline `85F` (x = 1166.67),
- *   1839.34 units for the two halves; chord 223.96 units from the leading edge
- *   `E6C` (y = 805.80) to the trailing edge `710` (y = 581.84); the rounded tip
- *   starts at x = 1045.09, so the panel's mean chord is 217.61 units (0.2469 m at
- *   the drawing's own scale, against the published 0.2471 m).
- * - tailplane: two mirrored halves `8C1` and `C69`, 233.74 units of span and
- *   125.19 of chord each, 19 148 units² enclosed each.
- * - fin: the side view's fin-and-rudder outline, 189 units of chord over 195 of
- *   height, 24 100 units².
- * - fuselage: the spinner's apex `1D8` (x = 1152.69) to the rudder's trailing edge
- *   `48C` (x = 151.27), 1001.43 units.
+ * The trace's own measures: the top view is scaled by the published span (560.59 px/m) and its
+ * longitudinal stations carried onto the published length by 1.0338 (that view draws the aircraft
+ * 1.0988 m long against 1.136 m); the side view is scaled by the published length (596.83 px/m).
  */
-describe("the tail the owner's Super Cub drawing measures", () => {
+describe("the tail the owner's three-view measures", () => {
   const drawing = () =>
     JSON.parse(TAILDRAGGER_RAW) as {
       geometry: {
@@ -1096,21 +1086,24 @@ describe("the tail the owner's Super Cub drawing measures", () => {
       };
     };
 
-  it('carries the tail at the proportion the drawing draws, not at the Ranger tail volume', () => {
+  it('carries the tail at the proportion the traced outline draws', () => {
     const { geometry } = drawing();
-    // 467.47 units of tailplane span in the drawing's 1839.34 units of wing span.
-    expect(geometry.horizontalTailSpan / geometry.wingspan).toBeCloseTo(467.47 / 1839.34, 4);
-    // 38 296 units² of tailplane in 400 240 units² of wing (1839.34 x 217.61).
-    expect(geometry.horizontalTailArea / geometry.wingArea).toBeCloseTo(38296 / 400240, 4);
+    // The stabiliser spans 2 x 0.22833 m of the top view's 1.700 m: 0.2686 of the span.
+    expect(geometry.horizontalTailSpan / geometry.wingspan).toBeCloseTo(0.268647, 5);
+    // Its planform encloses 0.067998 m² of the 0.420 m² wing, carried onto the published length.
+    expect(geometry.horizontalTailArea / geometry.wingArea).toBeCloseTo(0.067998 / 0.42, 6);
     // ...and the metres that follows from the published 1.700 m span and 0.420 m².
-    expect(geometry.horizontalTailSpan).toBeCloseTo(0.432, 5);
-    expect(geometry.horizontalTailArea).toBeCloseTo(0.0402, 5);
-    expect(geometry.verticalTailArea).toBeCloseTo(0.031, 5);
-    // The span and the area are one planform, not two numbers: their chord is the
-    // drawing's own 125.19 units at its 1.1344 mm per unit, 0.093 m.
+    expect(geometry.horizontalTailSpan).toBeCloseTo(0.4567, 4);
+    expect(geometry.horizontalTailArea).toBeCloseTo(0.067998, 5);
+    expect(geometry.verticalTailArea).toBeCloseTo(0.022344, 5);
+    // The span and the area are one planform, not two numbers: 0.1489 m of mean chord, over the
+    // 0.4567 m span, is the stabiliser's aspect ratio of 3.07 — a number the DWG's box fill put at
+    // 4.65 and the tail lift slope's 3.5 was solved near.
     const tailChord = geometry.horizontalTailArea / geometry.horizontalTailSpan;
-    expect(tailChord).toBeGreaterThan(0.09);
-    expect(tailChord).toBeLessThan(0.096);
+    expect(tailChord).toBeCloseTo(0.1489, 4);
+    expect(geometry.horizontalTailSpan / tailChord).toBeCloseTo(3.07, 2);
+    // The fin's own outline: 0.022344 m² over its 0.1534 m height is a 0.1456 m mean chord.
+    expect(geometry.verticalTailArea / 0.1534).toBeCloseTo(0.1456, 3);
   });
 
   it('keeps the three published figures exactly as FMS publishes them', () => {
@@ -1127,14 +1120,26 @@ describe("the tail the owner's Super Cub drawing measures", () => {
     // and then has to say so, and name what came from where.
     expect(geometry.provenance).toBe('estimated');
     const assumption = geometry.assumption ?? '';
+    // The source that governs, and the one it superseded, both by name.
+    expect(assumption).toMatch(/piper_pa_18_super_cub\.jpg/);
+    expect(assumption).toMatch(/pa18-reference\.json/);
     expect(assumption).toMatch(/Super_Cub\.dwg/);
     expect(assumption).toMatch(/AC1014/);
-    // The two scale factors, by value: the drawing's own and the spanwise one.
-    expect(assumption).toMatch(/1\.1344/);
-    expect(assumption).toMatch(/0\.9242/);
-    // That the drawing is not this airframe, and that it carries no dimensions.
-    expect(assumption).toMatch(/not this airframe|different airframe/i);
+    // The ruling, in the file itself: the three-view governs because the DWG dimensions nothing.
+    expect(assumption).toMatch(/SUPERSEDES/);
     expect(assumption).toMatch(/no dimension/i);
+    // Both drawings' figures, old beside new, so the supersession is auditable rather than claimed.
+    expect(assumption).toMatch(/0\.432/);
+    expect(assumption).toMatch(/0\.0402/);
+    expect(assumption).toMatch(/0\.031/);
+    expect(assumption).toMatch(/0\.4567/);
+    expect(assumption).toMatch(/0\.067998/);
+    expect(assumption).toMatch(/0\.022344/);
+    // The three-view's own calibration, by value: one published figure per view and the carry
+    // between them.
+    expect(assumption).toMatch(/596\.83/);
+    expect(assumption).toMatch(/560\.59/);
+    expect(assumption).toMatch(/1\.0338/);
     // ...and the three published figures it is mixed with.
     expect(assumption).toMatch(/1\.700/);
     expect(assumption).toMatch(/0\.420/);

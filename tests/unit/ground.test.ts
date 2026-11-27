@@ -1315,11 +1315,16 @@ describe('a taildragger on the strip', () => {
     // the tricycle's `nose` id finds no such wheel here and does not turn at all —
     // measured 3.8e-4 rad, which is the residual a steered wheel of the wrong
     // airframe leaves. With the pedal on the tail wheel: half a second of full
-    // pedal at 3 m/s turns the nose 0.487 rad (27.9 deg) to the right and 0.487 to
+    // pedal at 3 m/s turns the nose 0.4813 rad (27.6 deg) to the right and 0.4813 to
     // the left — symmetric, the sign right, and the same order as the Ranger's
-    // 0.43 rad, which is what a right pedal should do on any gear.
-    expect(noseHeading(right.final)).toBeCloseTo(0.487, 2);
-    expect(noseHeading(left.final)).toBeCloseTo(-0.487, 2);
+    // 0.43 rad, which is what a right pedal should do on any gear. The reading moved
+    // from 0.487 when `L14` gave the Cub's tail the areas the owner's three-view's
+    // traced outlines enclose (`odd/tasks/pa18-super-cub.md`): `Cm0` followed the
+    // bigger stabiliser from 0.009948 to 0.015506, the airframe's pitch attitude on
+    // its wheels with it, and the tail wheel's grip turned the nose 1.2 % less. The
+    // pin follows the data, never the other way round.
+    expect(noseHeading(right.final)).toBeCloseTo(0.4813, 2);
+    expect(noseHeading(left.final)).toBeCloseTo(-0.4813, 2);
     expect(noseHeading(straight.final)).toBeCloseTo(0, 5);
 
     // And the brakes are on the mains: full pedal from 3 m/s stops it dead
