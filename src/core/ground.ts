@@ -135,13 +135,17 @@ import { solveInertia } from './rigid-body';
 export const GROUND_PLANE_Z = 0;
 
 /**
- * The three wheels the viewer and the terminal demo iterate: a tricycle's.
+ * The three wheel ids of a tricycle, in the solver's fixed order.
  *
- * The airframe's own list is `wheelIds(aircraft)` in `aircraft.ts`, and that is
- * what the contact solver and every layout-aware caller uses — a taildragger's
- * third wheel is a `tail`, not a `nose`, and its stations are derived from the
- * layout, not from this constant. What survives here is the HUD's own list while
- * it is still wired to the Ranger (odd/tasks/pa18-super-cub.md, T5).
+ * This is not the airframe's list. That is `wheelIds(aircraft)` in `aircraft.ts`,
+ * derived from the gear layout, and it is what the contact solver, the HUD, the
+ * terminal demo and every other layout-aware caller asks — a taildragger's third
+ * wheel is a `tail`, not a `nose`, and its stations come from the layout rather
+ * than from this constant. Nothing under `src/` reads this one any more (the HUD
+ * asked the airframe since odd/tasks/pa18-super-cub.md, T5); what it still names
+ * is the trio the unit tests iterate when they mean the Ranger's three wheels, so
+ * it stays exported for them and for a caller that has already established the
+ * layout is a tricycle.
  */
 export const WHEEL_IDS: readonly WheelId[] = ['mainLeft', 'mainRight', 'nose'];
 

@@ -72,6 +72,7 @@ que el trim no entra todavía.
 | T11 | Tabla de sign-off: `npm run sign-off` imprime, por cada ítem de §7, el número que el modelo predice medido en el momento por el arnés de escenarios, su banda y `PASS`/`MISS`, con `prov.` en las filas de objetivo provisional y 7.8 esperando el modelo de suelo (T6c) | S2, S6 | worker | `—` |
 | T12 | El número de §7.3, medido con la definición del dueño: la vuelta completa son `4.01 s` (`89.7 °/s`) integrando la **tasa de alabeo del cuerpo**, no la actitud, que da `3.28 s` y falla por bloqueo de Euler con la nariz a 83°; la banda `2.8–4.0 s` se deriva de §3 (`90–130 °/s`) y el `5.7 s` y el `3.7 s` se retiran —uno era aritmética sobre la tasa de banco pequeño y el otro la lectura de actitud que se rompe—. `tools/` y `vitest.sign-off.config.ts` entran en el `include` de `tsconfig.json` | S1, S2, S6 | worker | `—` |
 | T13 | El empuje de la hélice sobre la cola y la línea de empuje que no pasa por el CG: la presión dinámica del chorro sale de la teoría de momento axial sobre el empuje que el motor está haciendo en ese instante, la porción inmersa de la cola del diámetro del disco contra la envergadura del estabilizador y su contracción por continuidad, y el brazo del empuje de la estación del motor en `pointMasses`. La rueda de nariz se descarga a **10.4 m/s** con la palanca a tope en vez de 11.6, después de 23.9 m de carrera en vez de 27.4; **no** a los 8.5–9 que predecía el diagnóstico, y la diferencia está medida: media cola dentro del chorro | S1, S2, S6 | worker | `—` |
+| T14 | Read the two replay budgets on the thread that runs the replay (`process.threadCpuUsage()`), not on the whole process — at twelve files in twelve forked workers the process-wide reading counted the worker's own GC threads and reported 2,304–4,741 ms for a replay that costs 467–502 ms alone — **and charge them against a calibration measured on that thread in the same run**: CPU seconds still inflate with contention (the air guard went red at 3,739 ms against 3,000 at load average 8.36, for code nobody had slowed down), so both budgets are now ratios to a fixed arithmetic loop, `3,000 / 248.7 = 12.06` and `18,000 / 248.7 = 72.38` units — the same limits, unmoved. A sibling-thread burn test pins the instrument in both terms of the division. R3-002 closed | S2, S6 | worker | `—` |
 
 Dependencies: T1 → T2 → T3 → T3b → T4 → T5 → T6a → T6b → T7 → T8. T6a va antes de T6b
 porque calibrar escenarios contra un avión mal recortado mide el error de recorte, no el
@@ -1023,3 +1024,116 @@ modelo y lo dijo así:
   cuatro archivos de `src/core` (`aircraft`, `forces`, `simulation`, `trim`), el `slipstream` del
   data file, cinco tests de unidad, cuatro escenarios (`takeoff`, `climb`, `glide`, `landing`),
   `tests/demo.test.ts`, el informe de sign-off y este documento.
+
+**T14 — the two replay budgets are read on the thread that runs the replay**
+(route `worker`; the commit is the parent's, so the row stays at `—`). R3-002 closed where T10
+left it: the guard had the right idea — CPU time, not wall clock — and the wrong scope.
+
+- **The red, with its exact message.** `npx vitest run` on this branch:
+  `tests/unit/replay.test.ts > replays ten minutes of flight in the CPU time its 150,000 steps
+  cost` → `AssertionError: expected 4741.112 to be less than 3000`, while the same file alone
+  read 596 ms. No physics had changed. Vitest 3 runs one file per forked child, so the child
+  that measured this replay also paid for its own V8 GC threads and for a host whose twelve
+  cores were all running someone else's work; `process.cpuUsage()` is per process and could not
+  tell the replay from either.
+- **One instrument, per thread.** `measureCpu(work)` is now the only place either budget reads a
+  clock, and it reads `process.threadCpuUsage()`: the user + system CPU of the thread that calls
+  `replay`, which is where every fixed step runs. Wall clock is asserted nowhere in the file, and
+  the docblocks say so — the suite runs its files in parallel, so elapsed time says more about the
+  other workers than about the simulator. Where the API is missing (Node 23+ has it, the README
+  supports 22.18) it falls back to `process.cpuUsage()`, documented beside the helper as the weaker
+  instrument it is rather than as an equivalent.
+- **The instrument is pinned, RED then GREEN.** `the CPU a replay is charged for › charges the
+  replay for its own thread and not for another thread of the process` starts a worker thread that
+  spins for 400 ms, holds the burn open across the whole reading with a shared flag, and blocks so
+  that the burn lands inside the window and the measuring thread contributes nothing to it. With the
+  process-wide instrument: `AssertionError: expected 490.701 to be less than 200` — the 400 ms burn
+  plus its own overhead. With `process.threadCpuUsage()`: the reading is ~1 ms of replay and the
+  process-wide number beside it still shows the burn, so the test is not vacuous.
+- **Measured.** Three runs of the file **alone**: air **467 / 499 / 502 ms**, taxi **5,739 / 5,983 /
+  5,775 ms**. Six runs of `npx vitest run` with the whole suite beside it in twelve workers: air
+  **1,396–2,136 ms**, taxi **7,798–10,595 ms**. Both budgets unchanged — air **3,000 ms** (1.4x the
+  worst suite reading, 3x M1's second) and grounded **18,000 ms** (1.7x the worst suite reading,
+  3.0x the solo cost). Only the instrument moved; no number was raised to reach green.
+- **The guards still bite, measured in a scratch copy of the tree with the test file untouched.**
+  Twice the work per step (a second pure `step` call per step, trajectory identical): air 838 ms,
+  taxi 11,163 ms, both green — the margins above are real and not decoration. T7's regression
+  (the trim solve back on every `aerodynamicMoment` call): air **4,642 ms, red against 3,000**, taxi
+  9,660 ms. Five times the work per step: taxi **28,120 ms, red against 18,000**, air 2,147 ms —
+  which is the air budget's job, and it does it at a factor five above a 467–502 ms baseline.
+- **The limit that remains, stated rather than papered over.** CPU time discards the run queue, not
+  the frequency: a saturated host retires the same instructions slower. The air replay measured
+  2.9–4.3x its solo CPU with twelve workers beside it and the taxi 1.3–1.8x, which is why both
+  budgets are stated against a measured range instead of an idle-host number, and why the margins
+  are 1.4x and 1.7x rather than the 5x T10 could quote from a quiet host.
+- **Also in this unit, and it is a comment.** `WHEEL_IDS`'s docblock said it was "the HUD's own list
+  while it is still wired to the Ranger (odd/tasks/pa18-super-cub.md, T5)". T5 landed: the HUD, the
+  app's readings and the terminal demo all ask `wheelIds(aircraft)`, and nothing under `src/` reads
+  the constant any more. The docblock now says what it is — the tricycle trio the unit tests iterate
+  — and no executable line in `src/core/ground.ts` changed.
+- **Verification**: `npx tsc --noEmit` clean; `npx vitest run` green three times in a row (33 files,
+  562 tests: 559 passed, 3 skipped) with the host between load average 2.0 and 8.7, and three more
+  runs printing the readings — air **1,596 / 1,579 / 1,396 ms**, taxi **10,595 / 7,798 / 8,368 ms**,
+  all green. The file alone is 9/9 green (7.4–8.9 s of wall clock). The diff touches `tests/unit/replay.test.ts`,
+  one docblock in `src/core/ground.ts` and this document.
+
+**T14, second round — the budgets are charged against a calibration on the same thread**
+(route `worker`; the commit is the parent's, so the row stays at `—`). The previous round left one
+hole: thread CPU removed the process's other threads, not the host's speed. Measured on this host,
+full suite, twelve workers, before this round: green air readings 1,814–2,054 ms and taxi 9,387–9,747
+ms, and one red run at load average **8.36** read air **3,739 ms against 3,000** for a replay nobody
+had slowed down. CPU seconds inflate under contention — a saturated core clocks down and a busy
+hyperthread sibling halves the instructions it retires — so an absolute CPU budget was still, in
+part, measuring the host.
+
+- **The fix is a ratio, taken in the same run on the same thread.** `charge(work)` is now the one
+  place either budget reads a clock: one calibration pass before the work, one after, the two
+  averaged, and the work divided by that. The calibration is `calibrationPass(20_000_000)` — a 32-bit
+  LCG step, one multiply, one modulo and one increment per iteration, state always under 2^53, no
+  array, no object, no property load, nothing allocated. Its output is pinned
+  (`CALIBRATION_SINK = 66_941_813`), so a shortened or elided loop fails a test instead of quietly
+  cheapening the unit, and a one-million-step warm-up runs first so the first bracket does not pay
+  V8's compile.
+- **The thresholds did not move, and the arithmetic is in the docblock.** One pass cost **248.7 ms**
+  on this host — the mean of the ten brackets taken beside the two replays across five solo runs
+  (226.0–272.0 ms) — so air is `3,000 / 248.7 = 12.06` units and the taxi `18,000 / 248.7 = 72.38`
+  units. The constant is a measurement and not a round number on purpose: rounding it up would
+  loosen both budgets. Its ~10 % spread moves the effective limit by far less than the margin.
+- **Measured, file alone.** Five runs of `tests/unit/replay.test.ts` (load average 2.1–2.5): air
+  **446.7 / 435.6 / 548.1 / 514.4 / 663.2 ms → 1.96 / 1.93 / 2.34 / 1.93 / 2.68 units**, taxi
+  **5,449.7 / 6,750.9 / 6,461.7 / 6,525.6 / 7,056.6 ms → 22.9 / 26.0 / 26.3 / 24.0 / 26.2 units**.
+- **Measured, full suite in twelve workers.** Five runs (load average 2.3 → 8.5): air
+  **1,830.5–2,680.8 ms → 2.61–3.83 units**, taxi **6,426.8–8,145.1 ms → 24.0–28.6 units**. The
+  milliseconds moved by 4x with the load and the units did not. The worst air reading taken with the
+  suite beside it used to leave 1.4x of headroom in milliseconds; in units it leaves **3.1x**.
+- **Both guards still bite**, probed in a scratch copy with the per-step work multiplied (extra
+  `step` calls whose results are discarded, trajectory identical, this file untouched): 2x — air
+  **3.67**, taxi **46.6**, both green; 4x — taxi **80.24, red against 72.38**; 6x — taxi 126.4, air
+  9.41; 8x — air 11.83, green; 10x — air **14.36, red against 12.06**, taxi 228.9. A 2x per-step
+  regression is green, and it was green before this round too: the previous entry records air 838 ms
+  and taxi 11,163 ms for a doubled step, both inside 3,000/18,000. That is arithmetic rather than
+  decay — 3,000 ms is about six times the air replay's own work — so nothing short of moving the
+  budget can make a 2x regression trip it, and no round of this has moved it. What the air guard does
+  catch is the regression it was built for: T7's per-step solve reads **4,642 ms → 18.7 units**.
+- **The pin test survives, and gained a term.** It still burns 400 ms on a sibling thread, holds the
+  burn open across the whole reading and asserts the two instruments on either side of it; it now
+  also asserts the charge in the unit the budgets are written in (`< 0.25` of a pass, against a
+  measured 0.007–0.033 with the burner live, where the burn alone is worth ~1.6 passes). Probed in a
+  scratch copy with the whole instrument reading the process again: **red at 0.438 units**, and the
+  absolute check would have passed that same run at `166.86 < 200` — so the new assertion catches a
+  mistake the old one can miss. A calibration read process-wide while the work stays per thread
+  measures 0.052 units and passes, which is why the absolute check stays instead of being replaced
+  by the ratio.
+- **What it does not catch, stated in the test.** A slowdown that hits the calibration and the replay
+  equally divides out. That is acceptable because the calibration is a fixed arithmetic loop and not
+  the model: nothing under `src/` can make it cost more, so a slower step, contact solver or trim
+  solve lands on the replay's side of the division only. Cache pressure still inflates the replay and
+  not the loop — that is the ~1.4x residual in units with twelve workers beside it, and the reason
+  the margins are 3.1x and 2.5x instead of 5x.
+- **Verification**: `npx tsc --noEmit` clean. `npx vitest run` five times in a row, all green (33
+  files, 564 tests: 561 passed, 3 skipped), load average at the start of each run **1.16 / 3.43 /
+  5.11 / 6.23 / 7.24** and at the end **3.43 / 5.11 / 6.23 / 7.24 / 9.16** — the last one above the
+  8.36 that produced the red this round exists for; and twice more after comment-only tidies of the
+  docblocks (load average 4.44 and 4.39, all green). The file alone: 11/11 green, 9.2 s of wall
+  clock. Scratch copies of the tree lived in `/tmp/r3002-*`, outside the worktree, and are named for
+  the parent to remove.
