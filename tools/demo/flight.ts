@@ -28,13 +28,20 @@ import {
   RIGHT,
   angleOfAttack,
   magnitude,
+  quatFromAxisAngle,
   rotateBodyToWorld,
   rotateWorldToBody,
   sub,
   vec3,
   type Vec3,
 } from '../../src/core/frames';
-import { WHEEL_IDS, clearances, restHeight, type WheelId } from '../../src/core/ground';
+import {
+  WHEEL_IDS,
+  clearances,
+  restHeight,
+  restingPitchRad,
+  type WheelId,
+} from '../../src/core/ground';
 import { initialState, step, type FlightState } from '../../src/core/simulation';
 
 const RAW_AIRCRAFT = readFileSync(
@@ -68,9 +75,20 @@ export function windyAir(): Atmosphere {
  */
 export const LIFTOFF_CLEARANCE_M = 0.001;
 
-/** At rest on its wheels, level, at the origin, nose down the strip. */
+/**
+ * At rest on its wheels, at the origin, nose down the strip.
+ *
+ * The attitude is the gear's own rest pose rather than level: a tricycle rests
+ * level, so this is the identity rotation on the Ranger, while a taildragger rests
+ * nose-up on its tail wheel — placed level, that wheel starts below the strip, the
+ * ground solver has a penetration to resolve, and the airframe is kicked off it.
+ * Derived from the stations, so the pose and the height cannot disagree.
+ */
 export function stripState(aircraft: Aircraft): FlightState {
-  return initialState({ position: vec3(0, 0, -restHeight(aircraft)) });
+  return initialState({
+    position: vec3(0, 0, -restHeight(aircraft)),
+    attitude: quatFromAxisAngle(RIGHT, restingPitchRad(aircraft)),
+  });
 }
 
 /** Everything the HUD reads, all of it derived from the state the core returned. */
@@ -123,7 +141,7 @@ export function ceilingAlpha(aircraft: Aircraft): number {
  * through. `stepOnce` is the only place that advances the clock.
  */
 export class DemoFlight {
-  readonly aircraft: Aircraft = AIRCRAFT;
+  readonly aircraft: Aircraft;
 
   state: FlightState;
 
@@ -135,7 +153,14 @@ export class DemoFlight {
 
   private windy: boolean;
 
-  constructor(windOn = false) {
+  /**
+   * The airframe is handed in and defaults to the demo's own. It is a value for
+   * the same reason the flap lever takes it: a flaps-down run needs an airframe
+   * that declares flaps, and `AIRCRAFT` above is the Ranger, which has none. The
+   * owner's selector over both airframes is T5; this is the seam it needs.
+   */
+  constructor(windOn = false, aircraft: Aircraft = AIRCRAFT) {
+    this.aircraft = aircraft;
     this.windy = windOn;
     this.air = windOn ? windyAir() : STILL_AIR;
     this.state = stripState(this.aircraft);

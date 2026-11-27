@@ -1,9 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { dragCoefficient, dynamicPressure } from '../../src/core/aero';
+import {
+  dragCoefficient,
+  dynamicPressure,
+  liftCoefficient,
+} from '../../src/core/aero';
 import {
   deriveAll,
+  pitchSpeed,
   tailSlipstreamFactor,
   thrustAvailableNewtons,
   thrustMoment,
@@ -29,8 +34,18 @@ const RAW = readFileSync(
   'utf8',
 );
 
+/** The second airframe: the one with the flap group (S4, F2). */
+const TAILDRAGGER_RAW = readFileSync(
+  new URL('../../src/data/aircraft/pa18-super-cub-1700.json', import.meta.url),
+  'utf8',
+);
+
 function load(): Aircraft {
   return validateAircraft(JSON.parse(RAW));
+}
+
+function loadFlapped(): Aircraft {
+  return validateAircraft(JSON.parse(TAILDRAGGER_RAW));
 }
 
 /** The same airframe with a different nominal CG, in metres from the leading edge. */
@@ -251,5 +266,104 @@ describe('the zero-lift pitching moment', () => {
     for (const key of ['cm0', 'zeroLiftPitchMoment', 'trimAlphaRad', 'trimSpeedMs']) {
       expect(stored).not.toContain(key);
     }
+  });
+});
+
+/**
+ * A flap position and the level-flight balance (S4, S8).
+ *
+ * The trim point itself stays the airframe's clean one: it is the `Cm0` the
+ * flight model applies on every step, and a flap adds a nose-down moment the
+ * pilot holds rather than a second trim the airframe remembers. What the flap
+ * does change is the balance the trim solve is built on, so this is where a
+ * down-flap is measured: the same speed carries the same weight at a lower angle
+ * of attack, and the two-equation solve still finds a solution.
+ */
+describe('a flap position and the level-flight balance', () => {
+  /** `u CL(alpha) + T sin(alpha) = W`, bisected exactly as the trim solve does. */
+  function liftBalanceAlpha(aircraft: Aircraft, u: number, throttle: number, speedMs: number, flap: number): number {
+    const thrust = thrustAvailableNewtons(aircraft, throttle, speedMs);
+    let low = -aircraft.lift.alphaStall;
+    let high = aircraft.lift.alphaStall;
+    for (let iteration = 0; iteration < 64; iteration += 1) {
+      const middle = 0.5 * (low + high);
+      const normal =
+        u * liftCoefficient(aircraft, middle, flap) +
+        thrust * Math.sin(middle) -
+        weight(aircraft);
+      if (normal > 0) {
+        high = middle;
+      } else {
+        low = middle;
+      }
+    }
+    return 0.5 * (low + high);
+  }
+
+  it('trims level at a lower angle of attack with full flaps at the same speed', () => {
+    const aircraft = loadFlapped();
+    const trim = trimPoint(aircraft);
+    const u = dynamicPressureArea(aircraft, trim.speedMs);
+    const clean = liftBalanceAlpha(aircraft, u, trim.throttle, trim.speedMs, 0);
+    const flapped = liftBalanceAlpha(aircraft, u, trim.throttle, trim.speedMs, 1);
+
+    expect(flapped).toBeLessThan(clean);
+    // Both roots sit inside attached flow, so neither fell off the bracket: the
+    // solution exists at the speed the clean airframe trims at.
+    expect(Math.abs(clean)).toBeLessThan(aircraft.lift.alphaStall);
+    expect(Math.abs(flapped)).toBeLessThan(aircraft.lift.alphaStall);
+    // And the wing at the clean trim angle really is carrying more with the flaps
+    // down, which is why the nose has to come down to hold the same weight.
+    expect(liftCoefficient(aircraft, clean, 1)).toBeGreaterThan(
+      liftCoefficient(aircraft, clean, 0),
+    );
+    // Measured: 3.09 degrees of angle of attack, from the 0.2405 of CL the flaps
+    // add at the clean trim's own lift coefficient.
+    expect(clean - flapped).toBeCloseTo(0.054, 3);
+  });
+
+  it('still has a level-flight solution with full flaps at the cruise throttle', () => {
+    const aircraft = loadFlapped();
+    const throttle = aircraft.thrust.cruiseThrottleFraction;
+    const area = aircraft.geometry.wingArea;
+    const speedAt = (u: number): number =>
+      Math.sqrt((2 * u) / (SEA_LEVEL_DENSITY * area));
+
+    // The path equation with the same normal equation underneath it, both with
+    // the flaps fully down: the solve trim.ts runs, asked a different question.
+    const pathAt = (u: number): number => {
+      const speed = speedAt(u);
+      const thrust = thrustAvailableNewtons(aircraft, throttle, speed);
+      const alpha = liftBalanceAlpha(aircraft, u, throttle, speed, 1);
+      return (
+        thrust * Math.cos(alpha) -
+        u * dragCoefficient(aircraft, liftCoefficient(aircraft, alpha, 1), 1)
+      );
+    };
+
+    let low = weight(aircraft) / aircraft.lift.clMax;
+    let high = 0.5 * SEA_LEVEL_DENSITY * area * pitchSpeed(aircraft) ** 2;
+    expect(pathAt(low) * pathAt(high)).toBeLessThan(0);
+    for (let iteration = 0; iteration < 64; iteration += 1) {
+      const middle = 0.5 * (low + high);
+      if (pathAt(middle) > 0) {
+        low = middle;
+      } else {
+        high = middle;
+      }
+    }
+    const u = 0.5 * (low + high);
+    const speed = speedAt(u);
+    const alpha = liftBalanceAlpha(aircraft, u, throttle, speed, 1);
+
+    // A solution exists, it is inside attached flow, and it is a landing approach:
+    // slower than the 16.1 m/s the clean airframe trims at, above the clean stall
+    // speed, and at a positive angle of attack below the stall.
+    expect(Number.isFinite(speed)).toBe(true);
+    expect(speed).toBeGreaterThan(deriveAll(aircraft).stallSpeed);
+    expect(speed).toBeLessThan(trimPoint(aircraft).speedMs);
+    expect(alpha).toBeGreaterThan(0);
+    expect(alpha).toBeLessThan(aircraft.lift.alphaStall);
+    expect(pathAt(u)).toBeCloseTo(0, 9);
   });
 });

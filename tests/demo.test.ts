@@ -21,9 +21,25 @@
  */
 
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
+
+import {
+  FLAP_SETTINGS,
+  flapDeflectionRad,
+  flapSettingPosition,
+  validateAircraft,
+  type Aircraft,
+} from '../src/core/aircraft';
+import { NEUTRAL_CONTROLS } from '../src/core/forces';
+import { vec3 } from '../src/core/frames';
+import { FIXED_STEP_SECONDS, initialState } from '../src/core/simulation';
+import { DemoFlight } from '../tools/demo/flight';
+import { renderScreen } from '../tools/demo/hud';
+import { KeyParser, Pilot as TerminalPilot } from '../tools/demo/input';
+import { runSmoke as runSmokeScript } from '../tools/demo/smoke';
 
 /** The repository root, which is also the working directory the npm script runs in. */
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -90,6 +106,26 @@ function summaryLines(stdout: string): SummaryLine[] {
 
 const RUN = runSmoke(SMOKE_SECONDS);
 const SUMMARY = summaryLines(RUN.stdout);
+
+/**
+ * The airframe that has the flaps, read the way every other test reads a data
+ * file and put through the same `validateAircraft` the demo uses.
+ */
+const PA18: Aircraft = validateAircraft(
+  JSON.parse(
+    readFileSync(
+      new URL('../src/data/aircraft/pa18-super-cub-1700.json', import.meta.url),
+      'utf8',
+    ),
+  ),
+);
+
+const DEGREES = 180 / Math.PI;
+
+/** The lever positions the PA-18 declares, plus clean, read out of the airframe. */
+function flapStops(aircraft: Aircraft): readonly number[] {
+  return [0, ...FLAP_SETTINGS.map((setting) => flapSettingPosition(aircraft, setting))];
+}
 
 describe('the terminal demo smoke mode', () => {
   it('exits on its own with a clean status and no TTY', () => {
@@ -174,3 +210,168 @@ describe('the terminal demo smoke mode', () => {
     expect(runSmoke(SMOKE_SECONDS).stdout).toBe(RUN.stdout);
   });
 });
+
+/**
+ * The flap lever, from the terminal's keyboard, its HUD and its own scripted
+ * pilot. The airframe is the PA-18 — the one with the flaps — loaded through the
+ * same `validateAircraft` the demo loads the Ranger with.
+ */
+describe('the flap lever in the terminal demo', () => {
+  it('is the F key, and it steps the declared settings in order and wraps', () => {
+    expect(new KeyParser().push('f')).toEqual([{ kind: 'flap' }]);
+    expect(new KeyParser().push('F')).toEqual([{ kind: 'flap' }]);
+
+    const pilot = new TerminalPilot(PA18);
+    const parser = new KeyParser();
+    const stops = flapStops(PA18);
+    const seen: number[] = [pilot.controls().flap ?? 0];
+    for (let press = 0; press < stops.length + 1; press += 1) {
+      for (const action of parser.push('f')) {
+        pilot.apply(action);
+      }
+      seen.push(pilot.controls().flap ?? 0);
+    }
+    // Clean, takeoff, landing, clean, and on to the first setting again: the
+    // file's own order, with no angle typed anywhere in this test.
+    expect(seen).toEqual([...stops, stops[0], stops[1]]);
+    for (const [index, setting] of FLAP_SETTINGS.entries()) {
+      expect(seen[index + 1], setting).toBe(flapSettingPosition(PA18, setting));
+    }
+  });
+
+  it('does nothing at all on an airframe without flaps, and comes back to clean', () => {
+    const terminal = new TerminalPilot();
+    for (let press = 0; press < 3; press += 1) {
+      terminal.apply({ kind: 'flap' });
+    }
+    expect(terminal.controls().flap).toBe(0);
+
+    const flapped = new TerminalPilot(PA18);
+    flapped.apply({ kind: 'flap' });
+    expect(flapped.flap).toBeGreaterThan(0);
+    flapped.centre();
+    expect(flapped.flap).toBe(0);
+    expect(flapped.controls().flap).toBe(0);
+  });
+
+  it('states the setting and its deflection in the HUD, and has no flap line without flaps', () => {
+    const flight = new DemoFlight(false, PA18);
+    const stop = flapSettingPosition(PA18, 'takeoff');
+    flight.controls = { ...NEUTRAL_CONTROLS, flap: stop };
+    const screen = renderScreen(flight, false);
+    const line = screen.split('\n').find((candidate) => candidate.includes('FLAPS'));
+    expect(line, 'the flapped airframe has no FLAPS line').toBeDefined();
+    expect(line as string).toContain('takeoff');
+    // The angle is `asin(throw / c')` off the airframe's own chord and throw.
+    expect(line as string).toContain(
+      `${(flapDeflectionRad(PA18, stop) * DEGREES).toFixed(1)} deg`,
+    );
+    // A cleaner setting next to it, so the line is not one hardcoded string.
+    flight.controls = { ...NEUTRAL_CONTROLS, flap: 0 };
+    expect(screen).not.toBe(renderScreen(flight, false));
+    expect(
+      renderScreen(flight, false)
+        .split('\n')
+        .find((candidate) => candidate.includes('FLAPS')),
+    ).toContain('clean');
+    // The Ranger has no flaps, so it has no flap line rather than a row saying
+    // "clean" forever.
+    expect(renderScreen(new DemoFlight(), false)).not.toContain('FLAPS');
+  });
+
+  it('flies a scripted flap-down run whose wing works less hard for the same speed and climb', () => {
+    const clean = flyLevel(0);
+    const flapped = flyLevel(flapSettingPosition(PA18, 'takeoff'));
+    // The same speed, the same climb — held by the script, not assumed.
+    expect(Math.abs(clean.airspeed - flapped.airspeed)).toBeLessThan(0.15);
+    expect(Math.abs(clean.verticalSpeed - flapped.verticalSpeed)).toBeLessThan(0.3);
+    // And the flapped wing needs measurably less angle of attack to do it.
+    expect(flapped.angleOfAttack).toBeLessThan(clean.angleOfAttack - 1 / DEGREES);
+  });
+
+  it('carries the lever into the smoke report, and refuses one on an airframe without flaps', () => {
+    const flight = new DemoFlight(false, PA18);
+    const clean = smokeText(flight, 4, 0);
+    const flapped = smokeText(new DemoFlight(false, PA18), 4, flapSettingPosition(PA18, 'takeoff'));
+    // t=0 is the state before the first step, so the lever shows up from t=1.
+    expect(summaryLines(clean).find((line) => line.second === 1)?.fields.get('flap')).toBe(
+      '0.00',
+    );
+    expect(summaryLines(flapped).find((line) => line.second === 1)?.fields.get('flap')).toBe(
+      '0.50',
+    );
+    // More drag: two seconds into the same full-throttle ground run the flapped
+    // airframe is slower — the report reads 11.3 m/s against the clean 11.8.
+    const at = (text: string): number =>
+      Number(summaryLines(text).find((line) => line.second === 2)?.fields.get('ias'));
+    expect(at(flapped)).toBeLessThan(at(clean));
+    // A lever nobody can fly is an error, not a silent clean run.
+    expect(() => smokeText(new DemoFlight(), 1, 0.5)).toThrow(/declares no flaps/);
+  });
+});
+
+/**
+ * How hard the level script pulls: `-4 m/s` of vertical speed per unit of
+ * elevator, damped by the pitch rate, and the throttle chasing the airspeed.
+ * Measured through the demo's own `DemoFlight`: with these gains the clean
+ * airframe settles at 14.57 m/s, -0.02 m/s and 1.63 deg of angle of attack, and
+ * the flapped one at 14.51 m/s, -0.11 m/s and -0.04 deg.
+ */
+const LEVEL_SPEED_MS = 14.5;
+const SPEED_GAIN = 0.05;
+const CLIMB_GAIN = 4;
+const PITCH_RATE_DAMPING = 1;
+
+function clamp(value: number, low: number, high: number): number {
+  return Math.min(high, Math.max(low, value));
+}
+
+/**
+ * A scripted pilot that holds a level flight, flown through the demo's own
+ * `DemoFlight` and its fixed 250 Hz step. The script lives on the test side and
+ * not in `smoke.ts` because the demo's shipped smoke script is the Ranger's
+ * takeoff — byte-pinned above — and choosing which airframe the demo flies from
+ * the command line is T5's selector, not this task's.
+ */
+function flyLevel(flap: number, seconds = 16): {
+  readonly airspeed: number;
+  readonly verticalSpeed: number;
+  readonly angleOfAttack: number;
+} {
+  const flight = new DemoFlight(false, PA18);
+  flight.state = initialState({
+    position: vec3(0, 0, -50),
+    velocity: vec3(LEVEL_SPEED_MS, 0, 0),
+    thrust: 9,
+  });
+  let throttle = 0.5;
+  const steps = Math.round(seconds / FIXED_STEP_SECONDS);
+  for (let step = 0; step < steps; step += 1) {
+    const readings = flight.readings();
+    throttle = clamp(
+      throttle + SPEED_GAIN * (LEVEL_SPEED_MS - readings.airspeed) * FIXED_STEP_SECONDS,
+      0,
+      1,
+    );
+    const elevator = clamp(
+      -CLIMB_GAIN * readings.verticalSpeed - PITCH_RATE_DAMPING * flight.state.rates.y,
+      -1,
+      1,
+    );
+    flight.controls = { ...NEUTRAL_CONTROLS, throttle, elevator, flap };
+    flight.stepOnce();
+  }
+  const settled = flight.readings();
+  return {
+    airspeed: settled.airspeed,
+    verticalSpeed: settled.verticalSpeed,
+    angleOfAttack: settled.angleOfAttack,
+  };
+}
+
+/** The smoke report as text, for a run that flies `flap`. */
+function smokeText(flight: DemoFlight, seconds: number, flap: number): string {
+  const lines: string[] = [];
+  runSmokeScript(flight, seconds, (line) => lines.push(line), flap);
+  return lines.join('\n');
+}

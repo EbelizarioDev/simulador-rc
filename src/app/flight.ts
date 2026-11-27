@@ -26,8 +26,8 @@ import aircraftParameters from '../data/aircraft/ranger-v2-1220.json';
 import { STILL_AIR, gustyAir, type Atmosphere } from '../core/atmosphere';
 import { validateAircraft, type Aircraft } from '../core/aircraft';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
-import { vec3, type Vec3 } from '../core/frames';
-import { restHeight } from '../core/ground';
+import { RIGHT, quatFromAxisAngle, vec3, type Vec3 } from '../core/frames';
+import { restHeight, restingPitchRad } from '../core/ground';
 import { initialState, step, type FlightState } from '../core/simulation';
 import { readingsFrom, type Readings } from './readings';
 
@@ -52,9 +52,20 @@ export function windyAir(): Atmosphere {
   return gustyAir({ seed: WIND_SEED, mean: WIND_MEAN, turbulence: WIND_TURBULENCE });
 }
 
-/** At rest on its wheels, level, at the origin, nose down the strip. */
+/**
+ * At rest on its wheels, at the origin, nose down the strip.
+ *
+ * The attitude is the gear's own rest pose rather than level: a tricycle rests
+ * level and this is the identity rotation on the Ranger, while a taildragger rests
+ * nose-up on its tail wheel and placed level would start with that wheel below the
+ * strip — the ground solver then has a penetration to resolve and the airframe is
+ * kicked off it. Derived from the stations, so the two cannot disagree.
+ */
 export function stripState(aircraft: Aircraft): FlightState {
-  return initialState({ position: vec3(0, 0, -restHeight(aircraft)) });
+  return initialState({
+    position: vec3(0, 0, -restHeight(aircraft)),
+    attitude: quatFromAxisAngle(RIGHT, restingPitchRad(aircraft)),
+  });
 }
 
 /** One viewer flight: the core's state, the stick it is handed, and the air. */

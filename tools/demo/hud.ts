@@ -22,6 +22,14 @@ import {
   type Readings,
 } from './flight';
 import { KEY_LEGEND_LINE } from './input';
+import {
+  FLAP_SETTINGS,
+  flapDeflectionRad,
+  flapPosition,
+  flapSettingPosition,
+  hasFlaps,
+  type Aircraft,
+} from '../../src/core/aircraft';
 import { magnitude } from '../../src/core/frames';
 
 const DEGREES = 180 / Math.PI;
@@ -50,6 +58,28 @@ function signed(value: number, digits: number, width: number): string {
   const rounded = Number(value.toFixed(digits));
   const text = rounded.toFixed(digits);
   return (rounded >= 0 ? `+${text}` : text).padStart(width, ' ');
+}
+
+/**
+ * The name of the setting the lever is in: `clean` at 0, and each declared setting
+ * under the name the data file gave it, at its own stop. A lever held between two
+ * stops is not a setting the airframe declares, so it says where it is instead of
+ * rounding to the nearest one and reporting a stop nobody selected.
+ *
+ * `src/app/hud.ts` carries the same rule for the overlay, for the reason
+ * `src/app/readings.ts` is a second copy of this file's reader: the browser bundle
+ * cannot import a file that reads the data with `node:fs`.
+ */
+export function flapSettingName(aircraft: Aircraft, lever: number): string {
+  if (lever === 0) {
+    return 'clean';
+  }
+  for (const setting of FLAP_SETTINGS) {
+    if (lever === flapSettingPosition(aircraft, setting)) {
+      return setting;
+    }
+  }
+  return `lever ${lever.toFixed(2)}`;
 }
 
 /** A compass heading: three digits, 000 at north. */
@@ -179,6 +209,16 @@ export function renderScreen(flight: DemoFlight, windOn: boolean): string {
     )}   BRK ${readings.brakes > 0.001 ? `on ${fixed(readings.brakes * 100, 0, 3)}%` : 'off'}`,
   );
   lines.push(`  GEAR  ${gearState(readings)}   THRUST ${fixed(readings.thrust, 1, 5)} N`);
+  if (hasFlaps(flight.aircraft)) {
+    // Only an airframe that declares flaps gets this line: a FLAPS row reading
+    // `clean` forever would be a lie about an aircraft that has none.
+    const lever = flapPosition(flight.aircraft, readings.controls.flap ?? 0);
+    lines.push(
+      `  FLAPS ${flapSettingName(flight.aircraft, lever).padEnd(8)}${
+        fixed(degrees(flapDeflectionRad(flight.aircraft, lever)), 1, 5)
+      } deg`,
+    );
+  }
   lines.push(windLine(readings, windOn));
   lines.push(` ${'-'.repeat(76)}`);
   lines.push(

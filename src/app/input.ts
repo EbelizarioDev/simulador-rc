@@ -20,6 +20,13 @@
  *   while the key is held — the travel per second the terminal's auto-repeat gives
  *   — driven by the caller's fixed step, not by a timer of its own. Release and the
  *   lever stays where it is. The brake toggle keeps its ramp too.
+ * - The **flap lever** is a ratchet, not a ramp: `F` steps it from clean to the
+ *   next setting the airframe declares, and past its longest setting back to
+ *   clean. The stops are read off the airframe (`flapStops`), never typed here, so
+ *   an airframe that declares no flaps has one stop and `F` cannot move it. A
+ *   repeat of a key that is still down is the same press — the browser drops
+ *   `event.repeat` already, and the pilot drops it too, because a lever that
+ *   walked two settings on a stutter would be a lever nobody could aim.
  *
  * The DOM handler is expected to drop `event.repeat` events: the lever's ramp
  * already covers the hold, and counting the repeats as well would double it.
@@ -35,7 +42,9 @@
  * of its own is holding: the sticks must be able to dictate where each surface is.
  */
 
+import { FLAP_SETTINGS, flapSettingPosition, hasFlaps, type Aircraft } from '../core/aircraft';
 import type { ControlInputs } from '../core/forces';
+import { AIRCRAFT } from './flight';
 
 /** How far one press moves the throttle lever. */
 export const THROTTLE_NOTCH = 0.05;
@@ -52,6 +61,38 @@ export const REPEAT_PER_SECOND = 20;
 
 /** The key that cycles the camera. It is a view control, not a channel. */
 export const CAMERA_KEY = 'KeyC';
+
+/**
+ * How close two lever positions have to be to be the same stop. The stops are
+ * computed from the same airframe data every time, so this is a guard against a
+ * caller's own arithmetic, not a tolerance in the flight model.
+ */
+const LEVER_EPSILON = 1e-9;
+
+/**
+ * The flap lever's stops: clean, then every setting the airframe declares, in the
+ * order its group lists them. The last one is the airframe's longest throw by
+ * construction, because `maxFlapDeflectionMm` is derived from those same settings.
+ *
+ * An airframe that declares no flaps has **one** stop, clean, so `F` cannot move
+ * a surface it does not carry. The list is read off the airframe and never typed
+ * here: a hardcoded angle would let the key select a setting no file declared.
+ */
+export function flapStops(aircraft: Aircraft): readonly number[] {
+  if (!hasFlaps(aircraft)) {
+    return [0];
+  }
+  return [
+    0,
+    ...FLAP_SETTINGS.map((setting) => flapSettingPosition(aircraft, setting)),
+  ];
+}
+
+/** The stop the next press reaches: the next one up the lever, or clean again. */
+export function nextFlapStop(stops: readonly number[], lever: number): number {
+  const next = stops.find((stop) => stop > lever + LEVER_EPSILON);
+  return next === undefined ? 0 : next;
+}
 
 /**
  * Which way the elevator keys move the stick, in the core's signs. `UP` is the
@@ -71,6 +112,7 @@ export type StickAxis = (typeof STICK_AXES)[number];
 export type KeyAction =
   | { readonly kind: 'throttle'; readonly delta: number }
   | { readonly kind: 'stick'; readonly axis: StickAxis; readonly position: number }
+  | { readonly kind: 'flap' }
   | { readonly kind: 'brakes' }
   | { readonly kind: 'wind' }
   | { readonly kind: 'reset' };
@@ -81,12 +123,14 @@ export type KeyAction =
  * the throttle keys carry a **delta**, because the lever keeps the terminal's
  * notches. `ArrowUp` is the elevator stick forward, so it is `-1` and the nose goes
  * down; `ArrowRight` rolls right and `D` is the right pedal, the core's own signs.
+ * `F` carries no position at all, because one press is one ratchet stop.
  */
 export const KEY_ACTIONS: Readonly<Record<string, KeyAction>> = {
   KeyW: { kind: 'throttle', delta: THROTTLE_NOTCH },
   KeyS: { kind: 'throttle', delta: -THROTTLE_NOTCH },
   KeyA: { kind: 'stick', axis: 'rudder', position: -1 },
   KeyD: { kind: 'stick', axis: 'rudder', position: 1 },
+  KeyF: { kind: 'flap' },
   KeyB: { kind: 'brakes' },
   KeyG: { kind: 'wind' },
   KeyR: { kind: 'reset' },
@@ -113,11 +157,12 @@ function stickAction(code: string): Extract<KeyAction, { kind: 'stick' }> | unde
 }
 
 /**
- * The pilot: four control positions, plus the brake pedal and the two toggles.
+ * The pilot: five control positions, plus the brake pedal and the two toggles.
  *
  * The stick fields are the positions the core is handed, merged from the two
  * sources that can move them: the keyboard's discrete keys while one is down, and
- * an absolute device's own position otherwise.
+ * an absolute device's own position otherwise. The flap lever is the fifth: a
+ * ratchet the pilot steps, not a spring.
  */
 export class Pilot {
   throttle = 0;
@@ -128,6 +173,8 @@ export class Pilot {
 
   rudder = 0;
 
+  flap = 0;
+
   brakes = 0;
 
   windOn = false;
@@ -135,6 +182,12 @@ export class Pilot {
   resetRequested = false;
 
   private brakeTarget = 0;
+
+  /** The stops the flap lever ratchets through, read off the airframe once. */
+  private readonly flapStops: readonly number[];
+
+  /** The flap key held down, if any: a repeat of it is the same press. */
+  private flapKeyHeld: string | undefined;
 
   /** The throttle keys held down. The lever ramps while one of them is. */
   private readonly throttleKeys = new Set<string>();
@@ -151,6 +204,15 @@ export class Pilot {
     aileron: 0,
     rudder: 0,
   };
+
+  /**
+   * The airframe whose flaps this lever moves. The default is the viewer's own
+   * airframe, so a caller that builds a `Pilot` without naming one gets exactly
+   * the keys the terminal demo has on the Ranger.
+   */
+  constructor(aircraft: Aircraft = AIRCRAFT) {
+    this.flapStops = flapStops(aircraft);
+  }
 
   /** A key went down: a stick to full travel, the throttle lever one notch on. */
   press(code: string): void {
@@ -169,6 +231,15 @@ export class Pilot {
         this.apply(action);
         this.throttleKeys.add(code);
         return;
+      case 'flap':
+        // One press, one stop. A key that is still down is the same press, so a
+        // repeat cannot walk the lever past a setting.
+        if (this.flapKeyHeld === code) {
+          return;
+        }
+        this.flapKeyHeld = code;
+        this.apply(action);
+        return;
       default:
         this.apply(action);
     }
@@ -177,6 +248,9 @@ export class Pilot {
   /** A key came up: a stick springs back to centre, the lever stays put. */
   release(code: string): void {
     this.throttleKeys.delete(code);
+    if (this.flapKeyHeld === code) {
+      this.flapKeyHeld = undefined;
+    }
     const action = KEY_ACTIONS[code];
     if (action === undefined || action.kind !== 'stick') {
       return;
@@ -200,11 +274,14 @@ export class Pilot {
     this.settleStick(axis);
   }
 
-  /** Apply a lever, brake or switch action. The stick keys own their channels. */
+  /** Apply a lever, flap, brake or switch action. The stick keys own their channels. */
   apply(action: Exclude<KeyAction, { kind: 'stick' }>): void {
     switch (action.kind) {
       case 'throttle':
         this.throttle = lever(this.throttle + action.delta);
+        return;
+      case 'flap':
+        this.flap = nextFlapStop(this.flapStops, this.flap);
         return;
       case 'brakes':
         this.brakeTarget = this.brakeTarget > 0 ? 0 : 1;
@@ -245,22 +322,25 @@ export class Pilot {
     return this.brakeTarget > 0;
   }
 
-  /** The four channels the core is handed. */
+  /** The four channels and the flap lever the core is handed. */
   controls(): ControlInputs {
     return {
       throttle: this.throttle,
       elevator: this.elevator,
       aileron: this.aileron,
       rudder: this.rudder,
+      flap: this.flap,
     };
   }
 
-  /** Sticks centred, throttle closed, brake released, every key let go. */
+  /** Sticks centred, throttle closed, flaps up, brake released, every key let go. */
   centre(): void {
     this.throttle = 0;
     this.brakes = 0;
     this.brakeTarget = 0;
     this.resetRequested = false;
+    this.flap = 0;
+    this.flapKeyHeld = undefined;
     for (const axis of STICK_AXES) {
       this.absolute[axis] = 0;
       this[axis] = 0;

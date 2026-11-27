@@ -9,19 +9,73 @@
  * being a feeling.
  */
 
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import { STILL_AIR } from '../../src/core/atmosphere';
+import {
+  FLAP_SETTINGS,
+  flapDeflectionRad,
+  flapSettingPosition,
+  validateAircraft,
+  type Aircraft,
+} from '../../src/core/aircraft';
 import { NEUTRAL_CONTROLS } from '../../src/core/forces';
 import { rotateBodyToWorld, vec3 } from '../../src/core/frames';
 import { contactOffsets } from '../../src/core/ground';
 import { initialState } from '../../src/core/simulation';
-import { AIRCRAFT, stripState, windyAir } from '../../src/app/flight';
+import { AIRCRAFT, AppFlight, stripState, windyAir } from '../../src/app/flight';
 import { hudRows, type HudRow } from '../../src/app/hud';
+import { Pilot } from '../../src/app/input';
 import { ceilingAlpha, readingsFrom, type Readings } from '../../src/app/readings';
+
+/** The airframe that has the flaps, read through the loader the app itself uses. */
+const PA18: Aircraft = validateAircraft(
+  JSON.parse(
+    readFileSync(
+      new URL('../../src/data/aircraft/pa18-super-cub-1700.json', import.meta.url),
+      'utf8',
+    ),
+  ),
+);
+
+const DEGREES = 180 / Math.PI;
+
+/**
+ * `clean` and every stop the PA-18's own `settingsMm` names, read out of the
+ * airframe rather than written here: no angle is hardcoded in this test.
+ */
+function flapStops(aircraft: Aircraft): readonly (readonly [string, number])[] {
+  return [
+    ['clean', 0],
+    ...FLAP_SETTINGS.map(
+      (setting) => [setting, flapSettingPosition(aircraft, setting)] as const,
+    ),
+  ];
+}
 
 function parked(air = STILL_AIR): Readings {
   return readingsFrom(AIRCRAFT, stripState(AIRCRAFT), NEUTRAL_CONTROLS, 0, air);
+}
+
+/**
+ * The HUD lines of any airframe, parked, with the lever set where a pilot put it.
+ * The airframe is handed to `hudRows` because a row says which setting the lever
+ * is in, and only the airframe knows what its settings are called.
+ */
+function rowsAt(aircraft: Aircraft, flap: number): readonly HudRow[] {
+  return hudRows(
+    readingsFrom(
+      aircraft,
+      stripState(aircraft),
+      { ...NEUTRAL_CONTROLS, flap },
+      0,
+      STILL_AIR,
+    ),
+    'chase',
+    aircraft,
+  );
 }
 
 function flying(velocity = vec3(12, 0, -1.5)): Readings {
@@ -174,5 +228,114 @@ describe('the HUD', () => {
     expect(row(rows, 'Heading').value).toMatch(/^0\d\d\u00b0$/);
     expect(row(rows, 'Vertical speed').value).toContain('-');
     expect(row(rows, 'Altitude').value).toContain('m');
+  });
+
+  it('has no flap row at all on an airframe that declares no flaps', () => {
+    // A row that said `clean` forever would be a lie about an airframe that has no
+    // flaps, so the Ranger gets no row rather than a placeholder one.
+    const rows = hudRows(parked(), 'chase');
+    expect(rows.some((candidate) => /flap/i.test(candidate.label))).toBe(false);
+    expect(rows.some((candidate) => /flap/i.test(candidate.value))).toBe(false);
+  });
+
+  it('gives an airframe with flaps a flap row, beside the other control surfaces', () => {
+    const rows = rowsAt(PA18, 0);
+    const flap = row(rows, 'Flaps');
+    // Label style is the panel's, and the row sits with `Sticks` and `Throttle`:
+    // one capitalised word, right after the surfaces it belongs to.
+    expect(flap.label).toBe('Flaps');
+    expect(rows.findIndex((candidate) => candidate.label === 'Flaps')).toBe(
+      rows.findIndex((candidate) => candidate.label === 'Sticks') + 1,
+    );
+  });
+
+  it('names the flap setting, not the lever, and states its deflection in degrees', () => {
+    for (const [name, stop] of flapStops(PA18)) {
+      const value = row(rowsAt(PA18, stop), 'Flaps').value;
+      expect(value, name).toContain(name);
+      // The angle is the airframe's own: `asin(throw / c')`, through the core.
+      const degrees = flapDeflectionRad(PA18, stop) * DEGREES;
+      expect(value, name).toContain(`${degrees.toFixed(1)}\u00b0`);
+      // And never the other stop's name: `clean` must not read like `landing`.
+      for (const [other, otherStop] of flapStops(PA18)) {
+        if (other !== name && otherStop !== stop) {
+          expect(value, `${name} reads as ${other}`).not.toContain(other);
+        }
+      }
+    }
+    // The declared stops really are two readings, not one label twice.
+    expect(flapDeflectionRad(PA18, flapSettingPosition(PA18, 'takeoff'))).toBeLessThan(
+      flapDeflectionRad(PA18, flapSettingPosition(PA18, 'landing')),
+    );
+  });
+});
+
+/**
+ * The flap lever, from the keyboard: `F` is the one key that moves it, it walks
+ * the airframe's own declared settings and nothing else, and a press steps it
+ * once even if the browser repeats the key.
+ */
+describe('the flap lever on the keyboard', () => {
+  it('steps clean, then every declared setting, then clean again', () => {
+    const pilot = new Pilot(PA18);
+    const stops = flapStops(PA18).map(([, stop]) => stop);
+    const seen = [pilot.flap];
+    for (let press = 0; press < stops.length + 1; press += 1) {
+      pilot.press('KeyF');
+      pilot.release('KeyF');
+      seen.push(pilot.flap);
+    }
+    // Wrapped: one full cycle returns to clean and on to the first setting.
+    expect(seen).toEqual([...stops, stops[0], stops[1]]);
+    expect(stops[1]).toBe(flapSettingPosition(PA18, 'takeoff'));
+    expect(stops[2]).toBe(flapSettingPosition(PA18, 'landing'));
+  });
+
+  it('does not skip a setting while the key repeats, and steps once per press', () => {
+    const pilot = new Pilot(PA18);
+    // A held key: the browser's `keydown` repeats, `src/app/main.ts` drops
+    // `event.repeat`, and the pilot treats a still-held key as the same press.
+    pilot.press('KeyF');
+    pilot.press('KeyF');
+    pilot.press('KeyF');
+    expect(pilot.flap).toBe(flapSettingPosition(PA18, 'takeoff'));
+    pilot.release('KeyF');
+    pilot.press('KeyF');
+    expect(pilot.flap).toBe(flapSettingPosition(PA18, 'landing'));
+  });
+
+  it('leaves the lever on the control input the core is handed', () => {
+    const pilot = new Pilot(PA18);
+    pilot.press('KeyF');
+    expect(pilot.controls().flap).toBe(flapSettingPosition(PA18, 'takeoff'));
+    // Not read back out of the renderer or the HUD: it is the pilot's own state.
+    expect(pilot.controls().flap).toBe(pilot.flap);
+  });
+
+  it('does nothing at all on an airframe without flaps', () => {
+    const pilot = new Pilot();
+    expect(pilot.flap).toBe(0);
+    for (let press = 0; press < 3; press += 1) {
+      pilot.press('KeyF');
+      pilot.release('KeyF');
+    }
+    expect(pilot.flap).toBe(0);
+    expect(pilot.controls().flap).toBe(0);
+  });
+
+  it('puts the lever back to clean on a reset, with the stick', () => {
+    const pilot = new Pilot(PA18);
+    pilot.press('ArrowRight');
+    pilot.press('KeyF');
+    pilot.release('KeyF');
+    expect(pilot.flap).toBeGreaterThan(0);
+    pilot.centre();
+    expect(pilot.flap).toBe(0);
+    expect(pilot.controls().flap).toBe(0);
+    expect(pilot.aileron).toBe(0);
+    // And the reset the viewer runs puts the flight itself back to clean.
+    const flight = new AppFlight();
+    flight.reset();
+    expect(flight.controls.flap).toBe(0);
   });
 });

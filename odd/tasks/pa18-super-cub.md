@@ -43,10 +43,12 @@ attitude all have to be re-derived from signed stations (`src/core/ground.ts`), 
 **S4 — This aircraft has flaps: a control channel the Ranger does not have.**
 > Published: "functional flaps".
 
-Consequence: a fourth control channel with its own throws and chord, its own deflection, a flap position on
-the pilot's inputs, and a flap lift increment in `lift`. `ControlChannel` in `src/core/aircraft.ts` is
-`'aileron' | 'elevator' | 'rudder'`, so the channel does not exist in the core yet: the data records it and
-the core change is T3, not a second number hidden in `aileron`.
+Consequence: a control channel of its own — an **optional** one, shaped by S8 — with its own throws and
+chord, its own deflection, a flap position on the pilot's inputs, and its increments in lift, drag and
+pitching moment. `ControlChannel` in `src/core/aircraft.ts` was `'aileron' | 'elevator' | 'rudder'` and
+stays the three moving surfaces, so the flap channel does not live in it: the data records it under
+`control.flaps` and the core change is T3 (restated by S8), not a second number hidden in `aileron` and
+not a fourth required channel the Ranger would have to fake.
 
 **S5 — The mesh is built from the owner's three-view, when it arrives.**
 > "¿Necesitas que te busque algunos planos para el también?"
@@ -72,13 +74,46 @@ data file's own `assumption`, in this document (F1–F3, log L2) and in the task
 being smuggled in as a negative distance in a field whose name says the opposite, or as an extra key nobody
 reads. A missing or extra field is deliberate and named.
 
+**S8 — Flaps are an optional capability the core reads, never a fourth mandatory channel, and the Ranger
+keeps none.**
+> L4: the owner chose the option the interface offered, labelled `Canal de flaps en el core (F2)`.
+
+Consequence: `control.flaps` is a **typed, optional group** — the flap's chord `c'`, the fraction `f` of each
+semi-span it covers, and the throw of every setting the model exposes (`takeoff`, `landing`) — and its
+maximum deflection is the longest of those settings, derived and never stored a second time. `ControlChannel`
+stays `'aileron' | 'elevator' | 'rudder'`: the Ranger has no flaps, and a **required** fourth channel would
+force its data file to declare a surface the airframe does not have, which is precisely the promise S2 and
+S7 make about not bending a field into a lie. An airframe without the group has no flaps, and every accessor
+reads a clean wing off it.
+
+A group that is incomplete or inconsistent is a **load error and never an ignore**: a chord that is not
+positive or not shorter than the wing's local chord, a spanwise fraction outside (0, 1], a setting whose
+throw is not inside (0, 90°], an unknown setting, a missing one, or a non-zero flap position asked of an
+airframe that declares none — each refused with a message naming the field and the rule it broke. That is
+what F2 is about: the silent ignore it measured is worse than a failure, because a flap that loads and never
+flies is invisible.
+
+The flap position rides on the pilot's inputs as `ControlInputs.flap`: 0 is clean — the only position an
+airframe with no flap group accepts — and 1 is the longest setting the group declares, so the PA-18's 20 mm
+takeoff stop is 0.5 of its 40 mm landing stop.
+
+Every increment is derived from that geometry and the deflection, through the plain-flap effectiveness
+relation named in `src/core/aero.ts` — `τ = 1 − (θ − sinθ)/π` with `θ = arccos(2c'/c − 1)`, a flapped-panel
+normal force `c_n = CL_α · τ · δ`, a lift increment `ΔCL = c_n · f · (c'/c) · cosδ`, a drag increment
+`ΔCD = c_n · f · (c'/c) · sinδ`, and a nose-down increment `ΔCm = −ΔCL · (1 − c'/(2c) − h_ac)` about the
+aerodynamic centre. No number is added to any `src/data/aircraft/*.json` to make them come out right: every
+constant is either a published coefficient already in the file or part of that relation.
+
+With the lever closed the Ranger does not move **at all**: every coefficient, every catalogue number and
+every trajectory identical to the last digit, because a closed lever adds exactly zero.
+
 ## Tasks
 
 | ID | Task | Specs | Route | Commit |
 |---|---|---|---|---|
 | T1 | The data file `src/data/aircraft/pa18-super-cub-1700.json`: every published figure, every estimate with its basis and what settles it, the taildragger stations and the flap group recorded with the gaps they expose | S1, S2, S3, S4, S7 | worker | `—` |
 | T2 | The ground model generalised to a taildragger: signed wheel arms, a third station that is a tail wheel with its own radius, a wheel id that steers the wheel at the back, and the static load split and resting attitude derived from them instead of assumed | S2, S3 | worker | `—` |
-| T3 | The flaps channel in the core: `ControlChannel` gains `flaps`, its throws and chord read from the data file, a flap position on `ControlInputs`, and a flap lift increment in the lift model | S2, S4 | worker | `—` |
+| T3 | The flaps in the core, as S8 states them: a typed optional `control.flaps` group (its chord, its spanwise fraction and the throws of its settings, with the maximum derived), `ControlInputs.flap` carrying the position, and the lift, drag and pitching-moment increments derived from that geometry. **Not** a fourth `ControlChannel`: the Ranger has no flaps, and a required fourth channel would force its data file to declare a surface it does not have | S2, S4, S8 | worker | `—` |
 | T4 | The mesh from the three-view: the airframe built from the published dimensions and the owner's Piper PA-18 drawing, the same way `src/render/geometry.ts` builds the Ranger from its own data | S2, S5 | worker | `—` |
 | T5 | The aircraft selector: an airframe registry, and `src/app/flight.ts`, the viewer and the app taking an airframe instead of the module-level `AIRCRAFT`, with the owner choosing which one he flies | S1, S6 | worker | `—` |
 | T6 | The three schema gaps closed with the code change they need (F1 a mixed-provenance `Geometry`, F2 the flap channel, F3 the taildragger gear) — or waived in writing by the owner | S2, S3, S4, S7 | worker | `—` |
@@ -87,6 +122,12 @@ reads. A missing or extra field is deliberate and named.
 
 Dependencies: T1 → T2 → T3 → T4 → T5 → T7, with T6 closing the gaps T2–T4 run into. T8 is the owner's,
 because "es el avión que quiero volar" is not a test.
+
+T3 was first written as "`ControlChannel` gains `flaps`" and S8 supersedes that wording: making the flap a
+fourth required channel would have forced the Ranger's data file to declare a surface the airframe does not
+carry, so the flap is an optional group beside the three channels rather than a fourth member of them.
+Nothing else in T3 changed — the throws and chord still come from the data file, the position still rides on
+the pilot's inputs, and the lift increment is still in the lift model, with its drag and moment beside it.
 
 ## Log
 
@@ -140,14 +181,15 @@ recorded rather than worked around:
   which nobody does.** The file's `geometry` group is therefore labelled `estimated` (the conservative
   error) with an `assumption` that names the published three. Splitting it needs a nested sourced
   sub-group, the way `ControlSurfaceChords` already works for the chords; the type has none for geometry.
-- **F2 — there is no flap channel.** `ControlChannel = 'aileron' | 'elevator' | 'rudder'`, and
-  `ControlParams` keys `maxDeflectionMm`, `flownRate` and `controlSurfaceChordM` by it. The file records
-  `control.flaps` with its own throws and chord; the accessors neither reject nor read it — measured,
-  `'flaps' in validated.control` is `true`, `deriveAll(...).flownDeflectionRad` still has exactly three
-  keys, and `flownDeflectionRad(aircraft, 'flaps')` throws
-  `Cannot read properties of undefined (reading 'undefined')`. That is a silent ignore, not a
+- **F2 — there is no flap channel. CLOSED (see L4).** `ControlChannel = 'aileron' | 'elevator' | 'rudder'`, and
+  `ControlParams` keys `maxDeflectionMm`, `flownRate` and `controlSurfaceChordM` by it. The file recorded
+  `control.flaps` with its own throws and chord; the accessors neither rejected nor read it — measured,
+  `'flaps' in validated.control` was `true`, `deriveAll(...).flownDeflectionRad` still had exactly three
+  keys, and `flownDeflectionRad(aircraft, 'flaps')` threw
+  `Cannot read properties of undefined (reading 'undefined')`. That was a silent ignore, not a
   validation error, which is worse: a flap could be added to the file and nobody would notice it never
-  flew.
+  flew. L4 closes it: the group is typed, validated and read, and it carries its own lift, drag and
+  moment increments.
 - **F3 — the gear cannot be a taildragger. CLOSED (see L3).** `GearParams` declares `mainWheelArmBehindCg` and
   `noseWheelArmAheadOfCg`, both documented and validated as positive
   (`invalid aircraft parameters: gear wheel arms must be positive, mains behind the CG and nose ahead of
@@ -248,3 +290,91 @@ numbers.
 
 Verification, all green: `npx vitest run tests/render` 186 passed / 3 skipped, `npm test` 478 passed / 3
 skipped, `npm run sign-off` 17 passed, `npm run typecheck` exit 0.
+
+**L4** (F2 closed; the commits are the parent's, so the rows stay at `—`).
+
+The owner's words, verbatim:
+
+> "Vamos a dejarlo así, con qué seguimos ahora?"
+
+and what he picked, as the interface offered it — a **UI selection**, not prose he wrote:
+
+> **Canal de flaps en el core (F2)**
+
+So the flap position F2 recorded is now closed in the core rather than waived, and the shape of the closure
+is S8's, not T3's original wording. The reason is the Ranger: it has no flaps, so a fourth **required**
+`ControlChannel` would have made its data file declare a surface the airframe does not carry — a field bent
+into a lie, which S2 and S7 refuse. The flap therefore lives in a typed, **optional** group beside the three
+moving surfaces.
+
+**What the core does now, file by file.**
+
+| file | what changed |
+|---|---|
+| `src/core/aircraft.ts` | `control.flaps` is typed (`FlapParams`: `controlSurfaceChordM`, `spanwiseFraction`, `settingsMm` for `takeoff` and `landing`) and optional on `ControlParams`; `validateFlapGroup` is the loader guard; the accessors are `hasFlaps`, `flapPosition`, `maxFlapDeflectionMm`, `flapSettingPosition`, `flapDeflectionRad`, `flapChordFraction` and `flapEffectiveness`. `ControlChannel` is untouched, and `deflectionRad`, `flownDeflectionRad` and `deriveAll().flownDeflectionRad` stay closed over its three members, so no caller can ask for a deflection the airframe cannot produce |
+| `src/core/aero.ts` | `flapLiftIncrement`, `flapDragIncrement` and `flapPitchMomentIncrement`, built from the geometry through the relation quoted in their docblock; `liftCoefficient`, `dragCoefficient`, `dragCoefficientAtAlpha`, `liftForce`, `dragForce` and `longitudinalForce` take the lever as a trailing optional argument, 0 = clean |
+| `src/core/forces.ts` | `ControlInputs.flap?: number` (optional on the type because it is optional on the airframe, so every caller written before flaps existed still means clean), `NEUTRAL_CONTROLS.flap = 0`, `aerodynamicForce` resolves the lever **before** it looks at the airspeed so the refusal cannot be hidden by a standstill, and `aerodynamicMoment` adds the flap's moment to the pitch bracket unscaled by the slipstream, because it is the wing's moment and not the tail's |
+| `src/core/simulation.ts` | the step hands `controls.flap` to the force and the moment |
+| `src/data/aircraft/pa18-super-cub-1700.json` | `control.flaps` gains `spanwiseFraction: 0.6` — the inboard 60 % the `derivatives` group already stated from the other side, since the aileron takes the outboard 40 % — and its throws move to `settingsMm: {takeoff: 20, landing: 40}` so a setting the loader does not know can be named. `control`, `lift`, `flaps` and `notes` now say the channel is read and F2 is closed, and keep the honest label: the throws are still placeholders |
+
+**The loader refuses, and says what it refused.** The messages are the contract, each naming its field and
+its rule: `control flaps controlSurfaceChordM must be positive`; `control flaps controlSurfaceChordM must be
+less than the wing's local chord` (the local chord is the mean one — this schema carries no taper, so a wing
+is `S/b` wide at every station); `control flaps spanwiseFraction must be inside (0, 1]`; `control flaps
+setting "takeoff" throw must be positive`; `control flaps setting "landing" deflection must be inside
+(0, 90] degrees`; `control flaps setting "cruise" is unknown`; `control flaps settingsMm must declare the
+"landing" setting`; `control flaps group has an invalid or missing provenance`; and, at the moment of use
+rather than of loading, `control flaps position 0.5 was requested on an aircraft that declares no flaps`.
+
+**Every increment is geometry.** `c'/c = 0.28333` on the 0.2471 m mean chord gives a plain-flap
+effectiveness `τ = 0.644209`, and the two stops then give, all read from the loaded airframe and none of
+them stored:
+
+| | takeoff (lever 0.5, 20 mm) | landing (lever 1, 40 mm) |
+|---|---|---|
+| flap angle `δ` | 16.6015° | 34.8499° |
+| lift increment `ΔCL` | 0.13380 | 0.24053 |
+| drag increment `ΔCD` | 0.039892 | 0.16748 |
+| moment increment `ΔCm` | −0.081396 | −0.14632 |
+
+The lift increment sits **inside** the declared envelope: `lift.clMax` 1.40 is the clean wing's ceiling and
+the schema carries no flapped one to raise it with, so a flapped curve shifts up and cannot exceed a number
+nobody measured. With the lever closed all three increments are exactly `0`, and `liftCoefficient`,
+`dragCoefficient` and the assembled moment are the values of old — not close to them, equal.
+
+**The PA-18 flies.** At a fixed `α = 0.08 rad` and 11 m/s the flapped airframe makes more lift
+(`ΔCL` 0.24053 on the coefficient, `ΔCD` 0.16748 and `ΔCm` −0.14632 with their signs asserted) than clean,
+and the wing gets draggier and the nose heavier in the same proportion. At the clean trim speed (16.12 m/s)
+the level balance moves from `α = 0.013040 rad` to `α = −0.040965 rad` — 3.09° less nose for the same
+weight — and the flaps-down airframe still has a level-flight solution at the half-throttle the file
+declares: 9.355 m/s at `α = 0.090932 rad`, against the 16.12 m/s clean and well above its own 7.562 m/s
+stall. The trim point itself is still the airframe's clean one: `Cm0` is the number the flight model applies
+on every step, and a flap adds a nose-down moment the stick holds rather than a second trim the airframe
+remembers.
+
+**The Ranger did not move.** A differential probe ran the same scripts against `HEAD`'s `src/` in a temp tree
+(with a `node_modules` symlink) and this one: every derived value of both airframes (aspect ratio, mean
+chord, wing loading, CG, stall speed, induced factor, deflections, inertia, pitch speed, disc area, thrust
+axis and moment, gear stations and loads, rest height and pitch, clearances, trim and `Cm0`), the flap-zero
+face of every new accessor, and two 750-step trajectories (a grounded run from rest at 0.7 throttle, 0.3
+elevator, 0.5 rudder with brakes from 1.2 s, and an airborne run from the trim state) — **134 lines at 17
+significant digits, 0 differing**. Bit-identical, not "within tolerance"; and the PA-18's data edit moved
+none of its derived numbers either.
+
+**The guards are tests, through the public interface** (`tests/unit/aircraft.test.ts`, `aero.test.ts`,
+`forces.test.ts`, `simulation.test.ts`, `trim.test.ts`): 27 new tests, all observed red before the
+implementation (`npx vitest run` on those five files: **27 failed | 136 passed**), green after it
+(**163 passed**). They cover each loader rejection with its own message and the accepted PA-18 group and its
+two boundary cases (a 90° setting is the closed end of the interval and loads, one millimetre past it does
+not); an airframe with no flaps refusing a non-zero position through the accessor, the assembled force, the
+assembled moment and the step — including at a standstill, where the aerodynamics are inert; the deflection
+angles as numbers (0.6082455789102096 rad and 0.28975170143604745 rad); the three increments exactly zero at
+lever 0 and their values at the two stops; the lift increment scaling with the spanwise fraction
+(`0.2` → a third of `0.6`) and with `c'/c` at one flap angle (where the ratio is `τ(c'/c) · (c'/c)`); the
+`CL_max` ceiling; and the level-flight balance above. The Ranger's own old behaviour is pinned in the same
+files by *"leaves the moment exactly as it was with the flap lever closed"*, *"is exactly zero at a clean
+position"* and the closed-lever half of *"refuses flaps on an airframe that declares none, at rest and in
+flight"*, and no test of the Ranger's was edited.
+
+Verification: `npx vitest run` **524 passed | 3 skipped (527)**, 33 files, all green; `npx tsc --noEmit`
+exit 0.

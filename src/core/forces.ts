@@ -32,8 +32,13 @@
  * pure function of the airframe, the state and the stick.
  */
 
-import { dynamicPressure, longitudinalForce } from './aero';
 import {
+  dynamicPressure,
+  flapPitchMomentIncrement,
+  longitudinalForce,
+} from './aero';
+import {
+  flapPosition,
   flownDeflectionRad,
   meanChord,
   tailSlipstreamFactor,
@@ -50,23 +55,32 @@ import { zeroLiftPitchMoment } from './trim';
 import { SEA_LEVEL_DENSITY } from './units';
 
 /**
- * Stick and throttle, normalised. Axes run -1..+1, throttle runs 0..1.
+ * Stick and throttle, normalised. Axes run -1..+1, throttle runs 0..1, and the
+ * flap lever runs 0..1 from clean to the airframe's own longest setting.
  * Values beyond the range are clamped at use, so a caller cannot get more
  * authority than the airframe's own throws allow.
+ *
+ * The flap lever is **optional on the type** because it is optional on the
+ * airframe: an aircraft that declares no flaps flies clean, and only clean. It is
+ * also optional so a caller written before flaps existed keeps meaning what it
+ * meant — no lever at all is a closed lever.
  */
 export interface ControlInputs {
   readonly aileron: number;
   readonly elevator: number;
   readonly rudder: number;
   readonly throttle: number;
+  /** Flap lever, 0 = clean and 1 = the group's longest declared setting. */
+  readonly flap?: number;
 }
 
-/** Sticks centred, throttle closed. */
+/** Sticks centred, throttle closed, flaps up. */
 export const NEUTRAL_CONTROLS: ControlInputs = {
   aileron: 0,
   elevator: 0,
   rudder: 0,
   throttle: 0,
+  flap: 0,
 };
 
 /** A stick axis, held inside +-1. A NaN from a broken input becomes centred. */
@@ -108,15 +122,22 @@ export function sideForce(
 }
 
 /**
- * Total aerodynamic force in the body frame: the wing's longitudinal force plus
- * the side force of the slip. A dead-stick aircraft at zero airspeed has no
- * aerodynamic force at all, which is the answer that keeps gravity honest.
+ * Total aerodynamic force in the body frame: the wing's longitudinal force — with
+ * the flap's own lift and drag increments when the lever is open — plus the side
+ * force of the slip. A dead-stick aircraft at zero airspeed has no aerodynamic
+ * force at all, which is the answer that keeps gravity honest.
+ *
+ * The lever is resolved before the airspeed is looked at, so an airframe that
+ * declares no flaps refuses a non-zero position even while it is standing still:
+ * a flap position nobody can fly is an error to report, not a force of zero.
  */
 export function aerodynamicForce(
   aircraft: Aircraft,
   velocityBody: Vec3,
   density: number = SEA_LEVEL_DENSITY,
+  requestedFlap = 0,
 ): Vec3 {
+  const flap = flapPosition(aircraft, requestedFlap);
   const speed = magnitude(velocityBody);
   if (!(speed > 0)) {
     return vec3(0, 0, 0);
@@ -126,6 +147,7 @@ export function aerodynamicForce(
     angleOfAttack(velocityBody),
     speed,
     density,
+    flap,
   );
   return vec3(
     longitudinal.x,
@@ -176,6 +198,12 @@ function dampingMoment(
  *
  * The thrust line's own moment is not here: it is not aerodynamic, so
  * `simulation.ts` adds `thrustMoment` beside this one.
+ *
+ * **The flaps carry their own moment**, and it is the wing's, not the tail's: it
+ * acts at mid-chord of the flapped panel, well behind the aerodynamic centre, so
+ * it is added to the bracket unscaled by the slipstream. It is derived from the
+ * flap's geometry in `aero.ts` and is exactly zero with the lever closed — the
+ * lever an airframe without flaps can only ever hold.
  */
 export function aerodynamicMoment(
   aircraft: Aircraft,
@@ -185,6 +213,7 @@ export function aerodynamicMoment(
   density: number = SEA_LEVEL_DENSITY,
   thrustNewtons = 0,
 ): Vec3 {
+  const flap = flapPosition(aircraft, controls.flap ?? 0);
   const speed = magnitude(velocityBody);
   if (!(speed > 0)) {
     return vec3(0, 0, 0);
@@ -218,7 +247,8 @@ export function aerodynamicMoment(
         wingPitchStiffnessPerRad(aircraft) * alpha +
         slipstream *
           (tailPitchStiffnessPerRad(aircraft) * alpha +
-            derivatives.elevatorPitchPerRad * elevator)) +
+            derivatives.elevatorPitchPerRad * elevator) +
+        flapPitchMomentIncrement(aircraft, flap)) +
     dampingMoment(density, speed, wingArea, chord, lateral.pitchDampingPerRad, ratesBody.y);
 
   const roll =

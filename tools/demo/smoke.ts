@@ -17,6 +17,7 @@
  */
 
 import { FIXED_STEP_SECONDS } from '../../src/core/simulation';
+import { flapPosition } from '../../src/core/aircraft';
 import type { ControlInputs } from '../../src/core/forces';
 import type { DemoFlight, Readings } from './flight';
 
@@ -66,8 +67,13 @@ export interface SmokeResult {
 /**
  * The scripted pilot: a pure function of what the instruments read, so the run
  * has no hidden state and two runs are byte-identical.
+ *
+ * `flap` is the lever the script holds for the whole run, 0 = clean. It is a
+ * parameter and not a default hidden here because a flaps-down run is only
+ * meaningful on an airframe that declares flaps, and `runSmoke` refuses the other
+ * combination through the core's own `flapPosition`.
  */
-export function scriptedControls(readings: Readings): ControlInputs {
+export function scriptedControls(readings: Readings, flap = 0): ControlInputs {
   const rotationSpeed = readings.stallSpeedMs * SMOKE_ROTATION_MULTIPLE;
   const rotating = readings.airspeed >= rotationSpeed;
   const turning =
@@ -81,6 +87,7 @@ export function scriptedControls(readings: Readings): ControlInputs {
         : 0,
     aileron: turning ? SMOKE_TURN_AILERON : 0,
     rudder: 0,
+    flap,
   };
 }
 
@@ -112,6 +119,7 @@ function summaryLine(second: number, readings: Readings): string {
     column(`ail=${number(readings.controls.aileron, 2)}`, 8),
     column(`rud=${number(readings.controls.rudder, 2)}`, 8),
     column(`brk=${readings.brakes > 0 ? 'on' : 'off'}`, 7),
+    column(`flap=${number(readings.controls.flap ?? 0, 2)}`, 9),
     column(`stalled=${readings.stalled ? 'yes' : 'no'}`, 12),
   ].join(' ');
 }
@@ -125,7 +133,7 @@ function writeHeader(write: (line: string) => void): void {
   );
   write('# one summary line per simulated second; t=0 is the state before the first step');
   write(
-    '#   t        wheels    ias     alt       vs    pitch     bank     hdg    aoa    thr     elev      ail      rud     brk      stalled',
+    '#   t        wheels    ias     alt       vs    pitch     bank     hdg    aoa    thr     elev      ail      rud     brk     flap      stalled',
   );
 }
 
@@ -133,20 +141,27 @@ function writeHeader(write: (line: string) => void): void {
  * Fly the scripted run for `seconds` simulated seconds, writing the report as it
  * goes. The report carries no wall-clock anywhere, so the same arguments always
  * produce the same bytes.
+ *
+ * `flap` is the lever the whole run holds, 0 = clean. It is resolved through the
+ * airframe before the first step, so a flaps-down run of an airframe that declares
+ * no flaps is refused with the core's own message instead of flying clean and
+ * reporting a flap it never had.
  */
 export function runSmoke(
   flight: DemoFlight,
   seconds: number,
   write: (line: string) => void,
+  flap = 0,
 ): SmokeResult {
   const steps = Math.round(seconds * STEPS_PER_SECOND);
+  const lever = flapPosition(flight.aircraft, flap);
   writeHeader(write);
 
   let liftOffSecond: number | null = null;
   write(summaryLine(0, flight.readings()));
 
   for (let index = 1; index <= steps; index += 1) {
-    flight.controls = scriptedControls(flight.readings());
+    flight.controls = scriptedControls(flight.readings(), lever);
     flight.stepOnce();
 
     if (index % STEPS_PER_SECOND === 0) {

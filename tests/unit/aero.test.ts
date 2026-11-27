@@ -7,11 +7,21 @@ import {
   dragCoefficientAtAlpha,
   dragForce,
   dynamicPressure,
+  flapDragIncrement,
+  flapLiftIncrement,
+  flapPitchMomentIncrement,
   liftCoefficient,
   liftForce,
   longitudinalForce,
 } from '../../src/core/aero';
-import { inducedDragFactor, validateAircraft, weight, type Aircraft } from '../../src/core/aircraft';
+import {
+  flapChordFraction,
+  flapEffectiveness,
+  inducedDragFactor,
+  validateAircraft,
+  weight,
+  type Aircraft,
+} from '../../src/core/aircraft';
 import { stallSpeed } from '../../src/core/aircraft';
 import { SEA_LEVEL_DENSITY } from '../../src/core/units';
 
@@ -20,8 +30,29 @@ const RAW = readFileSync(
   'utf8',
 );
 
+/** The second airframe: the one with flaps (S4, F2). */
+const TAILDRAGGER_RAW = readFileSync(
+  new URL('../../src/data/aircraft/pa18-super-cub-1700.json', import.meta.url),
+  'utf8',
+);
+
 function load(): Aircraft {
   return validateAircraft(JSON.parse(RAW));
+}
+
+function loadFlapped(): Aircraft {
+  return validateAircraft(JSON.parse(TAILDRAGGER_RAW));
+}
+
+/** The same PA-18 with one flap-group field replaced, to read the relation itself. */
+function withFlaps(
+  patch: (flaps: Record<string, unknown>) => void,
+): Aircraft {
+  const raw = JSON.parse(TAILDRAGGER_RAW) as {
+    control: { flaps: Record<string, unknown> };
+  };
+  patch(raw.control.flaps);
+  return validateAircraft(raw);
 }
 
 /** The angle where the linear lift law first reaches CL_max. */
@@ -253,6 +284,119 @@ describe('purity', () => {
     expect(liftCoefficient(aircraft, 0.13)).toBe(liftCoefficient(aircraft, 0.13));
     expect(longitudinalForce(aircraft, 0.13, 9, SEA_LEVEL_DENSITY)).toEqual(
       longitudinalForce(aircraft, 0.13, 9, SEA_LEVEL_DENSITY),
+    );
+  });
+});
+
+/**
+ * The flap increments, derived from the flap's own geometry (F2 closed).
+ *
+ * Every number below comes from three things the data file already carries — the
+ * flap chord at its station, the fraction of the semi-span it covers, and the
+ * throw of the selected setting — plus the plain-flap effectiveness relation in
+ * `src/core/aero.ts`. Nothing is folded into `lift.cl0`, `lift.clMax` or
+ * `drag.cd0`, so an airframe with no flaps is the airframe it always was.
+ */
+describe('the flap lift and drag increments', () => {
+  it('is exactly zero at a clean position, and on an airframe with no flaps', () => {
+    const aircraft = loadFlapped();
+    expect(flapLiftIncrement(aircraft, 0)).toBe(0);
+    expect(flapDragIncrement(aircraft, 0)).toBe(0);
+    expect(flapPitchMomentIncrement(aircraft, 0)).toBe(0);
+    // The clean curve is bit for bit the curve of old.
+    expect(liftCoefficient(aircraft, 0.12, 0)).toBe(liftCoefficient(aircraft, 0.12));
+    expect(dragCoefficient(aircraft, 0.9, 0)).toBe(dragCoefficient(aircraft, 0.9));
+    expect(dragCoefficientAtAlpha(aircraft, 0.12, 0)).toBe(
+      dragCoefficientAtAlpha(aircraft, 0.12),
+    );
+    const ranger = load();
+    expect(flapLiftIncrement(ranger, 0)).toBe(0);
+    expect(flapDragIncrement(ranger, 0)).toBe(0);
+    expect(flapPitchMomentIncrement(ranger, 0)).toBe(0);
+  });
+
+  it('lifts more at a fixed angle of attack with full flaps than clean', () => {
+    const aircraft = loadFlapped();
+    const alpha = 0.08;
+    const speed = 11;
+    const clean = liftForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY);
+    const flapped = liftForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY, 1);
+    expect(flapped).toBeGreaterThan(clean);
+    expect(liftCoefficient(aircraft, alpha, 1)).toBeCloseTo(
+      liftCoefficient(aircraft, alpha) + 0.2405283110610487,
+      12,
+    );
+    expect(flapLiftIncrement(aircraft, 1)).toBeCloseTo(0.2405283110610487, 10);
+    expect(flapLiftIncrement(aircraft, 0.5)).toBeCloseTo(0.13380197460472523, 10);
+  });
+
+  it('adds drag at the same deflection, and it is more at full flaps than clean', () => {
+    const aircraft = loadFlapped();
+    const alpha = 0.08;
+    const speed = 11;
+    expect(flapDragIncrement(aircraft, 1)).toBeCloseTo(0.1674824183219612, 10);
+    expect(flapDragIncrement(aircraft, 0.5)).toBeCloseTo(0.039892041431982155, 10);
+    expect(dragForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY, 1)).toBeGreaterThan(
+      dragForce(aircraft, alpha, speed, SEA_LEVEL_DENSITY),
+    );
+    expect(
+      dragCoefficient(aircraft, 0.9, 1) - dragCoefficient(aircraft, 0.9, 0),
+    ).toBeCloseTo(flapDragIncrement(aircraft, 1), 12);
+  });
+
+  it('makes a nose-down pitching moment, because the flap acts behind the aerodynamic centre', () => {
+    const aircraft = loadFlapped();
+    expect(flapPitchMomentIncrement(aircraft, 1)).toBeLessThan(0);
+    expect(flapPitchMomentIncrement(aircraft, 1)).toBeCloseTo(-0.14632138922880464, 10);
+    expect(flapPitchMomentIncrement(aircraft, 0.5)).toBeCloseTo(-0.08139620121787453, 10);
+  });
+
+  it('scales the lift increment with the flapped span fraction', () => {
+    const third = withFlaps((flaps) => {
+      flaps.spanwiseFraction = 0.2;
+    });
+    const whole = withFlaps((flaps) => {
+      flaps.spanwiseFraction = 0.6;
+    });
+    expect(flapLiftIncrement(third, 1) * 3).toBeCloseTo(flapLiftIncrement(whole, 1), 12);
+  });
+
+  it('scales the lift increment with the flap chord fraction, at one flap angle', () => {
+    // The throw is chosen so both chords deflect by the same angle the 40 mm
+    // throw makes on the 70 mm chord — asin(4/7) — so only c'/c changes.
+    const depth = (chord: number): Aircraft =>
+      withFlaps((flaps) => {
+        flaps.controlSurfaceChordM = chord;
+        const millimetres = 1000 * chord * (4 / 7);
+        flaps.settingsMm = { takeoff: millimetres, landing: millimetres };
+      });
+    const narrow = depth(0.05);
+    const wide = depth(0.09);
+    const expected =
+      (flapEffectiveness(wide) * flapChordFraction(wide)) /
+      (flapEffectiveness(narrow) * flapChordFraction(narrow));
+    expect(expected).toBeGreaterThan(1);
+    expect(flapLiftIncrement(wide, 1) / flapLiftIncrement(narrow, 1)).toBeCloseTo(
+      expected,
+      12,
+    );
+  });
+
+  it('keeps the declared CL_max as the ceiling, so a flap cannot invent a higher one', () => {
+    const aircraft = loadFlapped();
+    const alpha = 0.24;
+    // 0.25 + 4.4 * 0.24 = 1.306 clean, and 1.306 + 0.2405 would be 1.55: the
+    // flapped curve sits on the ceiling the data declares, because the schema
+    // carries no flapped CL_max to raise it with.
+    expect(liftCoefficient(aircraft, alpha, 0)).toBeLessThan(aircraft.lift.clMax);
+    expect(liftCoefficient(aircraft, alpha, 1)).toBe(aircraft.lift.clMax);
+  });
+
+  it('refuses a flap position on an airframe that declares no flaps', () => {
+    const ranger = load();
+    expect(() => liftCoefficient(ranger, 0.1, 1)).toThrow(/declares no flaps/);
+    expect(() => dragForce(ranger, 0.1, 11, SEA_LEVEL_DENSITY, 1)).toThrow(
+      /declares no flaps/,
     );
   });
 });

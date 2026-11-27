@@ -9,11 +9,27 @@
  * the owner's transmitter either. The one exception is the brake, which is not a
  * stick position: it is a toggle that ramps to the pedal.
  *
+ * The flap lever is the other kind of control: a **ratchet**, not a stick and not a
+ * ramp. One `f` steps it from clean to the next setting the airframe declares, and
+ * past its longest setting back to clean, with the stops read off the airframe
+ * (`flapStops`) and never typed here — an airframe that declares no flaps has one
+ * stop, so the key cannot move a surface it does not carry. A terminal cannot tell
+ * a held key from a repeated press, so holding `f` walks the lever: the same
+ * consequence the throttle's notch model already has, and the reason the legend
+ * says one press is one stop.
+ *
  * Nothing here reads a clock: `Pilot.tick` advances the brake ramp by whatever
  * timestep its caller hands it.
  */
 
+import {
+  FLAP_SETTINGS,
+  flapSettingPosition,
+  hasFlaps,
+  type Aircraft,
+} from '../../src/core/aircraft';
 import type { ControlInputs } from '../../src/core/forces';
+import { AIRCRAFT } from './flight';
 
 /** How far one throttle key event moves the lever. */
 export const THROTTLE_NOTCH = 0.05;
@@ -27,10 +43,40 @@ export const RUDDER_NOTCH = 0.08;
 /** Full brake travel per second while the toggle ramps. */
 export const BRAKE_RAMP_PER_SECOND = 6;
 
+/**
+ * How close two lever positions have to be to be the same stop. The stops are
+ * computed from the same airframe data every time, so this is a guard against a
+ * caller's own arithmetic, not a tolerance in the flight model.
+ */
+const LEVER_EPSILON = 1e-9;
+
+/**
+ * The flap lever's stops: clean, then every setting the airframe declares, in the
+ * order its group lists them. The last is its longest throw by construction,
+ * because `maxFlapDeflectionMm` is derived from those same settings.
+ *
+ * An airframe that declares no flaps has **one** stop, clean, so `f` cannot move a
+ * surface it does not carry. The list comes off the airframe and is never typed
+ * here: a hardcoded angle would let the key select a setting no file declared.
+ */
+export function flapStops(aircraft: Aircraft): readonly number[] {
+  if (!hasFlaps(aircraft)) {
+    return [0];
+  }
+  return [0, ...FLAP_SETTINGS.map((setting) => flapSettingPosition(aircraft, setting))];
+}
+
+/** The stop the next press reaches: the next one up the lever, or clean again. */
+export function nextFlapStop(stops: readonly number[], lever: number): number {
+  const next = stops.find((stop) => stop > lever + LEVER_EPSILON);
+  return next === undefined ? 0 : next;
+}
+
 /** One thing a key asked the pilot to do. */
 export type KeyAction =
   | { readonly kind: 'throttle'; readonly delta: number }
   | { readonly kind: 'control'; readonly axis: 'elevator' | 'aileron' | 'rudder'; readonly delta: number }
+  | { readonly kind: 'flap' }
   | { readonly kind: 'brakes' }
   | { readonly kind: 'wind' }
   | { readonly kind: 'reset' }
@@ -42,6 +88,7 @@ const SINGLE_KEYS: Readonly<Record<string, KeyAction>> = {
   s: { kind: 'throttle', delta: -THROTTLE_NOTCH },
   a: { kind: 'control', axis: 'rudder', delta: -RUDDER_NOTCH },
   d: { kind: 'control', axis: 'rudder', delta: RUDDER_NOTCH },
+  f: { kind: 'flap' },
   b: { kind: 'brakes' },
   g: { kind: 'wind' },
   r: { kind: 'reset' },
@@ -71,6 +118,7 @@ export const KEY_LEGEND: readonly string[] = [
   'UP / DOWN      elevator up / down (pitch)',
   'LEFT / RIGHT   aileron left / right (roll)',
   'A / D          rudder left / right (yaw; the nose wheel on the strip)',
+  'F              flaps: clean, each setting the aircraft declares, clean again',
   'B              brakes on / off (ramps to full pedal)',
   'G              wind and seeded gusts on / off',
   'R              reset to the strip',
@@ -79,7 +127,7 @@ export const KEY_LEGEND: readonly string[] = [
 
 /** The same legend on one line, for the bottom of the HUD. */
 export const KEY_LEGEND_LINE =
-  'W/S thr   UP/DN elev   LEFT/RIGHT ail   A/D rud   B brakes   G wind   R reset   Q quit';
+  'W/S thr   UP/DN elev   LEFT/RIGHT ail   A/D rud   F flaps   B brakes   G wind   R reset   Q quit';
 
 /**
  * Turns raw stdin bytes into key actions. Bytes can be split across reads, so a
@@ -132,8 +180,9 @@ function lever(value: number): number {
 }
 
 /**
- * The pilot: four control positions that persist between key presses, plus the
- * brake pedal and the two demo toggles.
+ * The pilot: five control positions that persist between key presses, plus the
+ * brake pedal and the two demo toggles. The flap lever is one of the five: it
+ * ratchets on a key press like the stick notches, and it stays where it is put.
  */
 export class Pilot {
   throttle = 0;
@@ -144,6 +193,8 @@ export class Pilot {
 
   rudder = 0;
 
+  flap = 0;
+
   brakes = 0;
 
   windOn = false;
@@ -153,6 +204,18 @@ export class Pilot {
   quit = false;
 
   private brakeTarget = 0;
+
+  /** The stops the flap lever ratchets through, read off the airframe once. */
+  private readonly flapStops: readonly number[];
+
+  /**
+   * The airframe whose flaps this lever moves. The default is the demo's own
+   * airframe, so a caller that builds a `Pilot` without naming one gets the keys
+   * the demo ships.
+   */
+  constructor(aircraft: Aircraft = AIRCRAFT) {
+    this.flapStops = flapStops(aircraft);
+  }
 
   /** Apply one key action. Unknown combinations do nothing, by construction. */
   apply(action: KeyAction): void {
@@ -168,6 +231,9 @@ export class Pilot {
         } else {
           this.rudder = stickAxis(this.rudder + action.delta);
         }
+        return;
+      case 'flap':
+        this.flap = nextFlapStop(this.flapStops, this.flap);
         return;
       case 'brakes':
         this.brakeTarget = this.brakeTarget > 0 ? 0 : 1;
@@ -199,22 +265,24 @@ export class Pilot {
     return this.brakeTarget > 0;
   }
 
-  /** The four channels the core is handed. */
+  /** The four channels and the flap lever the core is handed. */
   controls(): ControlInputs {
     return {
       throttle: this.throttle,
       elevator: this.elevator,
       aileron: this.aileron,
       rudder: this.rudder,
+      flap: this.flap,
     };
   }
 
-  /** Sticks centred, throttle closed, brake released: the state after a reset. */
+  /** Sticks centred, throttle closed, flaps up, brake released: after a reset. */
   centre(): void {
     this.throttle = 0;
     this.elevator = 0;
     this.aileron = 0;
     this.rudder = 0;
+    this.flap = 0;
     this.brakes = 0;
     this.brakeTarget = 0;
     this.resetRequested = false;

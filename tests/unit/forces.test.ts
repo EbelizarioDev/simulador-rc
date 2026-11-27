@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { dragCoefficient, dynamicPressure, longitudinalForce } from '../../src/core/aero';
+import {
+  dragCoefficient,
+  dynamicPressure,
+  flapPitchMomentIncrement,
+  longitudinalForce,
+} from '../../src/core/aero';
 import {
   deriveAll,
   flownDeflectionRad,
@@ -35,8 +40,18 @@ const RAW = readFileSync(
   'utf8',
 );
 
+/** The second airframe: the one with the flap group (S4, F2). */
+const TAILDRAGGER_RAW = readFileSync(
+  new URL('../../src/data/aircraft/pa18-super-cub-1700.json', import.meta.url),
+  'utf8',
+);
+
 function load(): Aircraft {
   return validateAircraft(JSON.parse(RAW));
+}
+
+function loadFlapped(): Aircraft {
+  return validateAircraft(JSON.parse(TAILDRAGGER_RAW));
 }
 
 /** Body velocity from an angle of attack and a sideslip, both in radians. */
@@ -493,5 +508,91 @@ describe('thrust', () => {
     expect(thrustResponseRate(aircraft, commanded, commanded)).toBe(0);
     // A motor spooling down is a negative rate, not a clamped zero.
     expect(thrustResponseRate(aircraft, commanded, 0)).toBeCloseTo(-commanded / tau, 9);
+  });
+});
+
+/**
+ * The flap position on the pilot's stick, and the moment it makes.
+ *
+ * The stick carries four axes here: three surfaces and a flap lever that is 0 on
+ * an airframe with no flaps. The flap's own increment is built from its geometry
+ * in `aero.ts`; this file pins that it reaches the assembled moment and force,
+ * with its sign, and that an airframe which declares no flaps refuses one.
+ */
+describe('the flap lever reaches the assembled forces', () => {
+  it('carries a flap position on the stick, closed by default', () => {
+    expect(NEUTRAL_CONTROLS.flap).toBe(0);
+    expect(controls().flap).toBe(0);
+  });
+
+  it("pitches the nose down with the flaps down, by the flap's own moment", () => {
+    const aircraft = loadFlapped();
+    const speed = 12;
+    const alpha = 0.05;
+    const clean = aerodynamicMoment(aircraft, velocity(alpha, 0, speed), STILL, controls());
+    const flapped = aerodynamicMoment(
+      aircraft,
+      velocity(alpha, 0, speed),
+      STILL,
+      controls({ flap: 1 }),
+    );
+    expect(flapped.y).toBeLessThan(clean.y);
+    const q = dynamicPressure(SEA_LEVEL_DENSITY, speed);
+    expect(flapped.y - clean.y).toBeCloseTo(
+      q *
+        aircraft.geometry.wingArea *
+        meanChord(aircraft) *
+        flapPitchMomentIncrement(aircraft, 1),
+      9,
+    );
+    expect(flapPitchMomentIncrement(aircraft, 1)).toBeLessThan(0);
+    // Half the throw is not half the moment — the increments are geometry, not a
+    // dial — but it is strictly between a closed flap and a full one.
+    const half = aerodynamicMoment(
+      aircraft,
+      velocity(alpha, 0, speed),
+      STILL,
+      controls({ flap: 0.5 }),
+    );
+    expect(half.y).toBeLessThan(clean.y);
+    expect(half.y).toBeGreaterThan(flapped.y);
+  });
+
+  it('leaves the moment exactly as it was with the flap lever closed', () => {
+    const aircraft = load();
+    const state = velocity(0.07, 0.02, 11);
+    const withoutKey = aerodynamicMoment(aircraft, state, STILL, controls());
+    const withKey = aerodynamicMoment(
+      aircraft,
+      state,
+      STILL,
+      { ...controls(), flap: 0 },
+    );
+    expect(withKey).toEqual(withoutKey);
+  });
+
+  it('refuses flaps on an airframe that declares none, at any airspeed', () => {
+    const aircraft = load();
+    expect(() =>
+      aerodynamicMoment(aircraft, velocity(0.05, 0, SPEED), STILL, controls({ flap: 1 })),
+    ).toThrow(/declares no flaps/);
+    expect(() =>
+      aerodynamicForce(aircraft, STILL, SEA_LEVEL_DENSITY, 1),
+    ).toThrow(/declares no flaps/);
+    expect(() =>
+      aerodynamicForce(aircraft, velocity(0.05, 0, SPEED), SEA_LEVEL_DENSITY, 1),
+    ).toThrow(/declares no flaps/);
+  });
+
+  it('lifts more and drags more through the assembled force at full flaps', () => {
+    const aircraft = loadFlapped();
+    const alpha = 0.08;
+    const clean = aerodynamicForce(aircraft, velocity(alpha, 0, 11), SEA_LEVEL_DENSITY, 0);
+    const flapped = aerodynamicForce(aircraft, velocity(alpha, 0, 11), SEA_LEVEL_DENSITY, 1);
+    // Lift is along body -Z, drag against the path: the assembled Y stays zero and
+    // the two longitudinal components move in the flap direction.
+    expect(flapped.y).toBeCloseTo(0, 12);
+    expect(-flapped.z).toBeGreaterThan(-clean.z);
+    expect(-flapped.x).toBeGreaterThan(-clean.x);
   });
 });

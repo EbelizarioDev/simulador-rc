@@ -31,8 +31,18 @@ const RAW = readFileSync(
   'utf8',
 );
 
+/** The second airframe: the one with flaps (S4, F2). */
+const TAILDRAGGER_RAW = readFileSync(
+  new URL('../../src/data/aircraft/pa18-super-cub-1700.json', import.meta.url),
+  'utf8',
+);
+
 function load(): Aircraft {
   return validateAircraft(JSON.parse(RAW));
+}
+
+function loadFlapped(): Aircraft {
+  return validateAircraft(JSON.parse(TAILDRAGGER_RAW));
 }
 
 function controls(overrides: Partial<ControlInputs> = {}): ControlInputs {
@@ -340,5 +350,54 @@ describe('hands-off level flight at half throttle', () => {
     // Half throttle is what holds this attitude level; at idle the airframe
     // trades height for the speed its drag costs.
     expect(after.position.z - start.position.z).toBeGreaterThan(5);
+  });
+});
+
+/**
+ * The flap lever on the pilot's step (S4, S8).
+ *
+ * The step carries the flap position the same way it carries the three sticks,
+ * and the airframe answers for it: an aircraft that declares no flaps refuses a
+ * non-zero position instead of ignoring it, and the one that has them flies
+ * differently with them down.
+ */
+describe("the flap lever on the pilot's step", () => {
+  it('refuses flaps on an airframe that declares none, at rest and in flight', () => {
+    const aircraft = load();
+    expect(NEUTRAL_CONTROLS.flap).toBe(0);
+    const flying = initialState({
+      position: vec3(0, 0, -400),
+      velocity: vec3(12, 0, 0),
+    });
+    expect(() => step(aircraft, flying, controls({ flap: 0.5 }), STILL_AIR)).toThrow(
+      /declares no flaps/,
+    );
+    // Even where the aerodynamics are inert, because a silent ignore is what this
+    // guard exists to make impossible.
+    expect(() => step(aircraft, initialState(), controls({ flap: 0.5 }), STILL_AIR)).toThrow(
+      /declares no flaps/,
+    );
+    expect(() => advance(aircraft, flying, controls({ flap: 1 }), 1, STILL_AIR)).toThrow(
+      /declares no flaps/,
+    );
+    // A closed lever is the airframe of old, exactly.
+    expect(step(aircraft, flying, controls({ flap: 0 }), STILL_AIR)).toEqual(
+      step(aircraft, flying, controls(), STILL_AIR),
+    );
+  });
+
+  it('flies the PA-18 with the flaps down: more drag, and pitched nose-down', () => {
+    const aircraft = loadFlapped();
+    const start = initialState({
+      position: vec3(0, 0, -400),
+      velocity: vec3(10, 0, 1),
+    });
+    const clean = advance(aircraft, start, controls({ throttle: 0.5, flap: 0 }), 250, STILL_AIR);
+    const flapped = advance(aircraft, start, controls({ throttle: 0.5, flap: 1 }), 250, STILL_AIR);
+    // The two increments on the assembled airframe: the drag slows it down, and
+    // the flap's own moment pitches it over in the same second.
+    expect(flapped.velocity.x).toBeLessThan(clean.velocity.x);
+    expect(flapped.rates.y).toBeLessThan(clean.rates.y);
+    expect(flapped.rates.y).toBeLessThan(0);
   });
 });

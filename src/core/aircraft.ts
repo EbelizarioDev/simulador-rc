@@ -80,10 +80,51 @@ export interface LateralParams extends Sourced {
 export type ControlChannel = 'aileron' | 'elevator' | 'rudder';
 export type ControlRate = 'low' | 'high';
 
+/**
+ * The flap stops the model exposes: the settings a pilot selects, never a dial.
+ *
+ * They are a closed set on purpose. A data file that invents a third setting
+ * would be asking the model to fly a configuration nothing else knows how to
+ * name, so `validateAircraft` rejects it instead of carrying it along.
+ */
+export type FlapSetting = 'takeoff' | 'landing';
+
+/** The settings every flap group must declare, in the order they are checked. */
+export const FLAP_SETTINGS: readonly FlapSetting[] = ['takeoff', 'landing'];
+
 export interface ControlSurfaceChords extends Sourced {
   readonly aileron: number;
   readonly elevator: number;
   readonly rudder: number;
+}
+
+/**
+ * The flap group: an **optional capability**, not a fourth control channel.
+ *
+ * `ControlChannel` stays the three surfaces the pilot deflects with a stick, and
+ * the flaps live beside it in their own typed group, because the two aircraft
+ * this repository flies differ here: the Ranger has no flaps, and a fourth
+ * mandatory channel would force its data file to declare a surface that is not
+ * on the airframe. An airframe without the group simply has no flaps, and the
+ * accessors read a clean wing off it.
+ *
+ * The group is geometry, not coefficients: the chord the flap is cut to, the
+ * fraction of the semi-span it covers and the throw of each setting it exposes.
+ * Every increment the flight model applies is derived from those three things in
+ * `src/core/aero.ts`, so no flap coefficient is ever written into `lift` or
+ * `drag`.
+ */
+export interface FlapParams extends Sourced {
+  /** Chord of the flap at the flapped station, metres. */
+  readonly controlSurfaceChordM: number;
+  /** Fraction of the semi-span the flaps cover, (0, 1]. */
+  readonly spanwiseFraction: number;
+  /**
+   * Linear trailing-edge throw of each setting the pilot can select, millimetres.
+   * The longest of them is the group's maximum, and a lever position of 1 asks
+   * for it; nothing stores that maximum a second time.
+   */
+  readonly settingsMm: Readonly<Record<FlapSetting, number>>;
 }
 
 export interface ControlParams extends Sourced {
@@ -95,6 +136,12 @@ export interface ControlParams extends Sourced {
   readonly flownRate: Readonly<Record<ControlChannel, ControlRate>>;
   /** Estimated: turns a published millimetre throw into an angle. */
   readonly controlSurfaceChordM: ControlSurfaceChords;
+  /**
+   * The flap group, when the airframe has flaps at all. Absent means the aircraft
+   * declares none — and then the only position it will fly is 0, because a silent
+   * ignore is worse than a failure (F2).
+   */
+  readonly flaps?: FlapParams;
 }
 
 export interface ThrustParams extends Sourced {
@@ -433,8 +480,83 @@ export function validateAircraft(raw: unknown): Aircraft {
       fail(`controlSurfaceChordM must be positive for "${channel}"`);
     }
   }
+  if (aircraft.control.flaps !== undefined) {
+    validateFlapGroup(
+      aircraft.control.flaps as unknown as Record<string, unknown>,
+      aircraft.geometry,
+    );
+  }
 
   return deepFreeze(aircraft);
+}
+
+/**
+ * Check the optional flap group against its own geometry and the wing it is cut
+ * into.
+ *
+ * The group used to be carried by the data file and ignored by the core —
+ * measured in F2: `'flaps' in control` was true and the accessors never read it —
+ * and an ignored flap group is worse than a rejected one, because the airframe
+ * flies clean and nobody notices. So every rule here names the field it refuses:
+ * a chord that is not positive or not inside the wing's local chord, a spanwise
+ * fraction outside (0, 1], a throw outside (0, 90] degrees, an unknown setting
+ * or a missing one is a load error.
+ *
+ * The "local chord" is the mean chord: this schema carries no taper, so a wing
+ * is `S / b` wide at every station and a flap longer than that is not a flap.
+ */
+function validateFlapGroup(
+  flaps: Record<string, unknown>,
+  geometry: Geometry,
+): void {
+  if (flaps === null || typeof flaps !== 'object') {
+    fail('control flaps must be a group with a chord, a spanwise fraction and its settings');
+  }
+  if (!PROVENANCES.includes(flaps.provenance as Provenance)) {
+    fail('control flaps group has an invalid or missing provenance');
+  }
+  if (flaps.provenance === 'estimated' && !flaps.assumption) {
+    fail('control flaps group is estimated but states no assumption');
+  }
+
+  const chord = flaps.controlSurfaceChordM;
+  if (!isPositive(chord)) {
+    fail('control flaps controlSurfaceChordM must be positive');
+  }
+  const localChord = geometry.wingArea / geometry.wingspan;
+  if (!(chord < localChord)) {
+    fail("control flaps controlSurfaceChordM must be less than the wing's local chord");
+  }
+
+  const spanwise = flaps.spanwiseFraction;
+  if (typeof spanwise !== 'number' || !(spanwise > 0) || !(spanwise <= 1)) {
+    fail('control flaps spanwiseFraction must be inside (0, 1]');
+  }
+
+  const settings = flaps.settingsMm;
+  if (settings === null || typeof settings !== 'object') {
+    fail('control flaps settingsMm must declare the "takeoff" setting');
+  }
+  const declared = settings as Record<string, unknown>;
+  for (const key of Object.keys(declared)) {
+    if (!FLAP_SETTINGS.includes(key as FlapSetting)) {
+      fail(`control flaps setting "${key}" is unknown`);
+    }
+  }
+  for (const setting of FLAP_SETTINGS) {
+    if (!(setting in declared)) {
+      fail(`control flaps settingsMm must declare the "${setting}" setting`);
+    }
+    const millimetres = declared[setting];
+    if (typeof millimetres !== 'number' || !(millimetres > 0)) {
+      fail(`control flaps setting "${setting}" throw must be positive`);
+    }
+    // A throw as long as the chord is 90 degrees, the closed end of the interval;
+    // past it `asin` has no angle to give and the flap would be folded back.
+    if (!(millimetres / 1000 <= chord)) {
+      fail(`control flaps setting "${setting}" deflection must be inside (0, 90] degrees`);
+    }
+  }
 }
 
 /** A number that is present and positive, as the gear's own guards require. */
@@ -874,6 +996,115 @@ export function flownDeflectionRad(
   channel: ControlChannel,
 ): number {
   return deflectionRad(aircraft, channel, aircraft.control.flownRate[channel]);
+}
+
+/** True when the airframe declares a flap group at all. */
+export function hasFlaps(aircraft: Aircraft): boolean {
+  return aircraft.control.flaps !== undefined;
+}
+
+/**
+ * The flap position the airframe will actually fly, from what a pilot asked for:
+ * a lever in 0..1, where 0 is clean and 1 is the group's longest setting.
+ *
+ * Every lever in this model clamps, and a broken number reads as clean. The one
+ * thing it will not do is pretend: a non-zero position asked of an airframe that
+ * declares no flaps is an error with the field and the aircraft in it, because
+ * silently flying clean is exactly the ignore F2 recorded.
+ */
+export function flapPosition(aircraft: Aircraft, requested: number): number {
+  const position = Number.isFinite(requested)
+    ? Math.min(1, Math.max(0, requested))
+    : 0;
+  if (position !== 0 && aircraft.control.flaps === undefined) {
+    fail(
+      `control flaps position ${position} was requested on an aircraft that declares no flaps`,
+    );
+  }
+  return position;
+}
+
+/**
+ * The longest throw any setting selects, in millimetres: the group's maximum
+ * deflection.
+ *
+ * Derived from the settings rather than stored beside them, so a file cannot say
+ * its maximum is one number and its settings another. Zero on an airframe with no
+ * flaps, which is the closed lever.
+ */
+export function maxFlapDeflectionMm(aircraft: Aircraft): number {
+  const flaps = aircraft.control.flaps;
+  if (flaps === undefined) {
+    return 0;
+  }
+  return Math.max(
+    ...FLAP_SETTINGS.map((setting) => flaps.settingsMm[setting]),
+  );
+}
+
+/**
+ * Where a named setting sits in the lever's own travel, 0..1: the PA-18's 20 mm
+ * takeoff stop is 0.5 of its 40 mm landing stop.
+ */
+export function flapSettingPosition(
+  aircraft: Aircraft,
+  setting: FlapSetting,
+): number {
+  const flaps = aircraft.control.flaps;
+  if (flaps === undefined) {
+    fail('control flaps setting was requested on an aircraft that declares no flaps');
+  }
+  return flaps.settingsMm[setting] / maxFlapDeflectionMm(aircraft);
+}
+
+/**
+ * Flap chord as a fraction of the wing's local chord at the flapped station,
+ * `c'/c`. Zero on an airframe with no flaps: a clean wing has no flapped panel.
+ */
+export function flapChordFraction(aircraft: Aircraft): number {
+  const flaps = aircraft.control.flaps;
+  if (flaps === undefined) {
+    return 0;
+  }
+  return flaps.controlSurfaceChordM / meanChord(aircraft);
+}
+
+/**
+ * Plain-flap effectiveness `tau` of the flap chord ratio, the classic
+ * DATCOM/Roskam two-dimensional result:
+ *
+ *   `theta = acos(2 c'/c - 1)`, `tau = 1 - (theta - sin theta) / pi`
+ *
+ * It runs from 0 for a flap of no chord to 1 for a full-chord one, and it is the
+ * share of the flap's angle the wing actually sees. It is geometry only: no
+ * coefficient is chosen here. Zero on an airframe with no flaps.
+ */
+export function flapEffectiveness(aircraft: Aircraft): number {
+  if (aircraft.control.flaps === undefined) {
+    return 0;
+  }
+  const theta = Math.acos(2 * flapChordFraction(aircraft) - 1);
+  return 1 - (theta - Math.sin(theta)) / Math.PI;
+}
+
+/**
+ * The flap's deflection angle in radians at a lever position, `asin(throw / c')`
+ * with the throw scaled to the group's longest setting.
+ *
+ * A closed lever is exactly 0 rad, and an airframe with no flaps cannot be asked
+ * for anything else. The throw itself comes from the settings the file declares,
+ * and the chord that turns it into an angle is the flap's own.
+ */
+export function flapDeflectionRad(aircraft: Aircraft, requested: number): number {
+  const position = flapPosition(aircraft, requested);
+  const flaps = aircraft.control.flaps;
+  if (flaps === undefined || position === 0) {
+    return 0;
+  }
+  const millimetres = maxFlapDeflectionMm(aircraft) * position;
+  return Math.asin(
+    Math.min(1, millimetres / 1000 / flaps.controlSurfaceChordM),
+  );
 }
 
 /**

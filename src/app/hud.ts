@@ -8,12 +8,29 @@
  * same way the terminal demo does. The owner judges the model against its own
  * wing, not against a number this file invents.
  *
+ * The flap row has a second rule of its own: it shows the **setting** a pilot
+ * would name — `clean`, or the name the data file gave the stop — and the
+ * deflection in degrees the airframe's own chord and throw give. It shows the
+ * lever only where the lever is between two stops nobody declared, because a
+ * number the flying pilot cannot see on his transmitter is not a setting. And an
+ * airframe that declares no flaps gets no row at all: a row reading `clean`
+ * forever would be a lie about an aircraft that has none.
+ *
  * The angle of attack reads `--` while parked, for the reason the terminal demo
  * documents: a parked airframe in a crosswind has no flight path to measure, so
  * `atan2(w, u)` would report noise as if it were an angle.
  */
 
 import type { CameraMode } from '../render/cameras';
+import {
+  FLAP_SETTINGS,
+  flapDeflectionRad,
+  flapPosition,
+  flapSettingPosition,
+  hasFlaps,
+  type Aircraft,
+} from '../core/aircraft';
+import { AIRCRAFT } from './flight';
 import type { Readings } from './readings';
 
 const RADIANS_TO_DEGREES = 180 / Math.PI;
@@ -27,6 +44,28 @@ export interface HudRow {
 
 function degrees(radians: number): number {
   return radians * RADIANS_TO_DEGREES;
+}
+
+/**
+ * The name of the setting the lever is in: `clean` at 0, and each declared setting
+ * under the name the data file gave it, at its own stop. A lever held between two
+ * stops is not a setting the airframe declares, so it says where it is instead of
+ * rounding to the nearest one and reporting a stop the pilot never selected.
+ *
+ * `tools/demo/hud.ts` carries the same rule for the terminal HUD, for the reason
+ * `readings.ts` is a second copy of the demo's reader: the browser bundle cannot
+ * import a file that reads the data with `node:fs`.
+ */
+export function flapSettingName(aircraft: Aircraft, lever: number): string {
+  if (lever === 0) {
+    return 'clean';
+  }
+  for (const setting of FLAP_SETTINGS) {
+    if (lever === flapSettingPosition(aircraft, setting)) {
+      return setting;
+    }
+  }
+  return `lever ${lever.toFixed(2)}`;
 }
 
 /** A fixed number of decimals, or `--` if the number is not finite. */
@@ -85,7 +124,11 @@ function gearState(readings: Readings): string {
 }
 
 /** Every instrument line, in the order the overlay shows them. */
-export function hudRows(readings: Readings, camera: CameraMode): readonly HudRow[] {
+export function hudRows(
+  readings: Readings,
+  camera: CameraMode,
+  aircraft: Aircraft = AIRCRAFT,
+): readonly HudRow[] {
   const rows: HudRow[] = [];
   if (readings.stalled && alphaMeaningful(readings)) {
     rows.push({
@@ -138,6 +181,16 @@ export function hudRows(readings: Readings, camera: CameraMode): readonly HudRow
       2,
     )}   rud ${signed(readings.controls.rudder, 2)}`,
   });
+  if (hasFlaps(aircraft)) {
+    const lever = flapPosition(aircraft, readings.controls.flap ?? 0);
+    rows.push({
+      label: 'Flaps',
+      value: `${flapSettingName(aircraft, lever)}   ${fixed(
+        degrees(flapDeflectionRad(aircraft, lever)),
+        1,
+      )}\u00b0`,
+    });
+  }
   rows.push({ label: 'Gear', value: gearState(readings) });
   rows.push({
     label: 'Brakes',

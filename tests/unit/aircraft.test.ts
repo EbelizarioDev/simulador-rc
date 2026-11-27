@@ -13,9 +13,16 @@ import {
   cgPercentMac,
   wheelbase,
   deriveAll,
+  flapChordFraction,
+  flapDeflectionRad,
+  flapEffectiveness,
+  flapPosition,
+  flapSettingPosition,
   flownDeflectionRad,
+  hasFlaps,
   inducedDragFactor,
   inertiaTensor,
+  maxFlapDeflectionMm,
   maxStaticThrust,
   meanChord,
   validateAircraft,
@@ -644,5 +651,197 @@ describe('thrust falls off with the propeller, not with a magic number', () => {
     const raw = JSON.parse(RAW);
     raw.thrust.designRpm = 0;
     expect(() => validateAircraft(raw)).toThrow(/designRpm/);
+  });
+});
+
+/**
+ * The flap channel the Ranger does not have (F2).
+ *
+ * Flaps are an **optional capability**, not a fourth mandatory channel: the
+ * Ranger has no flaps, so a fourth `ControlChannel` would force its data file to
+ * declare a surface that is not there. The group is typed and optional, an
+ * incomplete or inconsistent group is a load error that names its field and its
+ * rule, and the group's own geometry is what every flap increment is derived
+ * from — no coefficient of it is written into `lift` or `drag`.
+ */
+function pa18WithFlaps(patch: (flaps: Record<string, unknown>) => void): Aircraft {
+  const raw = JSON.parse(TAILDRAGGER_RAW) as {
+    control: { flaps: Record<string, unknown> };
+  };
+  patch(raw.control.flaps);
+  return validateAircraft(raw);
+}
+
+describe('the flap group: an optional capability the core reads', () => {
+  it('loads the PA-18 flap group with its chord, span fraction and settings', () => {
+    const aircraft = loadTaildragger();
+    expect(hasFlaps(aircraft)).toBe(true);
+    expect(aircraft.control.flaps?.controlSurfaceChordM).toBeCloseTo(0.07, 12);
+    expect(aircraft.control.flaps?.spanwiseFraction).toBeCloseTo(0.6, 12);
+    expect(aircraft.control.flaps?.settingsMm).toEqual({ takeoff: 20, landing: 40 });
+  });
+
+  it('is optional: the Ranger declares none and keeps exactly three channels', () => {
+    const aircraft = load();
+    expect(aircraft.control.flaps).toBeUndefined();
+    expect(hasFlaps(aircraft)).toBe(false);
+    // A fourth mandatory channel would force this airframe to declare a surface it
+    // does not have, so `ControlChannel` stays the three moving surfaces.
+    expect(Object.keys(deriveAll(aircraft).flownDeflectionRad)).toEqual([
+      'aileron',
+      'elevator',
+      'rudder',
+    ]);
+    // And every flap accessor reads a clean wing off an airframe that has none.
+    expect(maxFlapDeflectionMm(aircraft)).toBe(0);
+    expect(flapChordFraction(aircraft)).toBe(0);
+    expect(flapEffectiveness(aircraft)).toBe(0);
+    expect(flapDeflectionRad(aircraft, 0)).toBe(0);
+  });
+
+  it('derives the flap deflection from its chord and the plate effectiveness', () => {
+    const aircraft = loadTaildragger();
+    // 40 mm over a 70 mm chord is 34.8499 degrees; 20 mm is 16.6015 degrees.
+    expect(flapDeflectionRad(aircraft, 1)).toBeCloseTo(0.6082455789102096, 12);
+    expect(flapDeflectionRad(aircraft, 0.5)).toBeCloseTo(0.28975170143604745, 12);
+    // A closed flap is exactly zero angular deflection, not a small one.
+    expect(flapDeflectionRad(aircraft, 0)).toBe(0);
+    expect(flapChordFraction(aircraft)).toBeCloseTo(0.07 / (0.42 / 1.7), 12);
+    // theta = arccos(2 c'/c - 1), tau = 1 - (theta - sin theta) / pi.
+    expect(flapEffectiveness(aircraft)).toBeCloseTo(0.6442088890198013, 12);
+  });
+
+  it('exposes its settings as positions of the full throw', () => {
+    const aircraft = loadTaildragger();
+    expect(maxFlapDeflectionMm(aircraft)).toBe(40);
+    expect(flapSettingPosition(aircraft, 'takeoff')).toBe(0.5);
+    expect(flapSettingPosition(aircraft, 'landing')).toBe(1);
+  });
+
+  it('refuses a flap position on an airframe that declares no flaps', () => {
+    const aircraft = load();
+    expect(flapPosition(aircraft, 0)).toBe(0);
+    expect(() => flapPosition(aircraft, 0.5)).toThrow(
+      /control flaps position 0.5 was requested on an aircraft that declares no flaps/,
+    );
+    // A broken number reads as clean, the way every other lever does.
+    expect(flapPosition(aircraft, Number.NaN)).toBe(0);
+  });
+
+  it('holds a flap position inside the group the airframe declares', () => {
+    const aircraft = loadTaildragger();
+    expect(flapPosition(aircraft, 0.25)).toBe(0.25);
+    expect(flapPosition(aircraft, 2)).toBe(1);
+    expect(flapPosition(aircraft, -1)).toBe(0);
+  });
+
+  it('rejects a flap chord that is not positive, or not inside the wing chord', () => {
+    for (const bad of [0, -0.07]) {
+      expect(() =>
+        pa18WithFlaps((flaps) => {
+          flaps.controlSurfaceChordM = bad;
+        }),
+      ).toThrow(/control flaps controlSurfaceChordM must be positive/);
+    }
+    // The mean chord is 0.247 m, which is the local chord at the flapped station
+    // of a rectangular wing: a flap cannot be the whole chord.
+    expect(() =>
+      pa18WithFlaps((flaps) => {
+        flaps.controlSurfaceChordM = 0.3;
+      }),
+    ).toThrow(/control flaps controlSurfaceChordM must be less than the wing's local chord/);
+  });
+
+  it('rejects a spanwise fraction outside (0, 1]', () => {
+    for (const bad of [0, -0.2, 1.2, undefined]) {
+      expect(() =>
+        pa18WithFlaps((flaps) => {
+          flaps.spanwiseFraction = bad;
+        }),
+      ).toThrow(/control flaps spanwiseFraction must be inside \(0, 1\]/);
+    }
+  });
+
+  it('rejects a deflection outside (0, 90 degrees]', () => {
+    for (const bad of [0, -10, undefined]) {
+      expect(() =>
+        pa18WithFlaps((flaps) => {
+          flaps.settingsMm = { takeoff: bad, landing: 40 };
+        }),
+      ).toThrow(/control flaps setting "takeoff" throw must be positive/);
+    }
+    // 70 mm on a 70 mm chord is exactly 90 degrees, which is the closed end of
+    // the interval; one millimetre past it is not an angle at all.
+    expect(() =>
+      pa18WithFlaps((flaps) => {
+        flaps.settingsMm = { takeoff: 20, landing: 70 };
+      }),
+    ).not.toThrow();
+    expect(() =>
+      pa18WithFlaps((flaps) => {
+        flaps.settingsMm = { takeoff: 20, landing: 80 };
+      }),
+    ).toThrow(/control flaps setting "landing" deflection must be inside \(0, 90\] degrees/);
+  });
+
+  it('rejects an unknown setting and an incomplete one', () => {
+    expect(() =>
+      pa18WithFlaps((flaps) => {
+        flaps.settingsMm = { takeoff: 20, landing: 40, cruise: 10 };
+      }),
+    ).toThrow(/control flaps setting "cruise" is unknown/);
+
+    expect(() =>
+      pa18WithFlaps((flaps) => {
+        flaps.settingsMm = { takeoff: 20 };
+      }),
+    ).toThrow(/control flaps settingsMm must declare the "landing" setting/);
+
+    expect(() =>
+      pa18WithFlaps((flaps) => {
+        delete flaps.settingsMm;
+      }),
+    ).toThrow(/control flaps settingsMm must declare the "takeoff" setting/);
+
+    // The sub-group keeps the same provenance convention as every other group.
+    expect(() =>
+      pa18WithFlaps((flaps) => {
+        delete flaps.provenance;
+      }),
+    ).toThrow(/control flaps group has an invalid or missing provenance/);
+  });
+
+  it('states that the channel is read now, and keeps its placeholder labels', () => {
+    const raw = JSON.parse(TAILDRAGGER_RAW) as {
+      notes: string;
+      control: {
+        flaps: { provenance: string; assumption: string } & Record<string, unknown>;
+      };
+      lift: { assumption: string };
+    };
+    expect(raw.control.flaps.provenance).toBe('estimated');
+    expect(raw.control.flaps.assumption).toMatch(/PLACEHOLDER/);
+    expect(raw.control.flaps.assumption).toMatch(/F2 closed/);
+    expect(raw.control.flaps.assumption).toMatch(/read/);
+    // The lift curve is still the clean wing: the flap increment is derived from
+    // this group, not folded into the file's own coefficients.
+    expect(raw.lift.assumption).not.toMatch(/does not exist yet/);
+    expect(raw.notes).not.toMatch(/accessors do not read/);
+    // And no tunable was added to make the increments look right: chord, span
+    // fraction and the settings, and nothing else.
+    expect(Object.keys(raw.control.flaps).sort()).toEqual([
+      'assumption',
+      'controlSurfaceChordM',
+      'provenance',
+      'settingsMm',
+      'spanwiseFraction',
+    ]);
+  });
+
+  it('is not a gate on an airframe that has no flaps at all', () => {
+    // The Ranger's `control` group carries no `flaps` key, and nothing here added
+    // one: the capability is declared by the data, never by the schema.
+    const raw = JSON.parse(RAW) as { control: Record<string, unknown> };
+    expect(raw.control.flaps).toBeUndefined();
   });
 });

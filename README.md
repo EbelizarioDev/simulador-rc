@@ -60,9 +60,10 @@ flat rotation: see `docs/calibration/ranger-v2-1220.md` §7.8) is what you will 
 | `UP` / `DOWN` | elevator: `UP` pitches the nose down (stick forward), `DOWN` pitches it up |
 | `LEFT` / `RIGHT` | aileron left / right (roll) |
 | `A` / `D` | rudder left / right (yaw, and the nose wheel on the strip) |
+| `F` | flaps: clean, then each setting the aircraft declares, then clean again |
 | `B` | brakes on / off (ramps to the full pedal) |
 | `G` | wind and seeded gusts on / off |
-| `R` | reset to the strip, at rest, sticks centred |
+| `R` | reset to the strip, at rest, sticks centred, flaps up |
 | `C` | cycle the camera: chase, cockpit, side, free |
 
 The three sticks are **digital and spring-loaded** on a keyboard: a key puts its channel at full
@@ -73,6 +74,12 @@ back and the nose goes up. The throttle is a lever and not a stick — `W`/`S` m
 press and it ramps while a key is held, and it stays where you leave it — and `B` ramps the brake to
 the pedal. A gamepad, when there is one, will hand over an absolute stick position that the keys
 never overwrite (see the note in `src/app/input.ts`).
+
+`F` is a **ratchet**, not a spring: one press steps the flap lever to the next setting the airframe
+itself declares, and past its longest setting back to clean, so the stops come from the data file
+and never from an angle written in the code. Flaps are only on the aircraft that have them — the
+Ranger carries none, so on it `F` does nothing at all and its HUD has no flap row, rather than a row
+that would say `clean` forever about an aircraft with no flaps to lower.
 
 The four views are `chase` (behind and above the model), `cockpit` (at the pilot's eye, banking
 with it), `side` (a fixed point beside the strip that turns to keep the model in frame — the one to
@@ -86,7 +93,8 @@ view, so the switch is not a jump to somewhere meaningless.
 The HUD shows airspeed
 both in m/s and as a multiple of the **derived** 1 g stall speed, height of the lowest wheel above
 the strip, vertical speed, pitch, bank, heading, angle of attack, throttle and thrust, the three
-control positions, per-wheel gear state (`ON THE STRIP`, `ROTATING`, `AIRBORNE`, or
+control positions, the flap setting and its deflection in degrees when the airframe has flaps,
+per-wheel gear state (`ON THE STRIP`, `ROTATING`, `AIRBORNE`, or
 `BELOW THE STRIP` after a tumble), the brake, the wind and the camera in use.
 
 ### The terminal demo
@@ -115,14 +123,16 @@ single press is one notch of travel:
 | `UP` / `DOWN` | elevator up / down (pitch) |
 | `LEFT` / `RIGHT` | aileron left / right (roll) |
 | `A` / `D` | rudder left / right (yaw, and the nose wheel on the strip) |
+| `F` | flaps: clean, each setting the aircraft declares, clean again |
 | `B` | brakes on / off (ramps to the full pedal) |
 | `G` | wind and seeded gusts on / off |
-| `R` | reset to the strip, at rest, sticks centred |
+| `R` | reset to the strip, at rest, sticks centred, flaps up |
 | `Q` or `Ctrl-C` | quit |
 
 The HUD shows airspeed (with the 1 g stall speed as `Vs`), height of the lowest wheel above
 the strip, vertical speed, pitch, bank, heading, angle of attack, throttle, the three control
-positions, the brake, thrust, per-wheel gear state (`nose`/`mains`, and whether that is
+positions, the flap setting and its deflection (`FLAPS takeoff 16.6 deg`) on an airframe that has
+flaps, the brake, thrust, per-wheel gear state (`nose`/`mains`, and whether that is
 `ON THE STRIP`, `ROTATING` or `AIRBORNE`), the wind when it is on, and a text attitude
 indicator: nine rows of sky and ground around a horizon that tilts with bank and drops with
 pitch, against a fixed wing reference. A `*** STALL ***` flag appears when the angle of

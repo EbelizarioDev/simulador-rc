@@ -21,11 +21,14 @@
  * `docs/calibration/ranger-v2-1220.md` §7.8 and is shown as it is.
  *
  * Keys are the terminal demo's (`W`/`S` throttle, arrows for elevator and aileron,
- * `A`/`D` rudder and nose wheel, `B` brakes, `G` wind, `R` reset) plus `C` for the
- * camera cycle. What the browser adds is the release: `keyup` springs a stick back
+ * `A`/`D` rudder and nose wheel, `F` flaps, `B` brakes, `G` wind, `R` reset) plus
+ * `C` for the camera cycle. `F` steps the flap lever one declared setting per
+ * press, and on the Ranger — which has no flaps — it does nothing at all. What the
+ * browser adds is the release: `keyup` springs a stick back
  * to centre, which is why `input.ts` owns a discrete, spring-loaded stick and the
  * elevator's sign. Key repeats are dropped: the throttle lever's ramp already
- * covers a held key, and counting the browser's repeats as well would double it.
+ * covers a held key, counting the browser's repeats as well would double it, and a
+ * repeated `F` would skip a flap setting.
  *
  * The mouse belongs to the `free` camera and to nothing else: left-drag orbits,
  * the wheel changes the distance, right-drag pans the focus. The handlers live
@@ -239,7 +242,7 @@ export function startViewer(host: FrameHost): void {
 
     if (now - lastHud >= HUD_PERIOD_MS) {
       lastHud = now;
-      hud.update(hudRows(flight.readings(), viewer.cameras.mode));
+      hud.update(hudRows(flight.readings(), viewer.cameras.mode, flight.aircraft));
     }
 
     host.scheduleFrame(frame);

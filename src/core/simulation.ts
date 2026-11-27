@@ -119,6 +119,11 @@ export function initialState(conditions: InitialConditions = {}): FlightState {
  * test of the ground model need. The wheel the gear's layout steers — the nose
  * wheel on a tricycle, the tail wheel on a taildragger — steers with
  * `controls.rudder`, because that is the same pedal a pilot uses on the strip.
+ *
+ * `controls.flap` is the flap lever, 0 = clean. It reaches both the force (the
+ * lift and drag increments of a deflected panel) and the moment (the flap's own
+ * nose-down increment), and an airframe that declares no flaps refuses anything
+ * but 0 instead of ignoring it.
  */
 export function step(
   aircraft: Aircraft,
@@ -148,7 +153,7 @@ export function step(
 
   // Forces: aerodynamics plus thrust, all in the body frame, then gravity in world.
   const forceBody = add(
-    aerodynamicForce(aircraft, airspeedBody, atmosphere.density),
+    aerodynamicForce(aircraft, airspeedBody, atmosphere.density, controls.flap ?? 0),
     vec3(thrust, 0, 0),
   );
   const forceWorld = add(
