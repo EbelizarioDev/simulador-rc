@@ -20,8 +20,9 @@ import { readFileSync } from 'node:fs';
 import { Box3, Vector3, type BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { validateAircraft, type Aircraft } from '../../src/core/aircraft';
+import { gearStations, validateAircraft, type Aircraft } from '../../src/core/aircraft';
 import { AIRCRAFT } from '../../src/app/flight';
+import { aircraftById } from '../../src/data/aircraft/registry';
 import {
   airframeDimensions,
   aileronGeometry,
@@ -32,12 +33,17 @@ import {
   fuselageGeometry,
   fuselageRingPoints,
   gearLegGeometry,
+  mainGearGeometry,
   panelChordAt,
   panelPlanformAt,
   propellerDiscGeometry,
   propellerGeometry,
   tailplaneGeometry,
+  thirdLegGeometry,
+  thirdWheelGeometry,
+  thirdWheelHubGeometry,
   wheelGeometry,
+  wheelHubGeometry,
   wingGeometry,
   wingTipCheckersGeometry,
   CABIN_RISE_TO_FUSELAGE_DEPTH,
@@ -56,6 +62,9 @@ const RAW = readFileSync(
   new URL('../../src/data/aircraft/ranger-v2-1220.json', import.meta.url),
   'utf8',
 );
+
+/** The owner's second airframe: the taildragger the tricycle's gear could not describe. */
+const PA18 = aircraftById('pa18-super-cub-1700').aircraft;
 
 /** The same data file with one or two numbers moved, to prove the mesh follows. */
 function variant(patch: {
@@ -154,13 +163,16 @@ describe('the airframe dimensions come from the data file', () => {
     expect(dimensions.fin.area).toBeCloseTo(AIRCRAFT.geometry.verticalTailArea, 12);
   });
 
-  it('takes the three gear stations, the track and the wheel radius', () => {
-    expect(dimensions.gear.noseStationX).toBe(AIRCRAFT.gear.noseWheelArmAheadOfCg);
+  it('takes the stations, the track and both wheel radii from the data file', () => {
+    expect(dimensions.gear.thirdStationId).toBe('nose');
+    expect(dimensions.gear.thirdStationX).toBe(AIRCRAFT.gear.noseWheelArmAheadOfCg);
     expect(dimensions.gear.mainStationX).toBe(-AIRCRAFT.gear.mainWheelArmBehindCg);
     expect(dimensions.gear.halfTrack).toBe(AIRCRAFT.gear.halfTrack);
     expect(dimensions.gear.track).toBe(2 * AIRCRAFT.gear.halfTrack);
     expect(dimensions.gear.wheelRadius).toBe(AIRCRAFT.gear.wheelRadius);
+    expect(dimensions.gear.thirdWheelRadius).toBe(AIRCRAFT.gear.wheelRadius);
     expect(dimensions.gear.axleY).toBe(-AIRCRAFT.gear.axleHeightBelowCg);
+    expect(dimensions.gear.thirdAxleY).toBe(-AIRCRAFT.gear.axleHeightBelowCg);
   });
 
   it('takes the propeller diameter and pitch, and derives the blade incidence', () => {
@@ -181,6 +193,114 @@ describe('the airframe dimensions come from the data file', () => {
     expect(dimensions.noseX).toBeGreaterThan(0);
     expect(dimensions.tailX).toBeLessThan(0);
     expect(dimensions.tailX).toBeLessThan(dimensions.wing.leadingEdgeX - dimensions.wing.rootChord);
+  });
+});
+
+/**
+ * The gear stations are the layout's, signed in body axes, and never the tricycle's.
+ *
+ * S3 of `odd/tasks/pa18-super-cub.md` is the defect these close: the gear dimensions used to read
+ * `gear.mainWheelArmBehindCg` and `gear.noseWheelArmAheadOfCg`, which `validateAircraft` writes as
+ * `NaN` on a taildragger (L3), so selecting the PA-18 built its legs and wheels at `NaN` — three
+ * geometries with a non-finite bounding box and a model drawn without gear. The fix is the one rule
+ * L3 stated for the ground model: the stations come from `gearStations(aircraft)`, the single place
+ * a layout's named arms become signed offsets, so the renderer no longer re-derives a layout rule
+ * of its own and cannot read a tricycle-only field at all.
+ */
+describe('the gear stations come from the layout, signed in body axes', () => {
+  const cub = airframeDimensions(PA18);
+  const cubStations = gearStations(PA18);
+  const ranger = airframeDimensions(AIRCRAFT);
+
+  it('places the PA-18 on its own three stations, all finite', () => {
+    for (const value of [
+      cub.gear.mainStationX,
+      cub.gear.thirdStationX,
+      cub.gear.halfTrack,
+      cub.gear.track,
+      cub.gear.wheelRadius,
+      cub.gear.wheelWidth,
+      cub.gear.thirdWheelRadius,
+      cub.gear.thirdWheelWidth,
+      cub.gear.axleY,
+      cub.gear.thirdAxleY,
+    ]) {
+      expect(Number.isFinite(value)).toBe(true);
+    }
+    // One source: the stations `gearStations` reports, and not the data file's arm names.
+    expect(cub.gear.mainStationX).toBe(cubStations[0].armX);
+    expect(cub.gear.thirdStationX).toBe(cubStations[2].armX);
+    expect(cub.gear.thirdStationId).toBe('tail');
+    expect(cub.gear.halfTrack).toBe(Math.abs(cubStations[0].armY));
+    expect(cub.gear.wheelRadius).toBe(cubStations[0].tyreRadius);
+    expect(cub.gear.thirdWheelRadius).toBe(cubStations[2].tyreRadius);
+    expect(cub.gear.axleY).toBe(-cubStations[0].axleDrop);
+    expect(cub.gear.thirdAxleY).toBe(-cubStations[2].axleDrop);
+    // A taildragger's topology, signed: positive x is forward, so the mains are ahead of the CG,
+    // the tail wheel is behind it, and the mains are the forward contact pair.
+    expect(cub.gear.mainStationX).toBeGreaterThan(0);
+    expect(cub.gear.thirdStationX).toBeLessThan(0);
+    expect(cub.gear.mainStationX).toBeGreaterThan(cub.gear.thirdStationX);
+  });
+
+  it('draws the tail wheel at the airframe\'s own radius, not the mains\'', () => {
+    expect(cub.gear.thirdWheelRadius).toBe(PA18.gear.tailWheelRadius);
+    expect(cub.gear.thirdWheelRadius).toBeLessThan(cub.gear.wheelRadius);
+    const tail = thirdWheelGeometry(cub.gear);
+    const radius = cub.gear.thirdWheelRadius;
+    const inscribed = 2 * radius * Math.cos(Math.PI / WHEEL_SEGMENTS);
+    for (const axis of ['x', 'y'] as const) {
+      expect(extent(tail, axis)).toBeGreaterThanOrEqual(inscribed - 1e-6);
+      expect(extent(tail, axis)).toBeLessThanOrEqual(2 * radius + 1e-6);
+    }
+  });
+
+  it('keeps the tricycle\'s nose wheel ahead of its mains', () => {
+    expect(ranger.gear.thirdStationId).toBe('nose');
+    expect(ranger.gear.thirdStationX).toBeGreaterThan(0);
+    expect(ranger.gear.mainStationX).toBeLessThan(0);
+    expect(ranger.gear.thirdStationX).toBe(AIRCRAFT.gear.noseWheelArmAheadOfCg);
+    expect(ranger.gear.thirdWheelRadius).toBe(ranger.gear.wheelRadius);
+  });
+
+  it('refuses a station it cannot place, naming the field and the aircraft', () => {
+    const noMain: Aircraft = {
+      ...AIRCRAFT,
+      gear: { ...AIRCRAFT.gear, mainWheelArmBehindCg: Number.NaN },
+    };
+    expect(() => airframeDimensions(noMain)).toThrow(/gear\.mainStationX/);
+    expect(() => airframeDimensions(noMain)).toThrow(AIRCRAFT.name);
+
+    const noThird: Aircraft = {
+      ...PA18,
+      gear: { ...PA18.gear, tailWheelArmBehindCg: Number.NaN },
+    };
+    expect(() => airframeDimensions(noThird)).toThrow(/gear\.thirdStationX/);
+    expect(() => airframeDimensions(noThird)).toThrow(PA18.name);
+  });
+
+  it('emits no non-finite vertex in any gear geometry, for either aircraft', () => {
+    for (const aircraft of [AIRCRAFT, PA18]) {
+      const dimensionsForAircraft = airframeDimensions(aircraft);
+      const geometries = [
+        mainGearGeometry(dimensionsForAircraft),
+        thirdLegGeometry(dimensionsForAircraft),
+        gearLegGeometry(dimensionsForAircraft),
+        wheelGeometry(dimensionsForAircraft.gear),
+        thirdWheelGeometry(dimensionsForAircraft.gear),
+        wheelHubGeometry(dimensionsForAircraft.gear),
+        thirdWheelHubGeometry(dimensionsForAircraft.gear),
+      ];
+      for (const geometry of geometries) {
+        const attribute = geometry.getAttribute('position');
+        expect(attribute.count).toBeGreaterThan(0);
+        for (let index = 0; index < attribute.count; index += 1) {
+          expect(Number.isFinite(attribute.getX(index))).toBe(true);
+          expect(Number.isFinite(attribute.getY(index))).toBe(true);
+          expect(Number.isFinite(attribute.getZ(index))).toBe(true);
+        }
+      }
+    }
   });
 });
 

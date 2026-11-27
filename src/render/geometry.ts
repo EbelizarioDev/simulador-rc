@@ -16,9 +16,9 @@
  * never think about world axes.
  *
  * **What is a data dimension and what is a shape ratio.** The spans, areas, the
- * overall length, the three gear stations, the wheel radius and the propeller's
- * diameter and pitch are read from the aircraft. The data file does not carry a
- * taper ratio, a thickness-to-chord ratio, a dihedral angle, a tip rounding, a
+ * overall length, the gear's three stations and each wheel's own radius, and the
+ * propeller's diameter and pitch are read from the aircraft. The data file does not
+ * carry a taper ratio, a thickness-to-chord ratio, a dihedral angle, a tip rounding, a
  * fuselage section or a tyre's proportions; those are declared below as named
  * ratios *of* a published dimension, so they can be argued with and so that
  * changing a published dimension still changes the mesh.
@@ -29,8 +29,9 @@
  * that copies a Cessna 150/172: a rounded, tapering fuselage with a cabin under a
  * wraparound glazing, a cowl and spinner ahead of it, a wing on struts with
  * dihedral, rounded tips and ailerons, a tailplane with an elevator, a rounded fin
- * with a dorsal fillet and a rudder, and the sprung steerable nose leg of the real
- * model. Shape and proportion carry that reading; the repository is text-only, so
+ * with a dorsal fillet and a rudder, and the sprung steerable leg the layout puts at
+ * the third station — a sprung nose leg on a tricycle, a short tail leg on a
+ * taildragger. Shape and proportion carry that reading; the repository is text-only, so
  * there is no image anywhere and the livery is flat colour.
  *
  * **The visible wing is smaller than the wing that flies — on purpose, for now.** The
@@ -75,7 +76,8 @@ import {
   Vector3,
 } from 'three';
 
-import { meanChord, type Aircraft } from '../core/aircraft';
+import { gearStations, meanChord, type Aircraft } from '../core/aircraft';
+import { restHeight } from '../core/ground';
 
 /* -------------------------------------------------------------------------- */
 /* Shape ratios the data file does not carry                                   */
@@ -498,6 +500,16 @@ export const MAIN_LEG_RAKE_TO_ROOT_CHORD = 0.22;
 /** How far the nose leg's attachment sits aft of its axle. */
 export const NOSE_LEG_RAKE_TO_ROOT_CHORD = 0.17;
 
+/**
+ * How far the tail leg's attachment sits **ahead** of its axle, in root chords.
+ *
+ * The mirror of the nose leg's rake: a tail wheel hangs from a short fork whose trunnion is ahead of
+ * the wheel, so the strut runs down and back to the axle. A declared shape ratio, not a published
+ * dimension — FMS publishes the tyre and the layout, not the fork's length, and the PA-18's
+ * three-view (S5, not yet received) is what would replace it.
+ */
+export const TAIL_LEG_RAKE_TO_ROOT_CHORD = 0.09;
+
 /** Wing strut radius, metres: the real model's plastic struts are flat, not rods. */
 export const WING_STRUT_HALF_WIDTH_M = 0.009;
 
@@ -644,16 +656,52 @@ export interface PropellerDimensions {
   readonly stationX: number;
 }
 
-/** The tricycle gear: three stations, one track, one tyre. */
+/** The wheel the layout puts at the third station: a tricycle's nose wheel, or a taildragger's tail wheel. */
+export type ThirdStationId = 'nose' | 'tail';
+
+/**
+ * The gear as three stations, a track and the two tyre sizes the layout declares.
+ *
+ * **The third station is named by its role, not by the Ranger's layout.** It is a
+ * *nose* leg ahead of the CG on a tricycle and a *tail* leg behind it on a taildragger,
+ * and the data file gives each layout its own names for the signed arm that places it
+ * (`GearParams` in `src/core/aircraft.ts`). This interface therefore states what a
+ * layout can satisfy honestly on both aircraft: `thirdStationX` and `thirdStationId`
+ * for the wheel at the back or the front, and the third tyre's own radius and width
+ * beside the main wheel's, because the PA-18's 0.020 m tail wheel is not its 0.0794 m
+ * balloon tyre. A tricycle's third wheel happens to be the same size as its mains;
+ * that is a fact of its data, not an assumption this file is allowed to make.
+ *
+ * **Why it is built from `gearStations`, and why a NaN cannot escape.** The arms in
+ * the data file are positive magnitudes whose *names* state a direction, so a
+ * renderer that read `mainWheelArmBehindCg` or `noseWheelArmAheadOfCg` would re-derive
+ * a layout rule of its own and get `NaN` from a taildragger, whose arms are the other
+ * pair (`validateAircraft` writes the arm a layout does not have as `NaN`, never as a
+ * plausible lie). `gearStations(aircraft)` is the one place both layouts become signed
+ * body-axis offsets, so the dimensions are read from it and from nothing else. The
+ * builder then refuses a station it cannot place, naming the field and the aircraft:
+ * a gear dimension that is not a number is a build failure, never a mesh with `NaN`
+ * vertices that three.js can only warn about.
+ */
 export interface GearDimensions {
+  /** Local x of the main axle line: signed, positive ahead of the CG. */
   readonly mainStationX: number;
-  readonly noseStationX: number;
+  /** Local x of the third axle: the nose wheel ahead on a tricycle, the tail wheel behind. */
+  readonly thirdStationX: number;
+  /** Whether the third station is the tricycle's `nose` wheel or the taildragger's `tail` wheel. */
+  readonly thirdStationId: ThirdStationId;
   readonly halfTrack: number;
   readonly track: number;
+  /** Main tyre radius and width: the balloon tyre the mains stand on. */
   readonly wheelRadius: number;
   readonly wheelWidth: number;
-  /** Local y of the axle line, negative because it is below the CG. */
+  /** The third tyre's own radius and width: the tail wheel is smaller than the mains. */
+  readonly thirdWheelRadius: number;
+  readonly thirdWheelWidth: number;
+  /** Local y of the main axle line, negative because it is below the CG. */
   readonly axleY: number;
+  /** Local y of the third axle, from the third station's own drop below the CG. */
+  readonly thirdAxleY: number;
 }
 
 /** The canopy bubble, which is also where the pilot's eye is. */
@@ -1106,6 +1154,78 @@ function panelRoundStart(panel: PanelDimensions): number {
   return panel.span / 2 - panel.tipChord * TIP_CORNER_TO_TIP_CHORD;
 }
 
+/** Every gear number that is a placeable length or radius: the station id is a name, not one. */
+type PlaceableGearDimension = Exclude<keyof GearDimensions, 'thirdStationId'>;
+
+/** The fields the builder checks, in the order a broken station is reported. */
+const PLACEABLE_GEAR_DIMENSIONS: readonly PlaceableGearDimension[] = [
+  'mainStationX',
+  'thirdStationX',
+  'halfTrack',
+  'track',
+  'axleY',
+  'thirdAxleY',
+  'wheelRadius',
+  'wheelWidth',
+  'thirdWheelRadius',
+  'thirdWheelWidth',
+];
+
+/**
+ * One gear dimension, or a build failure naming the field and the aircraft.
+ *
+ * The old dimensions read `mainWheelArmBehindCg` and `noseWheelArmAheadOfCg` directly, and those are
+ * `NaN` on a taildragger by design, so the PA-18 was built with `NaN` stations: three geometries
+ * with a non-finite bounding box and a model drawn without legs or wheels. A silent mesh is the
+ * failure mode this guard removes — it is at the boundary where the gear dimensions are built, so
+ * no future airframe can reintroduce it by handing the builders a station that is not there.
+ */
+function requireFiniteGearDimension(
+  aircraft: Aircraft,
+  field: PlaceableGearDimension,
+  value: number,
+): void {
+  if (!Number.isFinite(value)) {
+    throw new Error(
+      `airframeDimensions: gear.${field} is not finite for aircraft "${aircraft.name}"; ` +
+        'a gear station that cannot be placed is a build failure, never a mesh with NaN vertices',
+    );
+  }
+}
+
+/**
+ * The gear dimensions, placed from the layout's own signed stations.
+ *
+ * `gearStations` is the single place the data file's positive, name-directed arms become signed
+ * body-axis offsets, so both layouts are read the same way here: a taildragger's mains come out
+ * ahead of the CG and its tail wheel behind, a tricycle's mains behind and its nose wheel ahead,
+ * with no sign written down twice. The third station keeps its own wheel radius and axle drop, so
+ * the tail wheel is the size its data declares instead of borrowing the mains' balloon tyre.
+ */
+function gearDimensions(aircraft: Aircraft): GearDimensions {
+  const [main, , third] = gearStations(aircraft);
+  const wheelRadius = main.tyreRadius;
+  const thirdWheelRadius = third.tyreRadius;
+  const halfTrack = Math.abs(main.armY);
+  const dimensions: GearDimensions = {
+    mainStationX: main.armX,
+    thirdStationX: third.armX,
+    thirdStationId: third.id === 'tail' ? 'tail' : 'nose',
+    halfTrack,
+    track: 2 * halfTrack,
+    wheelRadius,
+    wheelWidth: wheelRadius * WHEEL_WIDTH_TO_RADIUS,
+    thirdWheelRadius,
+    thirdWheelWidth: thirdWheelRadius * WHEEL_WIDTH_TO_RADIUS,
+    axleY: -main.axleDrop,
+    thirdAxleY: -third.axleDrop,
+  };
+  for (const field of PLACEABLE_GEAR_DIMENSIONS) {
+    requireFiniteGearDimension(aircraft, field, dimensions[field]);
+  }
+  return dimensions;
+}
+
 /**
  * The airframe's dimensions, every one of them from `aircraft`.
  *
@@ -1113,7 +1233,7 @@ function panelRoundStart(panel: PanelDimensions): number {
  * here: the published length wins over the estimated tail arm.
  */
 export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
-  const { geometry, gear, prop, mass, control, derivatives } = aircraft;
+  const { geometry, prop, mass, control, derivatives } = aircraft;
   // The published mean chord — `area / span` — is what the section's **thickness** still reads (see
   // `WING_THICKNESS_TO_CHORD`). It is no longer the chord the panel is drawn with.
   const chord = meanChord(aircraft);
@@ -1269,15 +1389,11 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     stationX: propellerStationX,
   };
 
-  const gearDimensions: GearDimensions = {
-    mainStationX: -gear.mainWheelArmBehindCg,
-    noseStationX: gear.noseWheelArmAheadOfCg,
-    halfTrack: gear.halfTrack,
-    track: 2 * gear.halfTrack,
-    wheelRadius: gear.wheelRadius,
-    wheelWidth: gear.wheelRadius * WHEEL_WIDTH_TO_RADIUS,
-    axleY: -gear.axleHeightBelowCg,
-  };
+  // The gear's stations, the track and both tyre sizes come from `gearStations` — the one place a
+  // layout's named arms become signed offsets — so this file cannot read a tricycle-only field and
+  // a taildragger's tail wheel is placed as what it is. The builder refuses a station it cannot
+  // place: a gear dimension that is not finite is a build failure, not a mesh of `NaN` vertices.
+  const gear = gearDimensions(aircraft);
 
   // The cockpit camera's eye reads the greenhouse: the same station, length, height and
   // centre, so the camera and the geometry cannot disagree about where the cabin is.
@@ -1377,7 +1493,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     tailplane,
     fin,
     propeller,
-    gear: gearDimensions,
+    gear,
     canopy,
     aileron,
     elevator,
@@ -1385,7 +1501,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     navLights,
     struts,
     cabin,
-    restHeight: gear.axleHeightBelowCg + gear.wheelRadius,
+    restHeight: restHeight(aircraft),
   };
 }
 
@@ -2516,15 +2632,15 @@ export function navLightGeometry(radius: number): BufferGeometry {
 /* -------------------------------------------------------------------------- */
 
 /**
- * One tyre: a pneumatic profile revolved about the axle (local +z).
+ * One tyre: a pneumatic profile revolved about the axle (local +z), at a radius and half width.
  *
- * The shoulder is rounded and the tread is the published radius, because the tyre
- * the owner flies is the oversized pneumatic one, not the stock foam wheel — and
- * because a test measures the model's lowest point against that radius.
+ * The shoulder is rounded and the tread is that radius, because the tyre the owner flies is the
+ * oversized pneumatic one, not the stock foam wheel — and because a test measures the model's
+ * lowest point against the radius the airframe declares. Taking the two sizes as arguments is what
+ * lets the main balloon tyre and the taildragger's small tail wheel be the same tyre geometry
+ * family, from the same builders, at the sizes their own data gives.
  */
-export function wheelGeometry(gear: GearDimensions): BufferGeometry {
-  const radius = gear.wheelRadius;
-  const halfWidth = gear.wheelWidth / 2;
+function tyreGeometry(radius: number, halfWidth: number): BufferGeometry {
   const profile = [
     new Vector2(radius * WHEEL_HUB_RADIUS_TO_RADIUS, -halfWidth),
     new Vector2(radius * 0.86, -halfWidth),
@@ -2549,12 +2665,27 @@ export function wheelGeometry(gear: GearDimensions): BufferGeometry {
   return mergePositions([tyre, ...beads]);
 }
 
-/** The hub that shows through the tyre: the wheel's visible centre. */
-export function wheelHubGeometry(gear: GearDimensions): BufferGeometry {
+/** The mains' balloon tyre, at the radius and width the gear's main station declares. */
+export function wheelGeometry(gear: GearDimensions): BufferGeometry {
+  return tyreGeometry(gear.wheelRadius, gear.wheelWidth / 2);
+}
+
+/**
+ * The third station's tyre: the tail wheel's own small one, or a tricycle's nose wheel.
+ *
+ * On a tricycle this is the same size as the mains, and on the PA-18 it is 0.020 m against their
+ * 0.0794 m, so it is built from the gear's own third radius rather than borrowing the mains'.
+ */
+export function thirdWheelGeometry(gear: GearDimensions): BufferGeometry {
+  return tyreGeometry(gear.thirdWheelRadius, gear.thirdWheelWidth / 2);
+}
+
+/** The hub that shows through the tyre: the wheel's visible centre, at a radius and width. */
+function hubGeometry(radius: number, width: number): BufferGeometry {
   const geometry = new CylinderGeometry(
-    gear.wheelRadius * WHEEL_HUB_RADIUS_TO_RADIUS,
-    gear.wheelRadius * WHEEL_HUB_RADIUS_TO_RADIUS,
-    gear.wheelWidth * 1.04,
+    radius * WHEEL_HUB_RADIUS_TO_RADIUS,
+    radius * WHEEL_HUB_RADIUS_TO_RADIUS,
+    width * 1.04,
     16,
     1,
   );
@@ -2565,12 +2696,12 @@ export function wheelHubGeometry(gear: GearDimensions): BufferGeometry {
   const bolts: BufferGeometry[] = [];
   for (let index = 0; index < 5; index += 1) {
     const angle = (2 * Math.PI * index) / 5;
-    const across = gear.wheelRadius * 0.3;
+    const across = radius * 0.3;
     for (const side of [1, -1]) {
       const stud = new CylinderGeometry(
-        gear.wheelRadius * 0.055,
-        gear.wheelRadius * 0.055,
-        gear.wheelWidth * 0.1,
+        radius * 0.055,
+        radius * 0.055,
+        width * 0.1,
         6,
         1,
       );
@@ -2578,12 +2709,22 @@ export function wheelHubGeometry(gear: GearDimensions): BufferGeometry {
       stud.translate(
         Math.cos(angle) * across,
         Math.sin(angle) * across,
-        side * ((gear.wheelWidth * 1.04) / 2),
+        side * ((width * 1.04) / 2),
       );
       bolts.push(stud);
     }
   }
   return mergePositions([geometry, ...bolts]);
+}
+
+/** The mains' hub, sized from the gear's main tyre. */
+export function wheelHubGeometry(gear: GearDimensions): BufferGeometry {
+  return hubGeometry(gear.wheelRadius, gear.wheelWidth);
+}
+
+/** The third station's hub, sized from that wheel's own tyre. */
+export function thirdWheelHubGeometry(gear: GearDimensions): BufferGeometry {
+  return hubGeometry(gear.thirdWheelRadius, gear.thirdWheelWidth);
 }
 
 /**
@@ -2697,16 +2838,18 @@ export function mainGearGeometry(dimensions: AirframeDimensions): BufferGeometry
 
 /**
  * The nose leg: the real model's spring-cushioned steerable leg, in its own frame
- * (the origin is the steering axis at the nose station, so the assembly can turn
+ * (the origin is the steering axis at the third station, so the assembly can turn
  * about y without moving).
  *
  * A shaft, a visible coil spring, a fork that straddles the tyre and the axle. It
  * is deliberately *not* merged with the main legs: it steers, so it has to be its
- * own part.
+ * own part. Every size here is the **third station's own** — the nose wheel's radius,
+ * width and axle drop — so a tricycle's leg is the size its data declares and a
+ * taildragger never reaches for this builder through a borrowed nose arm.
  */
 export function noseLegGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const { gear, fuselageHeight } = dimensions;
-  const radius = gear.wheelRadius;
+  const radius = gear.thirdWheelRadius;
   const coilRadius = radius * NOSE_SPRING_RADIUS_TO_WHEEL_RADIUS;
   const wireRadius = radius * NOSE_SPRING_WIRE_TO_WHEEL_RADIUS;
   const forkThickness = radius * NOSE_FORK_THICKNESS_TO_WHEEL_RADIUS;
@@ -2716,8 +2859,8 @@ export function noseLegGeometry(dimensions: AirframeDimensions): BufferGeometry 
   const rake = dimensions.wing.rootChord * NOSE_LEG_RAKE_TO_ROOT_CHORD;
   const top = new Vector3(-rake, -fuselageHeight * 0.12, 0);
   const springTop = new Vector3(-rake * 0.75, -fuselageHeight * 0.28, 0);
-  const springBottom = new Vector3(-rake * 0.2, gear.axleY + radius * 1.4, 0);
-  const axle = new Vector3(0, gear.axleY, 0);
+  const springBottom = new Vector3(-rake * 0.2, gear.thirdAxleY + radius * 1.4, 0);
+  const axle = new Vector3(0, gear.thirdAxleY, 0);
 
   const parts: BufferGeometry[] = [
     strut(top, new Vector3(-rake * 0.75, springTop.y + wireRadius * 2, 0), GEAR_LEG_RADIUS_M),
@@ -2741,11 +2884,11 @@ export function noseLegGeometry(dimensions: AirframeDimensions): BufferGeometry 
   }
 
   // The fork: two plates straddling the tyre, and the axle through it.
-  const halfSpace = gear.wheelWidth / 2 + forkThickness;
+  const halfSpace = gear.thirdWheelWidth / 2 + forkThickness;
   for (const side of [-1, 1] as const) {
     parts.push(
       flatStrut(
-        new Vector3(0, axle.y + radius * 0.5, side * gear.wheelWidth * 0.25),
+        new Vector3(0, axle.y + radius * 0.5, side * gear.thirdWheelWidth * 0.25),
         new Vector3(0, axle.y, side * halfSpace),
         forkThickness,
         GEAR_LEG_HALF_THICKNESS_M,
@@ -2796,14 +2939,100 @@ export function noseLegGeometry(dimensions: AirframeDimensions): BufferGeometry 
 }
 
 /**
- * The whole gear as one object: the two main legs plus the nose leg moved to its
- * station. The model mounts the nose leg separately (it steers), so this exists for
+ * The tail leg: the short steerable leg the layout puts behind the CG.
+ *
+ * A small wheel on a short fork under one strut, in its own frame (the origin is the steering axis
+ * at the third station, so the assembly turns about y without moving) — the same visual language as
+ * the nose leg, at the third station's own small tyre, so it is the tail wheel's size and not the
+ * mains'. There is no coil spring: the PA-18's tail wheel is a plain fork on a CNC bracket, and the
+ * shorter strut and fork are what make it read as the smaller wheel it is.
+ */
+export function tailLegGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  const { gear, fuselageHeight } = dimensions;
+  const radius = gear.thirdWheelRadius;
+  const halfWidth = gear.thirdWheelWidth / 2;
+  const forkThickness = radius * NOSE_FORK_THICKNESS_TO_WHEEL_RADIUS;
+
+  // The tail leg rakes the other way from the nose leg: its trunnion is ahead of the axle, so the
+  // strut runs down and back to the wheel that the pedal steers.
+  const rake = dimensions.wing.rootChord * TAIL_LEG_RAKE_TO_ROOT_CHORD;
+  const top = new Vector3(rake, -fuselageHeight * 0.12, 0);
+  const crown = new Vector3(0, gear.thirdAxleY + radius * 1.4, 0);
+  const axle = new Vector3(0, gear.thirdAxleY, 0);
+  const direction = new Vector3().subVectors(crown, top).normalize();
+
+  const parts: BufferGeometry[] = [strut(top, crown, GEAR_LEG_RADIUS_M)];
+
+  // The fork: two plates straddling the tyre, and the axle through it.
+  const halfSpace = halfWidth + forkThickness;
+  for (const side of [-1, 1] as const) {
+    parts.push(
+      flatStrut(
+        new Vector3(0, axle.y + radius * 0.5, side * halfWidth * 0.25),
+        new Vector3(0, axle.y, side * halfSpace),
+        forkThickness,
+        GEAR_LEG_HALF_THICKNESS_M,
+      ),
+    );
+  }
+  parts.push(
+    strut(
+      new Vector3(0, axle.y, -halfSpace - forkThickness),
+      new Vector3(0, axle.y, halfSpace + forkThickness),
+      GEAR_LEG_RADIUS_M * 0.7,
+    ),
+  );
+
+  // The fittings: a collar where the leg meets the tail cone and one at the fork's crown, the same
+  // family the main legs and the nose leg carry.
+  parts.push(
+    strut(
+      top.clone().addScaledVector(direction, -0.002),
+      top.clone().addScaledVector(direction, 0.008),
+      GEAR_LEG_RADIUS_M * 1.9,
+    ),
+  );
+  parts.push(
+    strut(
+      crown.clone().addScaledVector(direction, -0.008),
+      crown.clone().addScaledVector(direction, 0.001),
+      GEAR_LEG_RADIUS_M * 1.7,
+    ),
+  );
+  // The steering arm the pull-pull from the rudder servo drives, as the nose leg has.
+  parts.push(
+    flatStrut(
+      new Vector3(0, axle.y + radius * 1.15, 0),
+      new Vector3(-0.018, axle.y + radius * 1.25, radius * 0.5),
+      0.0032,
+      0.0018,
+    ),
+  );
+
+  return mergePositions(parts);
+}
+
+/**
+ * The third leg: the nose leg on a tricycle, the tail leg on a taildragger.
+ *
+ * One name for the wheel the layout puts at the third station, so the model that mounts it — it
+ * steers, so it is its own part — does not have to re-derive a layout rule here.
+ */
+export function thirdLegGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  return dimensions.gear.thirdStationId === 'tail'
+    ? tailLegGeometry(dimensions)
+    : noseLegGeometry(dimensions);
+}
+
+/**
+ * The whole gear as one object: the two main legs plus the third leg moved to its
+ * station. The model mounts the third leg separately (it steers), so this exists for
  * the geometry test, which measures the three legs as one airframe part.
  */
 export function gearLegGeometry(dimensions: AirframeDimensions): BufferGeometry {
-  const nose = noseLegGeometry(dimensions);
-  nose.translate(dimensions.gear.noseStationX, 0, 0);
-  return mergePositions([mainGearGeometry(dimensions), nose]);
+  const third = thirdLegGeometry(dimensions);
+  third.translate(dimensions.gear.thirdStationX, 0, 0);
+  return mergePositions([mainGearGeometry(dimensions), third]);
 }
 
 /**

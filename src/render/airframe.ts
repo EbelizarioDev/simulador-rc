@@ -16,9 +16,15 @@
  * 1. the attitude and position, from `FlightState`;
  * 2. the hinged surfaces — ailerons, elevator, rudder — at the throws the core
  *    derives from the published millimetre throws and the estimated chords
- *    (`flownDeflectionRad`), plus the nose wheel at the core's own `steerAngle`;
+ *    (`flownDeflectionRad`), plus the third wheel at the core's own `steerAngle`;
  * 3. the propeller at the airframe's design rpm times the throttle and the wheels
  *    at the ground speed over the tyre radius.
+ *
+ * **The third wheel is the layout's, and so is its name.** A tricycle's third wheel is the nose
+ * wheel ahead of the CG; a taildragger's is the tail wheel behind it, with its own smaller tyre. The
+ * model asks the airframe dimensions which one it has (`thirdWheelId`), mounts the matching leg in
+ * the assembly the pedal steers and spins the tyre at its own radius, so a PA-18 is not drawn with a
+ * nose wheel it does not have.
  *
  * **The per-frame path allocates nothing.** The frame turn is taken once from the
  * canonical helper at module load, so `update` copies into preallocated scratch
@@ -63,13 +69,15 @@ import {
   fuselageStripeGeometry,
   mainGearGeometry,
   navLightGeometry,
-  noseLegGeometry,
   panelLinesGeometry,
   propellerDiscGeometry,
   propellerGeometry,
   propellerTipsGeometry,
   rudderGeometry,
   tailplaneGeometry,
+  thirdLegGeometry,
+  thirdWheelGeometry,
+  thirdWheelHubGeometry,
   wheelGeometry,
   wheelHubGeometry,
   LIVERY,
@@ -79,6 +87,7 @@ import {
   type AirframeDimensions,
   type HingedGeometry,
   type NavLightDimensions,
+  type ThirdStationId,
 } from './geometry';
 import { nedToThree } from './frame';
 
@@ -107,8 +116,8 @@ export type AirframePartName =
   | 'navLightTail'
   | 'propellerDisc';
 
-/** The three wheels, named the way the ground model names them. */
-export type WheelName = 'mainLeft' | 'mainRight' | 'nose';
+/** The two main wheels, named the way the ground model names them. */
+export type MainWheelName = 'mainLeft' | 'mainRight';
 
 /** The hinged surfaces: their own rotation *is* the deflection. */
 export type SurfaceName = 'aileronLeft' | 'aileronRight' | 'elevator' | 'rudder';
@@ -118,11 +127,16 @@ export interface AirframeModel {
   readonly group: Group;
   readonly dimensions: AirframeDimensions;
   readonly parts: Readonly<Record<AirframePartName, Mesh>>;
-  /** The tyres. Each hub is a child of its tyre, so it turns with it. */
-  readonly wheels: Readonly<Record<WheelName, Mesh>>;
-  readonly wheelHubs: Readonly<Record<WheelName, Mesh>>;
+  /** The two main tyres. Each hub is a child of its tyre, so it turns with it. */
+  readonly wheels: Readonly<Record<MainWheelName, Mesh>>;
+  readonly wheelHubs: Readonly<Record<MainWheelName, Mesh>>;
+  /** The wheel the layout puts at the third station: `nose` on a tricycle, `tail` on a taildragger. */
+  readonly thirdWheelId: ThirdStationId;
+  /** The third tyre and its hub, at that wheel's own radius and its own axle drop. */
+  readonly thirdWheel: Mesh;
+  readonly thirdWheelHub: Mesh;
   readonly surfaces: Readonly<Record<SurfaceName, Mesh>>;
-  /** The nose leg and the nose wheel: the assembly the rudder steers. */
+  /** The third leg and its wheel: the assembly the rudder steers. */
   readonly steer: Group;
   /** The rotating assembly: hub and blades, at the propeller's station. */
   readonly propeller: Group;
@@ -281,8 +295,8 @@ const FRAME_TURN_INVERSE = FRAME_TURN.clone().invert();
 /** Scratch objects for the per-frame path; the allocation happens here, once. */
 const SCRATCH_ATTITUDE = new Quaternion();
 
-/** The three wheels, in one place so the per-frame loop allocates nothing. */
-const WHEEL_NAMES: readonly WheelName[] = ['mainLeft', 'mainRight', 'nose'];
+/** The two wheels the per-frame loop turns, in one place so it allocates nothing. */
+const MAIN_WHEEL_NAMES: readonly MainWheelName[] = ['mainLeft', 'mainRight'];
 
 function clampStick(value: number): number {
   return Math.max(-1, Math.min(1, value));
@@ -391,22 +405,25 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
     group.add(lens);
   }
 
-  // The gear: the two main legs are one merged mesh; the nose leg steers, so it
-  // lives inside the assembly that turns with the rudder.
+  // The gear: the two main legs are one merged mesh; the third leg steers, so it lives inside the
+  // assembly that turns with the rudder. Which leg that is — the nose leg or the tail leg — is the
+  // layout's, and the dimensions name it, so this file does not re-derive a layout rule.
+  const thirdId = dimensions.gear.thirdStationId;
   const steer = new Group();
-  steer.name = 'noseSteer';
-  steer.position.set(dimensions.gear.noseStationX, 0, 0);
-  const noseLeg = mesh(noseLegGeometry(dimensions), materials.leg);
-  noseLeg.name = 'noseLeg';
-  steer.add(noseLeg);
+  steer.name = `${thirdId}Steer`;
+  steer.position.set(dimensions.gear.thirdStationX, 0, 0);
+  const thirdLeg = mesh(thirdLegGeometry(dimensions), materials.leg);
+  thirdLeg.name = `${thirdId}Leg`;
+  steer.add(thirdLeg);
 
-  // The wheels. One tyre geometry and one hub geometry, shared by all three, and
-  // each hub is a child of its tyre so a rolling tyre cannot leave its hub behind.
+  // The wheels. One tyre geometry and one hub geometry for the mains; the third wheel has its own
+  // when it is a different size — the taildragger's small tail wheel — and shares the mains'
+  // otherwise. Each hub is a child of its tyre so a rolling tyre cannot leave its hub behind.
   const tyreGeometry = wheelGeometry(dimensions.gear);
   const hubGeometry = wheelHubGeometry(dimensions.gear);
-  const tyres = {} as Record<WheelName, Mesh>;
-  const hubs = {} as Record<WheelName, Mesh>;
-  for (const name of WHEEL_NAMES) {
+  const tyres = {} as Record<MainWheelName, Mesh>;
+  const hubs = {} as Record<MainWheelName, Mesh>;
+  for (const name of MAIN_WHEEL_NAMES) {
     const tyre = mesh(tyreGeometry, materials.tyre);
     tyre.name = `wheel-${name}`;
     const hub = mesh(hubGeometry, materials.hub);
@@ -425,9 +442,25 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
     dimensions.gear.axleY,
     dimensions.gear.halfTrack,
   );
+  // The third wheel, built and named for the role the layout gives it. Its geometry is the mains'
+  // only when the data declares the same radius; a tail wheel is its own smaller tyre.
+  const thirdSharesMainTyre =
+    dimensions.gear.thirdWheelRadius === dimensions.gear.wheelRadius &&
+    dimensions.gear.thirdWheelWidth === dimensions.gear.wheelWidth;
+  const thirdTyre = mesh(
+    thirdSharesMainTyre ? tyreGeometry : thirdWheelGeometry(dimensions.gear),
+    materials.tyre,
+  );
+  thirdTyre.name = `wheel-${thirdId}`;
+  const thirdHub = mesh(
+    thirdSharesMainTyre ? hubGeometry : thirdWheelHubGeometry(dimensions.gear),
+    materials.hub,
+  );
+  thirdHub.name = `hub-${thirdId}`;
+  thirdTyre.add(thirdHub);
   // Inside the steering assembly, whose origin is the steering axis.
-  tyres.nose.position.set(0, dimensions.gear.axleY, 0);
-  steer.add(tyres.nose);
+  thirdTyre.position.set(0, dimensions.gear.thirdAxleY, 0);
+  steer.add(thirdTyre);
   group.add(tyres.mainLeft, tyres.mainRight, steer);
 
   const propellerDisc = mesh(propellerDiscGeometry(dimensions.propeller), materials.disc);
@@ -485,6 +518,7 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
   const rudderThrow = flownDeflectionRad(aircraft, 'rudder');
 
   let wheelAngle = 0;
+  let thirdWheelAngle = 0;
   let propellerAngle = 0;
 
   return {
@@ -493,6 +527,9 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
     parts,
     wheels: tyres,
     wheelHubs: hubs,
+    thirdWheelId: thirdId,
+    thirdWheel: thirdTyre,
+    thirdWheelHub: thirdHub,
     surfaces,
     steer,
     propeller,
@@ -535,12 +572,15 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
       propellerAngle -= 2 * Math.PI * revolutionsPerSecond * dt;
       propeller.rotation.x = propellerAngle;
 
-      // A tyre on the ground turns at the ground speed over its own radius.
+      // A tyre on the ground turns at the ground speed over its own radius: the tail wheel is
+      // smaller than the mains, so it turns faster for the same roll.
       const groundSpeed = Math.hypot(state.velocity.x, state.velocity.y);
       wheelAngle -= (groundSpeed / dimensions.gear.wheelRadius) * dt;
-      for (const name of WHEEL_NAMES) {
+      for (const name of MAIN_WHEEL_NAMES) {
         tyres[name].rotation.z = wheelAngle;
       }
+      thirdWheelAngle -= (groundSpeed / dimensions.gear.thirdWheelRadius) * dt;
+      thirdTyre.rotation.z = thirdWheelAngle;
       // per-frame end
     },
   };

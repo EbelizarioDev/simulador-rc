@@ -471,3 +471,86 @@ Verification: `npx vitest run` **558 passed | 3 skipped (561)**, 33 files, all g
 exit 0; `npm run sign-off` **17 passed** and its **8 rows** unchanged — no coefficient, catalogue number
 or calibration figure moved, and the Ranger's smoke report still reads 10.9 m/s at t=2 and lifts off at
 t=3.
+
+**L6** (the gear half of T4 done; the commits are the parent's, so the row stays at `—`).
+
+Selecting the PA-18 used to draw it **without legs and wheels**, and this closes that: the renderer now
+reads the gear stations from `gearStations`, the same single place the ground model reads them, so a
+taildragger's signed stations are placed instead of the tricycle-only arms that are `NaN` on it (L3).
+The model is no longer a plausible lie about the gear, and the `Mesh` row stops apologising for it.
+
+**What was wrong.** `airframeDimensions` in `src/render/geometry.ts` built `GearDimensions` from
+`gear.mainWheelArmBehindCg` and `gear.noseWheelArmAheadOfCg` — the tricycle's pair. On the PA-18 those
+two fields are `NaN` by design, so `mainStationX` and `noseStationX` were `NaN`,
+`mainGearGeometry`, `noseLegGeometry` and the steer group were built at `NaN`, three geometries logged
+`computed min/max have NaN values`, and the Cub was drawn with a fuselage, wing and tail but no gear.
+It was reported rather than hidden in L5; this entry is that report closed.
+
+| before | after |
+|---|---|
+| `GearDimensions.mainStationX: -gear.mainWheelArmBehindCg` | `mainStationX: main.armX`, from `gearStations` |
+| `GearDimensions.noseStationX: gear.noseWheelArmAheadOfCg` | `thirdStationX: third.armX`, plus `thirdStationId: 'nose' \| 'tail'` |
+| one `wheelRadius` / `wheelWidth` for all three wheels | the mains' own, and `thirdWheelRadius` / `thirdWheelWidth` from the third station |
+| one `axleY` for all three wheels | `axleY` and `thirdAxleY`, each from its own station's `axleDrop` |
+| `restHeight: gear.axleHeightBelowCg + gear.wheelRadius` | `restHeight(aircraft)` — the core's own derived height (0.133 m on the Ranger, 0.19189 m on the PA-18) |
+
+**File by file.** `src/render/geometry.ts`: the interface is role-named and layout-agnostic; a private
+`gearDimensions(aircraft)` reads `gearStations` and checks every placeable field; the tyre and hub
+profiles are factored into `tyreGeometry`/`hubGeometry` so `wheelGeometry`/`wheelHubGeometry` (mains)
+and `thirdWheelGeometry`/`thirdWheelHubGeometry` share one family; `tailLegGeometry` is a new short
+fork-and-strut leg using the same `flatStrut`/`strut`/collar builders as the nose and main legs;
+`thirdLegGeometry` dispatches on `thirdStationId`; `noseLegGeometry` now reads the **third** station's
+radius, width and axle drop (identical numbers on the Ranger), and `gearLegGeometry` merges the main
+legs with whichever third leg the layout names. `src/render/airframe.ts`: the steer group is
+`noseSteer`/`tailSteer`, the leg `noseLeg`/`tailLeg`, the wheel `wheel-nose`/`wheel-tail`, the records
+`wheels`/`wheelHubs` carry the two mains and the third wheel is `thirdWheel`/`thirdWheelHub` with
+`thirdWheelId`; the tail tyre spins at its own radius. `src/app/hud.ts`: the `Mesh` row now says only
+what is still true — the **shapes** are the Ranger's until T4 — and nothing about missing gear.
+`src/render/viewer.ts` needed no change: it already rebuilds via `buildAirframe(aircraft)`, and the new
+`tests/render/airframe.test.ts` pins that the model's dimensions are `airframeDimensions`'.
+
+**The guard is the boundary, and it names what it refused.** A gear dimension that is not finite throws
+at the moment the dimensions are built, so a future airframe cannot reintroduce a silent mesh:
+`airframeDimensions: gear.mainStationX is not finite for aircraft "<name>"; a gear station that cannot
+be placed is a build failure, never a mesh with NaN vertices`. Every other field is checked the same
+way, in station order, so the message names the field and the aircraft rather than a console warning.
+
+**The Ranger did not move a single vertex.** A `git archive 87a8109` tree and this working tree (with
+`node_modules` symlinked) each built the Ranger's five gear geometries and dumped every position:
+`mainGear` 1032 vertices, `noseLeg` 2184, `gearLeg` 3216, `wheel` 3264, `wheelHub` 912 —
+**31,824 scalar values compared, 0 differing**, vertex counts equal. `dimensions.gear` differs only in
+its new fields (`thirdStationX` 0.12, `thirdStationId` `nose`, `thirdWheelRadius` 0.028,
+`thirdWheelWidth` 0.0252, `thirdAxleY` -0.105), and `restHeight` is 0.133 in both. The Ranger's gear
+meshes are bit-identical, not "within tolerance".
+
+**The PA-18's gear is now drawn from its own stations.** `mainStationX` +0.09 (mains ahead of the CG),
+`thirdStationX` -0.68 with `thirdStationId` `tail`, `thirdWheelRadius` 0.020 (its own, against the
+0.0794 m main balloon tyre), `thirdAxleY` -0.12. The assembled model's lowest drawn point is within
+0.12 mm of the strip at its 4.41° rest attitude — the core places a contact one body-axis radius below
+its axle, so a rigid tyre circle pitched by p reaches r(1−cos p) below the plane; the geometry cannot be
+tighter than the contact model it is seated on. A right pedal turns `tailSteer` positive (the linkage is
+reversed behind the CG), and the tail tyre spins at `groundSpeed / 0.020` where the mains spin at
+`groundSpeed / 0.0794`.
+
+**The guards are tests, through the public interface** (`tests/render/geometry.test.ts`,
+`airframe.test.ts`, `hud.test.ts`): the PA-18's dimensions equal `gearStations`' own signed arms,
+radius and drop; the tail station is behind the CG and the mains ahead of it; the tricycle keeps its
+nose station and shares the mains' tyre; an aircraft whose main or tail arm is `NaN` throws with the
+field and the airframe's name in the message; every vertex of seven gear geometries is finite for both
+aircraft; the tail wheel is the PA-18's own radius (and smaller than the mains); the assembled
+taildragger carries `wheel-tail`, `hub-tail`, `tailLeg`, `tailSteer` and no nose wheel; its dimensions
+are the ones `airframeDimensions` reports for both aircraft; and the `Mesh` row names only the shapes
+gap. The RED run was observed before the implementation: `npx vitest run` on those three files,
+**19 failed | 122 passed | 3 skipped**, the new geometry assertions failing on the missing fields and
+the `NaN`/no-throw station, the PA-18 model test on the missing `thirdWheel`, and the HUD test on the
+old `nor its taildragger gear`. Green after it: **141 passed | 3 skipped**.
+
+Verification: `npx vitest run` **572 passed | 3 skipped (575)**, 33 files, all green; `npx tsc --noEmit`
+exit 0; `npm run sign-off` **17 passed**, exit 0.
+
+**Left for the parent, outside this task's surfaces.** `tests/render/cameras.test.ts`'s suite docblock
+still says `GearDimensions` "declares the tricycle's two stations, so building the Cub's model feeds
+`NaN` … three warns about a NaN bounding box". That is no longer true — the suite passes unchanged and
+the Cub's model is finite — but the file is not in this task's allowed edit surfaces, so the stale note
+is reported rather than edited. T4's *shapes* remain the Ranger's; only the gear is now the selected
+airframe's own.

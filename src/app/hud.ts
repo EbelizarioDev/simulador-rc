@@ -24,8 +24,10 @@
  * selected, so he can never be unsure which one he is looking at. `Mesh` names the
  * model whose *shapes* are actually being drawn, which until T4 is the Ranger's
  * whatever airframe is loaded — a Cub-proportioned Ranger must not pass itself off
- * as a PA-18, so the row is flagged whenever the two disagree. The gear row reads
- * the wheel the airframe has (`wheelIds`), not the tricycle's trio.
+ * as a PA-18, so the row is flagged whenever the two disagree. The gear is not part
+ * of that disclaimer any more: `airframeDimensions` reads the stations from
+ * `gearStations`, so a taildragger's tail leg and tail wheel are drawn. The gear row
+ * reads the wheel the airframe has (`wheelIds`), not the tricycle's trio.
  */
 
 import type { CameraMode } from '../render/cameras';
@@ -145,20 +147,17 @@ function gearState(readings: Readings, aircraft: Aircraft): string {
  * airframe's dimensions it was handed, until T4 builds the Cub from the owner's
  * three-view. So the `Mesh` row names the model whose shapes are on the screen, and
  * is flagged whenever that is not the aircraft being flown: the owner must be told,
- * not left to read a Cub-proportioned Ranger as a PA-18.
+ * not left to read a Cub-proportioned Ranger as a PA-18. It says nothing about the
+ * gear: that is drawn from the airframe's own signed stations now, on both layouts.
  */
 function meshRow(aircraft: Aircraft): HudRow {
   const shapes = shapesSource();
   if (shapes.aircraft === aircraft) {
     return { label: 'Mesh', value: `${shapes.label} shapes` };
   }
-  // The taildragger's own gear is the other half of the same gap: `GearDimensions`
-  // in `src/render/geometry.ts` is the tricycle's, so this airframe's legs and tail
-  // wheel are not drawn at all yet (T2/T4). Saying so beats a model with no wheels.
-  const gear = aircraft.gear.layout === 'taildragger' ? ', nor its taildragger gear' : '';
   return {
     label: 'Mesh',
-    value: `${shapes.label} shapes; this aircraft\u2019s own are not modelled yet${gear}`,
+    value: `${shapes.label} shapes; this aircraft\u2019s own are not modelled yet`,
     flag: true,
   };
 }

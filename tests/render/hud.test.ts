@@ -349,6 +349,11 @@ describe('the flap lever on the keyboard', () => {
  * builds one set of shapes until T4 draws the Cub from its three-view. A
  * Cub-proportioned Ranger passing itself off as a PA-18 would be exactly the quiet
  * lie this repository refuses.
+ *
+ * The row must not apologise for the gear any more: `airframeDimensions` now reads
+ * the stations from `gearStations`, so the PA-18's tail leg and tail wheel are
+ * drawn. The *shapes* are still the Ranger's until T4; that is the only thing left
+ * to disclaim.
  */
 describe('the HUD names the aircraft it is flying', () => {
   it('names the selected airframe, and the model whose shapes are drawn', () => {
@@ -366,6 +371,10 @@ describe('the HUD names the aircraft it is flying', () => {
     expect(cubMesh.value).toContain('Ranger V2 1220');
     expect(cubMesh.value).toContain('not modelled');
     expect(cubMesh.flag).toBe(true);
+    // The gear is drawn from the layout's own stations now, so the row no longer
+    // says anything is missing about it.
+    expect(cubMesh.value).not.toContain('gear');
+    expect(cubMesh.value).not.toContain('nor its');
   });
 
   it('reads the gear off the wheel that airframe has, not the tricycle trio', () => {

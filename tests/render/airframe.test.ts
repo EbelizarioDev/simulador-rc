@@ -36,6 +36,7 @@ import {
 import { restHeight, steerAngle } from '../../src/core/ground';
 import { initialState } from '../../src/core/simulation';
 import { buildAirframe, type AirframePartName } from '../../src/render/airframe';
+import { aircraftById } from '../../src/data/aircraft/registry';
 import {
   airframeDimensions,
   finLeadingEdgeAt,
@@ -72,6 +73,9 @@ import {
 import { attitudeToThree, nedToThree } from '../../src/render/frame';
 
 const DIMENSIONS = airframeDimensions(AIRCRAFT);
+
+/** The owner's second airframe: the taildragger whose gear the tricycle's names cannot describe. */
+const PA18 = aircraftById('pa18-super-cub-1700').aircraft;
 
 /**
  * The cabin/wing station table the geometry builds, and the station arithmetic that reads it.
@@ -220,12 +224,16 @@ describe('the airframe reads as the owner\'s Ranger, part by part', () => {
   });
 
   it('carries three pneumatic tyres with a visible hub each, and a sprung nose leg', () => {
-    for (const wheel of ['mainLeft', 'mainRight', 'nose'] as const) {
+    for (const wheel of ['mainLeft', 'mainRight'] as const) {
       expect(model.group.getObjectByName(`wheel-${wheel}`)).toBe(model.wheels[wheel]);
       expect(model.wheelHubs[wheel]).toBeDefined();
       // A hub is a child of its tyre, so it turns with it without a second path.
       expect(model.wheels[wheel].children).toContain(model.wheelHubs[wheel]);
     }
+    // The third wheel is the one the layout names: the tricycle's nose wheel.
+    expect(model.thirdWheelId).toBe('nose');
+    expect(model.group.getObjectByName('wheel-nose')).toBe(model.thirdWheel);
+    expect(model.thirdWheel.children).toContain(model.thirdWheelHub);
     // The nose leg steers: the leg and its wheel are one assembly on a pivot.
     expect(model.steer.name).toBe('noseSteer');
     expect(model.steer.children.length).toBeGreaterThanOrEqual(2);
@@ -235,8 +243,8 @@ describe('the airframe reads as the owner\'s Ranger, part by part', () => {
     // Three tyres, three hubs, three lights: one geometry each, five draw calls
     // saved rather than five copies of the same vertices (S5).
     expect(model.wheels.mainLeft.geometry).toBe(model.wheels.mainRight.geometry);
-    expect(model.wheels.mainLeft.geometry).toBe(model.wheels.nose.geometry);
-    expect(model.wheelHubs.mainLeft.geometry).toBe(model.wheelHubs.nose.geometry);
+    expect(model.wheels.mainLeft.geometry).toBe(model.thirdWheel.geometry);
+    expect(model.wheelHubs.mainLeft.geometry).toBe(model.thirdWheelHub.geometry);
     expect(model.parts.navLightLeft.geometry).toBe(model.parts.navLightTail.geometry);
 
     // Both main legs are one merged mesh, and both struts are one merged mesh: the
@@ -332,7 +340,7 @@ describe('the model sits on the airframe axes', () => {
     };
     const left = local(model.wheels.mainLeft);
     const right = local(model.wheels.mainRight);
-    const nose = local(model.wheels.nose);
+    const nose = local(model.thirdWheel);
     expect(Math.abs(left.z - right.z)).toBeCloseTo(2 * AIRCRAFT.gear.halfTrack, 9);
     expect(nose.x - left.x).toBeCloseTo(
       AIRCRAFT.gear.noseWheelArmAheadOfCg + AIRCRAFT.gear.mainWheelArmBehindCg,
@@ -412,7 +420,7 @@ describe('a published dimension moved in the data file moves the model', () => {
     const box = verticesBox(model.parts.fuselage);
     expect(box.max.x - box.min.x).toBeCloseTo(1.1, 5);
     // The tyre is the published radius, measured on the shared geometry.
-    const tyre = localBox(model.wheels.nose);
+    const tyre = localBox(model.thirdWheel);
     expect(tyre.max.y - tyre.min.y).toBeGreaterThan(0.079);
     expect(tyre.max.y - tyre.min.y).toBeLessThan(0.0801);
   });
@@ -693,6 +701,101 @@ describe('the cabin is a greenhouse with a volume, not a decal', () => {
  * edge, with the gentle rear ramp descending aft from there.
  */
 /**
+ * The taildragger is drawn on its own three wheels.
+ *
+ * S3 of `odd/tasks/pa18-super-cub.md` records the defect these close: the gear dimensions read the
+ * tricycle's two arms, which are `NaN` on this airframe, so selecting the PA-18 built the main legs,
+ * the third leg and the steer group at `NaN` — three geometries with a non-finite bounding box and a
+ * model drawn without gear. The dimensions now come from `gearStations`, so the third station is the
+ * **tail** leg behind the CG with the tail wheel's own smaller radius, and the row that used to
+ * apologise for it no longer has anything to say (see `tests/render/hud.test.ts`).
+ */
+describe('the taildragger is drawn on its own three wheels', () => {
+  const dimensions = airframeDimensions(PA18);
+  const model = buildAirframe(PA18);
+  model.update(stripState(PA18), 0, STICK);
+
+  const local = (mesh: Mesh): Vector3 => {
+    mesh.updateWorldMatrix(true, false);
+    return model.group.worldToLocal(new Vector3().setFromMatrixPosition(mesh.matrixWorld));
+  };
+
+  it('is built from the dimensions `airframeDimensions` reports, for both aircraft', () => {
+    // What the viewer hangs in the scene is `buildAirframe(aircraft).dimensions`, so those have to
+    // be the dimensions a test measures rather than a second, independently derived set.
+    for (const aircraft of [AIRCRAFT, PA18]) {
+      expect(buildAirframe(aircraft).dimensions).toEqual(airframeDimensions(aircraft));
+    }
+  });
+
+  it('names the third leg and its wheel for the role the layout gives it', () => {
+    expect(model.thirdWheelId).toBe('tail');
+    expect(model.group.getObjectByName('wheel-tail')).toBe(model.thirdWheel);
+    expect(model.thirdWheel.children).toContain(model.thirdWheelHub);
+    expect(model.steer.name).toBe('tailSteer');
+    expect(model.steer.getObjectByName('tailLeg')).toBeDefined();
+    // And there is no nose wheel left over from the tricycle's names.
+    expect(model.group.getObjectByName('wheel-nose')).toBeUndefined();
+  });
+
+  it('puts the tail wheel behind the CG, on its own axle drop and its own small tyre', () => {
+    const tail = local(model.thirdWheel);
+    expect(tail.x).toBeCloseTo(dimensions.gear.thirdStationX, 9);
+    expect(tail.x).toBeLessThan(0);
+    expect(tail.z).toBeCloseTo(0, 9);
+    expect(tail.y).toBeCloseTo(dimensions.gear.thirdAxleY, 9);
+    const tyre = localBox(model.thirdWheel);
+    const diameter = tyre.max.y - tyre.min.y;
+    expect(diameter).toBeGreaterThan(2 * PA18.gear.tailWheelRadius - 1e-6);
+    expect(diameter).toBeLessThan(2 * PA18.gear.tailWheelRadius + 1e-6);
+    // It is a smaller wheel than the balloon tyre on the mains.
+    const main = localBox(model.wheels.mainLeft);
+    expect(diameter).toBeLessThan(main.max.y - main.min.y);
+  });
+
+  it('draws a finite airframe, with every wheel on the strip at its own rest attitude', () => {
+    model.group.traverse((object) => {
+      const mesh = object as Mesh;
+      if (mesh.geometry === undefined) {
+        return;
+      }
+      const attribute = mesh.geometry.getAttribute('position');
+      for (let index = 0; index < attribute.count; index += 1) {
+        expect(Number.isFinite(attribute.getX(index)), mesh.name).toBe(true);
+        expect(Number.isFinite(attribute.getY(index)), mesh.name).toBe(true);
+        expect(Number.isFinite(attribute.getZ(index)), mesh.name).toBe(true);
+      }
+    });
+    // The taildragger rests nose-up (4.41 deg) on all three contacts: every drawn point is at the
+    // strip. The core places a contact one **body-axis** radius below its axle, so a pitched tyre —
+    // a circle rigidly attached to the airframe — reaches r(1 - cos p) below the plane, 0.12 mm
+    // here; the geometry cannot be tighter than the contact model it is seated on.
+    const box = verticesBox(model.group);
+    expect(Math.abs(box.min.y)).toBeLessThan(0.0005);
+    expect(model.group.position.y).toBeCloseTo(restHeight(PA18), 9);
+  });
+
+  it('turns the tail wheel so a right pedal still yaws the nose right', () => {
+    model.update(stripState(PA18), 0, { ...STICK, rudder: 1 });
+    // The tail wheel is behind the CG, so the linkage turns it the other way and the steer group's
+    // own rotation is positive where a nose wheel's was negative.
+    expect(steerAngle(PA18, 1)).toBeLessThan(0);
+    expect(steerAngle(AIRCRAFT, 1)).toBeGreaterThan(0);
+    expect(model.steer.rotation.y).toBeCloseTo(-steerAngle(PA18, 1), 12);
+    expect(model.steer.rotation.y).toBeGreaterThan(0);
+  });
+
+  it('spins the small tyre faster, at the ground speed over its own radius', () => {
+    model.update(initialState({ velocity: vec3(5, 0, 0) }), 0, STICK);
+    const before = model.thirdWheel.rotation.z;
+    model.update(initialState({ velocity: vec3(5, 0, 0) }), 0.1, STICK);
+    const turned = model.thirdWheel.rotation.z - before;
+    expect(Math.abs(turned)).toBeCloseTo((5 / PA18.gear.tailWheelRadius) * 0.1, 6);
+    expect(Math.abs(turned)).toBeGreaterThan((5 / PA18.gear.wheelRadius) * 0.1);
+  });
+});
+
+/**
  * The nose gear, placed by the owner.
  *
  * "Recorre la rueda hacia atrás, un poco más atrás del cowling. (5.08 * 6.35 * 5.08 cm)"
@@ -713,7 +816,7 @@ describe('the nose gear sits behind the cowling', () => {
   };
 
   it('puts the axle behind the cowling and inside the visible nose', () => {
-    const nose = local(model.wheels.nose);
+    const nose = local(model.thirdWheel);
     // Behind the cowl's seam…
     expect(nose.x).toBeLessThan(cowlSeamX);
     // …and inside the nose, aft of the spinner, with the whole unit clear of the spinner.
@@ -722,7 +825,7 @@ describe('the nose gear sits behind the cowling', () => {
     expect(DIMENSIONS.noseX - nose.x).toBeGreaterThan(0.15);
     // Every part of the nose gear is inside the visible airframe as well.
     let furthest = Number.NEGATIVE_INFINITY;
-    for (const mesh of [model.wheels.nose, ...model.steer.children] as Mesh[]) {
+    for (const mesh of [model.thirdWheel, ...model.steer.children] as Mesh[]) {
       const attribute = mesh.geometry.getAttribute('position');
       mesh.updateWorldMatrix(true, false);
       for (let index = 0; index < attribute.count; index += 1) {
@@ -738,7 +841,7 @@ describe('the nose gear sits behind the cowling', () => {
   });
 
   it('takes the arm from the data file, and keeps the tyre on the ground', () => {
-    const nose = local(model.wheels.nose);
+    const nose = local(model.thirdWheel);
     expect(nose.x).toBeCloseTo(AIRCRAFT.gear.noseWheelArmAheadOfCg, 9);
     expect(AIRCRAFT.gear.noseWheelArmAheadOfCg).toBeGreaterThan(0.05);
     expect(AIRCRAFT.gear.noseWheelArmAheadOfCg).toBeLessThan(0.16);
@@ -1115,7 +1218,7 @@ describe('the layout in fractions of the visible length', () => {
       return model.group.worldToLocal(new Vector3().setFromMatrixPosition(mesh.matrixWorld));
     };
     model.update(stripState(AIRCRAFT), 0, STICK);
-    const nose = local(model.wheels.nose);
+    const nose = local(model.thirdWheel);
     const left = local(model.wheels.mainLeft);
     expect(nose.x).toBeCloseTo(AIRCRAFT.gear.noseWheelArmAheadOfCg, 9);
     expect(left.x).toBeCloseTo(-AIRCRAFT.gear.mainWheelArmBehindCg, 9);
@@ -2164,7 +2267,7 @@ describe('the proportions, as measured against the photographs', () => {
       // The nose leg's visible length against a main leg's: from the fuselage's own
       // surface at each station down to the axles.
       noseLegOverMainLeg:
-        (dimensions.gear.axleY + fuselageTopAt(dimensions, dimensions.gear.noseStationX)) /
+        (dimensions.gear.axleY + fuselageTopAt(dimensions, dimensions.gear.thirdStationX)) /
         (dimensions.gear.axleY + fuselageTopAt(dimensions, dimensions.gear.mainStationX)),
       // The glazing's height against the cabin's depth: the waist to the roof.
       glazingOverCabin: (dimensions.fuselageHeight / 2 - 0.0155) / dimensions.fuselageHeight,
@@ -2281,8 +2384,8 @@ describe('the shapes the photographs settle', () => {
   it('builds the tyre and hub out of the published wheel radius', () => {
     // `Tren de aterrizaje-Vista inferior.jpg`: a plain black tyre on a light hub.
     const radius = AIRCRAFT.gear.wheelRadius;
-    const tyre = localBox(model.wheels.nose);
-    const hub = localBox(model.wheelHubs.nose);
+    const tyre = localBox(model.thirdWheel);
+    const hub = localBox(model.thirdWheelHub);
     const tyreDiameter = tyre.max.y - tyre.min.y;
     const hubDiameter = hub.max.y - hub.min.y;
     expect(hubDiameter / tyreDiameter).toBeCloseTo(WHEEL_HUB_RADIUS_TO_RADIUS, 3);

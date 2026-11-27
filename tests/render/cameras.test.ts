@@ -357,12 +357,12 @@ describe('the fixed side view', () => {
  * drawn); what is pinned here is that the *dimensions* follow the selection and
  * that the replaced model is disposed, not leaked.
  *
- * Known gap, and it is three's own console that says it: `GearDimensions` in
- * `src/render/geometry.ts` declares the tricycle's two stations, so building the
- * **Cub's** model feeds `NaN` into the main-leg and nose-leg builders and three
- * warns about a NaN bounding box. That is the gear half of T4/T2 and not this
- * task's file to fix; it is why the viewer's `Mesh` row says the Cub's taildragger
- * gear is not drawn yet.
+ * The gear is drawn for both layouts: `GearDimensions` in `src/render/geometry.ts` is
+ * built from `gearStations`, so the third station is named by the layout's role — the
+ * `nose` wheel ahead of the CG on a tricycle, the `tail` wheel behind it on a
+ * taildragger — with that wheel's own radius and axle drop. A station that cannot be
+ * placed throws there, naming the field and the aircraft, instead of emitting `NaN`
+ * into the leg and wheel builders; building the **Cub's** model is finite too.
  */
 describe('switching airframes rebuilds the model from the new dimensions', () => {
   const RANGER = aircraftById('ranger-v2-1220').aircraft;
