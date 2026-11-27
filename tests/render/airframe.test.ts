@@ -41,7 +41,7 @@ import {
   rotateBodyToWorld,
   vec3,
 } from '../../src/core/frames';
-import { restHeight, steerAngle } from '../../src/core/ground';
+import { restHeight, restingPitchRad, steerAngle } from '../../src/core/ground';
 import { initialState } from '../../src/core/simulation';
 import { buildAirframe, type AirframePartName } from '../../src/render/airframe';
 import { aircraftById } from '../../src/data/aircraft/registry';
@@ -754,13 +754,19 @@ describe('the taildragger is drawn on its own three wheels', () => {
     expect(tail.x).toBeLessThan(0);
     expect(tail.z).toBeCloseTo(0, 9);
     expect(tail.y).toBeCloseTo(dimensions.gear.thirdAxleY, 9);
+    // The tail leg is its own vertical station: the wheel hangs 0.037 m below the CG where the
+    // mains hang 0.120 m, which is why the airframe stands at 10.4776 deg instead of 4.4112.
+    expect(tail.y).toBeCloseTo(-PA18.gear.tailWheelAxleHeightBelowCg, 9);
+    const main = local(model.wheels.mainLeft);
+    expect(main.y).toBeCloseTo(-PA18.gear.axleHeightBelowCg, 9);
+    expect(tail.y).toBeGreaterThan(main.y);
     const tyre = localBox(model.thirdWheel);
     const diameter = tyre.max.y - tyre.min.y;
     expect(diameter).toBeGreaterThan(2 * PA18.gear.tailWheelRadius - 1e-6);
     expect(diameter).toBeLessThan(2 * PA18.gear.tailWheelRadius + 1e-6);
     // It is a smaller wheel than the balloon tyre on the mains.
-    const main = localBox(model.wheels.mainLeft);
-    expect(diameter).toBeLessThan(main.max.y - main.min.y);
+    const mainBox = localBox(model.wheels.mainLeft);
+    expect(diameter).toBeLessThan(mainBox.max.y - mainBox.min.y);
   });
 
   it('draws a finite airframe, with every wheel on the strip at its own rest attitude', () => {
@@ -776,12 +782,18 @@ describe('the taildragger is drawn on its own three wheels', () => {
         expect(Number.isFinite(attribute.getZ(index)), mesh.name).toBe(true);
       }
     });
-    // The taildragger rests nose-up (4.41 deg) on all three contacts: every drawn point is at the
+    // The taildragger rests nose-up (10.4776 deg) on all three contacts: every drawn point is at the
     // strip. The core places a contact one **body-axis** radius below its axle, so a pitched tyre —
-    // a circle rigidly attached to the airframe — reaches r(1 - cos p) below the plane, 0.12 mm
-    // here; the geometry cannot be tighter than the contact model it is seated on.
+    // a circle rigidly attached to the airframe — reaches r(1 - cos p) below the plane: 1.325 mm at
+    // this stance where the old 4.4112 deg one left 0.235 mm. That is why the bound is derived from
+    // the main tyre and the rest attitude rather than pinned at the 0.5 mm a flatter airframe
+    // allowed — the geometry cannot be tighter than the contact model it is seated on, and measured
+    // the drawn mesh's deepest point is 1.217 mm under the plane, its inscribed vertices a little
+    // shallower than the circle's 1.325 mm.
     const box = verticesBox(model.group);
-    expect(Math.abs(box.min.y)).toBeLessThan(0.0005);
+    const dip = PA18.gear.wheelRadius * (1 - Math.cos(restingPitchRad(PA18)));
+    expect(-box.min.y).toBeLessThan(dip);
+    expect(-box.min.y).toBeGreaterThan(0);
     expect(model.group.position.y).toBeCloseTo(restHeight(PA18), 9);
   });
 

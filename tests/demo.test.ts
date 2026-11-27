@@ -303,7 +303,7 @@ describe('the flap lever in the terminal demo', () => {
       '0.50',
     );
     // More drag: two seconds into the same full-throttle ground run the flapped
-    // airframe is slower — the report reads 11.3 m/s against the clean 11.8.
+    // airframe is slower — the report reads 11.3 m/s against the clean 11.7.
     const at = (text: string): number =>
       Number(summaryLines(text).find((line) => line.second === 2)?.fields.get('ias'));
     expect(at(flapped)).toBeLessThan(at(clean));
@@ -436,10 +436,15 @@ describe('the demo flies the aircraft the selector picks', () => {
     const cub = new DemoFlight(false, aircraftById('pa18-super-cub-1700').aircraft);
 
     // It starts on its own gear, at its own rest attitude: the taildragger rests
-    // 4.4 degrees nose-up where the Ranger rests level, and neither number is
-    // typed into the script.
+    // 10.4776 degrees nose-up where the Ranger rests level, and neither number is
+    // typed into the script. The Cub's stance used to be 4.4112 deg — the difference
+    // between its two tyre radii alone, because one axle drop served all three wheels
+    // — until its tail wheel got a vertical station of its own (`L15` of
+    // odd/tasks/pa18-super-cub.md).
     expect(ranger.readings().pitch).toBeCloseTo(0, 9);
-    expect(cub.readings().pitch).toBeGreaterThan(4 / DEGREES);
+    expect(cub.readings().pitch * DEGREES).toBeCloseTo(10.4776, 3);
+    expect(cub.readings().pitch).toBeGreaterThan(10 / DEGREES);
+    expect(cub.readings().pitch).toBeLessThan(11 / DEGREES);
 
     // The Cub is heavier on a smaller wing, so its derived 1 g stall speed is
     // higher — and that is the speed its own script starts rotating at.
@@ -452,20 +457,22 @@ describe('the demo flies the aircraft the selector picks', () => {
     const numberAt = (lines: readonly SummaryLine[], second: number, name: string): number =>
       Number(token(lines, second, name));
 
-    // Down the strip the Cub is the quicker of the two — measured, 11.8 m/s against
-    // the Ranger's 10.9 at t=2, both still on the wheels. That is its own data
-    // talking: 0.90 of its 20.6 N weight in static thrust on a 26.35 m/s pitch
+    // Down the strip the Cub is still the quicker of the two — measured, 11.7 m/s
+    // against the Ranger's 10.9 at t=2, both still on the wheels. That is its own
+    // data talking: 0.90 of its 20.6 N weight in static thrust on a 26.35 m/s pitch
     // speed, so its thrust unloads more slowly than the Ranger's. The reading moved
-    // from 11.8 to 11.7 when the tail was first carried off a drawing, and back to
-    // 11.8 when `L14` gave the tail the owner's **three-view** instead of the DWG's
-    // box fill: `Cm0` went from 0.009926 to 0.015506 as the stabiliser and fin grew
-    // to the areas their traced outlines enclose, and the scripted takeoff's t=2 IAS
-    // followed the data. The pin follows the measurement; it never moves back to keep
-    // a pin green.
+    // from 11.8 to 11.7 when the tail was first carried off a drawing, back to 11.8
+    // when `L14` gave the tail the owner's **three-view** instead of the DWG's box
+    // fill (`Cm0` went from 0.009926 to 0.015506 as the stabiliser and fin grew to
+    // the areas their traced outlines enclose), and back to 11.7 when `L15` stood the
+    // airframe on its tail wheel's own vertical station: 10.4776 deg of nose-up
+    // attitude instead of 4.4112 puts more angle of attack on the wing through the
+    // ground run, and the drag that comes with it costs 0.1 m/s at t=2. The pin
+    // follows the measurement; it never moves back to keep a pin green.
     expect(token(rangerRun, 2, 'wheels')).toBe('ground');
     expect(token(cubRun, 2, 'wheels')).toBe('ground');
     expect(numberAt(rangerRun, 2, 'ias')).toBeCloseTo(10.9, 1);
-    expect(numberAt(cubRun, 2, 'ias')).toBeCloseTo(11.8, 1);
+    expect(numberAt(cubRun, 2, 'ias')).toBeCloseTo(11.7, 1);
     expect(numberAt(cubRun, 2, 'ias')).toBeGreaterThan(numberAt(rangerRun, 2, 'ias'));
 
     // And it leaves the strip on the same second, faster, because the script

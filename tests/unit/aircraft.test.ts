@@ -26,6 +26,7 @@ import {
   maxFlapDeflectionMm,
   maxStaticThrust,
   meanChord,
+  gearStations,
   validateAircraft,
   wheelIds,
   wingLoading,
@@ -34,7 +35,7 @@ import {
 } from '../../src/core/aircraft';
 import { vec3 } from '../../src/core/frames';
 import { NEUTRAL_CONTROLS } from '../../src/core/forces';
-import { staticWheelLoads } from '../../src/core/ground';
+import { restingPitchRad, staticWheelLoads } from '../../src/core/ground';
 import {
   AIRCRAFT_REGISTRY,
   aircraftById,
@@ -459,6 +460,62 @@ describe('the second layout: a taildragger beside the tricycle', () => {
     const backwards = JSON.parse(TAILDRAGGER_RAW) as { gear: Record<string, unknown> };
     backwards.gear.mainWheelArmAheadOfCg = -0.09;
     expect(() => validateAircraft(backwards)).toThrow(/wheel arms/);
+  });
+
+  /**
+   * The third vertical station (finding F5): a tail wheel does not hang as far below the CG as
+   * the main gear does.
+   *
+   * `axleHeightBelowCg` was one number for both axles, so the only thing that tilted a
+   * taildragger was the difference between the two **tyre radii** — 4.4112 deg on the PA-18, a
+   * Super Cub sitting almost level. A real Super Cub stands at 10-11 deg three-point because its
+   * tail wheel rides a short leg at a different height from the tall main gear, which is a
+   * vertical station the schema did not carry. `tailWheelAxleHeightBelowCg` is that station, and
+   * `axleHeightBelowCg` stays what it always was: the **mains'** axle line.
+   */
+  it('gives the tail wheel its own vertical station, and the mains theirs', () => {
+    const aircraft = loadTaildragger();
+    expect(aircraft.gear.axleHeightBelowCg).toBeCloseTo(0.12, 12);
+    expect(aircraft.gear.tailWheelAxleHeightBelowCg).toBeCloseTo(0.037, 12);
+    // Two stations, and the stations are what the ground model reads: the tail wheel's axle sits
+    // 0.037 m below the CG where the mains' sits 0.120 m. The short leg beside the tall gear is
+    // the whole reason the airframe stands nose-up.
+    const [main, , third] = gearStations(aircraft);
+    expect(third.axleDrop).toBeCloseTo(aircraft.gear.tailWheelAxleHeightBelowCg, 12);
+    expect(main.axleDrop).toBeCloseTo(aircraft.gear.axleHeightBelowCg, 12);
+    expect(third.axleDrop).toBeLessThan(main.axleDrop);
+  });
+
+  it('defaults an omitted tail leg to the common axle drop, and refuses one on a tricycle', () => {
+    // Absent means "one axle line below the CG for all three wheels", which is the reading every
+    // file had before this field existed — so the Ranger and any future tricycle are untouched.
+    const omitted = JSON.parse(TAILDRAGGER_RAW) as { gear: Record<string, unknown> };
+    delete omitted.gear.tailWheelAxleHeightBelowCg;
+    const aircraft = validateAircraft(omitted);
+    expect(aircraft.gear.tailWheelAxleHeightBelowCg).toBeCloseTo(
+      aircraft.gear.axleHeightBelowCg,
+      12,
+    );
+    expect(gearStations(aircraft)[2].axleDrop).toBeCloseTo(0.12, 12);
+    // And the old, level attitude comes back with it: the tyre-radius difference alone, 4.4112 deg.
+    expect((restingPitchRad(aircraft) * 180) / Math.PI).toBeCloseTo(4.4112, 3);
+
+    // A tricycle has no tail wheel, so it has no tail leg to place: the field is refused, exactly
+    // as the other layout's arms are.
+    const tricycle = JSON.parse(RAW) as { gear: Record<string, unknown> };
+    tricycle.gear.tailWheelAxleHeightBelowCg = 0.037;
+    expect(() => validateAircraft(tricycle)).toThrow(/not a tail wheel/);
+  });
+
+  it('rejects a tail leg that is not a positive, finite distance', () => {
+    for (const bad of [0, -0.037, Number.NaN, Number.POSITIVE_INFINITY, '0.037']) {
+      const raw = JSON.parse(TAILDRAGGER_RAW) as { gear: Record<string, unknown> };
+      raw.gear.tailWheelAxleHeightBelowCg = bad;
+      expect(
+        () => validateAircraft(raw),
+        `tailWheelAxleHeightBelowCg ${String(bad)}`,
+      ).toThrow(/tailWheelAxleHeightBelowCg/);
+    }
   });
 });
 

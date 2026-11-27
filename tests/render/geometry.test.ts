@@ -255,6 +255,12 @@ describe('the gear stations come from the layout, signed in body axes', () => {
     expect(cub.gear.thirdWheelRadius).toBe(cubStations[2].tyreRadius);
     expect(cub.gear.axleY).toBe(-cubStations[0].axleDrop);
     expect(cub.gear.thirdAxleY).toBe(-cubStations[2].axleDrop);
+    // The tail wheel's axle line is its own vertical station, not the mains': -0.037 m against
+    // -0.120 m. It used to be the mains' drop under a smaller tyre, which drew the Cub's tail leg
+    // as if it were on the tall gear (finding F5).
+    expect(cub.gear.thirdAxleY).toBeCloseTo(-PA18.gear.tailWheelAxleHeightBelowCg, 12);
+    expect(cub.gear.axleY).toBeCloseTo(-PA18.gear.axleHeightBelowCg, 12);
+    expect(cub.gear.thirdAxleY).toBeGreaterThan(cub.gear.axleY);
     // A taildragger's topology, signed: positive x is forward, so the mains are ahead of the CG,
     // the tail wheel is behind it, and the mains are the forward contact pair.
     expect(cub.gear.mainStationX).toBeGreaterThan(0);
@@ -280,6 +286,11 @@ describe('the gear stations come from the layout, signed in body axes', () => {
     expect(ranger.gear.mainStationX).toBeLessThan(0);
     expect(ranger.gear.thirdStationX).toBe(AIRCRAFT.gear.noseWheelArmAheadOfCg);
     expect(ranger.gear.thirdWheelRadius).toBe(ranger.gear.wheelRadius);
+    // One axle line for a tricycle: its nose wheel stands on the same drop as its mains, and the
+    // taildragger's extra vertical station is absent from its data (NaN), not defaulted to a number
+    // somebody typed.
+    expect(ranger.gear.thirdAxleY).toBe(ranger.gear.axleY);
+    expect(Number.isNaN(AIRCRAFT.gear.tailWheelAxleHeightBelowCg)).toBe(true);
   });
 
   it('refuses a station it cannot place, naming the field and the aircraft', () => {

@@ -243,7 +243,8 @@ when it is behind it (a right pedal yaws the nose right on both layouts — a ta
 tail right and the nose left, so its linkage turns the other way); `restingPitchRad` solves
 `tan t = (z_main − z_third) / (x_main − x_third)` and is **exactly zero** on a tricycle, so `restHeight` is
 its `-x_main sin t + z_main cos t` — 0.133 m on the Ranger as before, 0.19189 m at 4.4112° nose-up on the
-PA-18. `staticWheelLoads` balances the *vertical* normal forces on their **horizontal** arms
+PA-18 *(L3's measurement. `L15` gave the tail wheel a vertical station of its own: the PA-18 now rests at
+10.4776° with its CG 0.17971 m up, from the same expression and no new rule)*. `staticWheelLoads` balances the *vertical* normal forces on their **horizontal** arms
 (`d = x cos t + z sin t`), which is the arm ratio at `t = 0` for a tricycle and 13.6 % on the PA-18's tail
 wheel at its rest attitude, agreeing with the contact solver to five decimals.
 
@@ -275,7 +276,9 @@ suites say the same in the units the owner reads: wheelbase 0.143 m, 16.1 % stat
 `gearStations` gives `mainLeft`/`mainRight` at `armX` +0.09 (ahead) and `tail` at −0.68 (behind); the derived
 rest pose is 4.4112° nose-up with the CG 0.19189 m above the strip and **all three contacts at 0.000 m**; the
 resting load split is 8.8961 N / 8.8961 N / 2.8018 N on a 20.594 N weight — 13.6 % on the tail wheel at that
-attitude, against the 11.7 % the arms give at zero pitch (0.09 / 0.77), which is the number the file's own
+attitude *(all of it superseded by `L15`, which stands the same airframe at 10.4776°, 0.17971 m and
+8.6564 / 8.6564 / 3.2811 N — 15.93 % on the tail wheel. The solver-versus-analytic agreement this entry
+measured is what did not change)*, against the 11.7 % the arms give at zero pitch (0.09 / 0.77), which is the number the file's own
 prose used and has been corrected to state both. Half a second of full right pedal at 3 m/s turns the nose
 +0.487 rad and full left −0.487; full brakes from 3 m/s stop it dead while the unbraked roll keeps 0.528
 m/s; dropped from 3° steeper than its rest attitude and 2 cm high it lands the tail wheel first, touches
@@ -1608,3 +1611,107 @@ this unit's request. The wing's **incidence** — the drawing's upper surface fa
 — is still a shape the mesh does not have, and it is the top line's remaining 25 mm. The three-view's **top
 view is 3.3 % short in length**; every planform residual carries it, and the report now states that share
 instead of asking a reader to know it.
+
+**L15** (F5 closed: the tail wheel gets a vertical station of its own, and the Cub stands like a taildragger; the commits are the parent's, so the rows stay at `—`).
+
+The owner looked at the PA-18 in the browser and said it sits almost level — "an inverted tricycle" — where a
+taildragger's tail should hang low and its nose should be up. The reading was correct and the cause was one
+number, not a mesh: `src/core/aircraft.ts` declared a single `axleHeightBelowCg` (0.12 m) and `gearStations`
+applied it to **both** axles, so it cancelled out of `restingPitchRad`'s
+`tan t = (z_main − z_third) / (x_main − x_third)` and the only thing tilting the airframe was the difference
+between the two **tyre radii**. Measured: `atan((0.1994 − 0.1400) / 0.77)` = **4.4112°**, an airframe 1.7°
+from level. A real Super Cub sits its three-point attitude at 10–11°, and the reason is mechanical: its tail
+wheel rides a short leg at a different *height* from the tall main gear. The gear schema carried two
+horizontal stations and one vertical one.
+
+**F5 — the gear has no vertical station for the tail wheel.** `axleHeightBelowCg` is documented as "CG to the
+axle line", singular, and there is only one of it. Two wheels of one axle drop cannot stand an airframe
+nose-up: the drop cancels and the attitude is left to the tyre sizes. **CLOSED (see L15).** The cure is one
+optional field rather than a second model, because the geometry was already right for two stations — only the
+data was not there.
+
+**The schema change, and why it stays the tricycle's non-event.** `GearParams.tailWheelAxleHeightBelowCg`,
+optional, `taildragger`-only, **defaulting to `axleHeightBelowCg` when absent** — so the Ranger's file, and any
+other file, means exactly what it meant before. `axleHeightBelowCg` is now documented and read as the
+**mains'** drop; the taildragger's third station takes the new value, a tricycle's nose wheel keeps the common
+one, because on a tricycle it is the same gear. Validation follows the convention the arms already set: a
+value that is present must be positive and finite (`gear tailWheelAxleHeightBelowCg must be positive`, refused
+for `0`, `-0.037`, `NaN`, `Infinity` and `'0.037'`), and a file whose layout has no tail wheel is refused for
+carrying one — `a tricycle gear has a nose wheel ahead of the CG, not a tail wheel` — exactly as the other
+layout's arms are. A tricycle reads `NaN` there, never a zero: zero is a real station and a negative reads as
+the opposite direction.
+
+**The number, derived rather than dialled.** With the mains at 0.120 m below the CG under a 0.0794 m balloon
+tyre and the tail wheel's own 0.020 m, a 10.4776° stance needs
+`0.1994 − 0.77 tan(10.4776°) − 0.020` = **0.037 m**: the tail wheel's axle sits 37 mm below the CG where the
+mains' sits 120 mm, an 83 mm shorter leg, which is what a Cub's tailpost looks like beside its gear.
+`0.037` is the stored value and the band it lands in is the point: 0.0436 m would be exactly 10°, 0.0297 m
+exactly 11°, and the file's own prose now states both vertical stations, the old attitude beside the new, and
+that the tail leg is its own station rather than a placeholder.
+
+| derived (PA-18) | before (one axle drop) | now (two stations) | where |
+|---|---|---|---|
+| `restingPitchRad` | 4.411224° | **10.477621°** | `src/core/ground.ts`, from the stations |
+| `restHeight` | 0.191887 m | **0.179709 m** | same expression, `−x_main sin t + z_main cos t` |
+| horizontal arm to the mains | 0.10507 m | **0.12476 m** | `x cos t + z sin t` |
+| horizontal arm to the tail wheel | −0.66722 m | **−0.65830 m** | the same, third station |
+| tail-wheel share at rest | 13.6050 % | **15.9325 %** | `staticWheelLoads` |
+| each main | 43.20 % | **42.03 %** | the rest of a 20.594 N weight |
+| resting loads | 8.8961 / 8.8961 / 2.8018 N | **8.6564 / 8.6564 / 3.2811 N** | the solver agrees to five decimals |
+| tail-wheel contact, below the CG | 0.140 m | **0.057 m** | mains unchanged at 0.1994 m |
+
+**The split is the one number that moved further than the band the work was given, and it is reported rather
+than bent.** At a fixed pair of arms the tail-wheel share rises monotonically with nose-up pitch — the
+mains' horizontal arm grows while the tail's shortens — so the 10–11° stance the owner asked for can only give
+**about 15.74 % to 16.14 %** (share 0.15741 at 10 deg, 0.16142 at 11 deg), whatever the vertical station is:
+15.93 % at 0.037 m against the 13.61 % the flat pose
+gave, i.e. 0.93 points above the 10–15 % a bush plane's gear is rigged to and well inside what a Cub with a
+forward CG carries on its tail. Bringing it back to 13.6 % needs the mains' arm, not this field: at 10.4776°
+the share is 13.6 % only if `mainWheelArmAheadOfCg` **shrinks** from 0.09 m to ≈0.0685 m — the mains 22 mm
+closer to the CG than the station the owner's three-view places (0.30 m behind the spinner, 0.26 of the
+published length) and the mesh's gear leg is built on. A shorter main arm also shortens the 0.77 m wheelbase,
+which is a second airframe, not a stance. It is reported to the parent with both numbers instead of being traded for the stance.
+
+**The render follows for free, and that is the test.** No line of `src/render/` needed changing: `gearDimensions`
+already built `thirdAxleY` from `third.axleDrop`, so the tail leg shortened from −0.120 m to −0.037 m and the
+tail wheel drew at its own station, and `restHeight` places the model. The new guard measures it through the
+public builders: the Cub's tail-wheel contact point is at **0.057 m** below the CG (it was 0.140 m) with its
+mains still at 0.1994 m, while the Ranger's nose and main contacts are still the 0.105 m axle drop plus the
+0.028 m tyre = **0.133 m**, unchanged, and its `tailWheelAxleHeightBelowCg` is `NaN`. `airframeDimensions`
+reports `thirdAxleY` −0.037 m against the mains' −0.120 m on the Cub and one −0.105 m line on the Ranger, and
+the assembled model's tail wheel is placed on it.
+
+**Pins re-read, old beside new, no tolerance widened.** `tests/unit/ground.test.ts`: rest attitude
+`4.4112° → 10.4776°` (and the 10–11° band asserted beside it), `restHeight` 0.1919 → **0.1797** m, the resting
+split 0.1361 → **0.1593**, the horizontal arms 0.10507/−0.66722 → **0.12476/−0.65830**, half a second of full
+pedal at 3 m/s `0.4813 → 0.4305` rad (the stance puts 15.9 % on the tail wheel instead of 13.6 %, and the same
+pedal turns the nose 10.5 % less), and the unbraked 6 s roll `> 0.5 m/s` (0.528 measured) → **0.4406 m/s**
+pinned as a number, because a 0.5 m/s floor was the flat stance's measurement and not a rule.
+`tests/render/airframe.test.ts` pinned the drawn mesh's deepest point at under 0.5 mm absolute; a tyre rigidly
+attached to the airframe dips `r(1 − cos p)` below the plane, which was 0.235 mm at 4.4112° and is **1.325 mm**
+at 10.4776°, so the bound is now derived from the main wheel radius and the rest attitude (measured dip
+1.217 mm, the polygon's inscribed vertices a little shallower than the circle) instead of a constant that
+would have to be loosened. `tests/demo.test.ts`: the Cub's t=2 IAS **11.8 → 11.7 m/s** (the steeper stance puts
+more angle of attack on the wing through the ground run, and the drag it adds costs 0.1 m/s) and the flapped
+run still reads 11.3; the rest-attitude assertion went from "more than 4°" to the **10.4776°** pin with the
+10–11° band around it. `tests/unit/aircraft.test.ts` and `tests/render/geometry.test.ts` gained the schema and
+station guards above.
+
+**The Ranger did not move, and the differential is exact zeros.** A `git archive 86bd686` tree and this working
+tree (with `node_modules` symlinked) each built the Ranger's assembled model, walked every mesh and dumped its
+vertices and colours at 17 significant digits plus every gear-derived number and every `airframeDimensions`
+field: **18,560 vertex lines, 8,232 vertex-colour lines and 30 material colours — 27,353 lines each, 0
+differing**, with `restingPitchRad` exactly 0, `restHeight` 0.133 m, loads 4.4850 / 4.4850 / 1.7192 N,
+`axleY` = `thirdAxleY` = −0.105 m, and no dimension changed. The new field is absent from the Ranger's file,
+its `NaN` is never read, and its third wheel keeps the common drop by the tricycle branch.
+
+**The guards are tests, through the public interface.** `tests/unit/aircraft.test.ts` pins the two vertical
+stations (0.120 / 0.037 m, and the stations `gearStations` reports), the default when a taildragger omits the
+field (the drop falls back to 0.12 m and the old 4.4112° comes back with it), the tricycle's refusal and the
+`NaN`, and the four bad values; `tests/unit/ground.test.ts` pins the stance, the band, the rest height, the
+split, the contact point that moved (and the Ranger's that did not); `tests/render/geometry.test.ts` and
+`tests/render/airframe.test.ts` pin that the tail axle and the drawn tail wheel are on −0.037 m while the
+mains are on −0.120 m. The RED was observed **against the base commit**: those five test files copied into a
+`git archive 86bd686` tree → **11 failed | 280 passed | 3 skipped (294)**, failing on the absent field, the
+4.411223° stance, the 0.105070 m horizontal arm, the 0.140 m tail contact, the demo's 4.4° assumption and the
+`NaN` stations. Green after it, on the four focused files: **277 passed | 3 skipped (280)**.

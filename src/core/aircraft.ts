@@ -215,6 +215,24 @@ export type GearLayout = 'tricycle' | 'taildragger';
  *
  * The wheelbase, the contact points, the rest height, the resting attitude and
  * the static load split are all derived; they are never stored.
+ *
+ * **Two vertical stations, not one — the taildragger's stance lives here.** How far
+ * below the CG each axle hangs is as much a station as how far forward or aft it
+ * sits, and a taildragger's two pairs are not on one line: its tail wheel rides a
+ * short leg near the CG where its mains ride a tall one. `axleHeightBelowCg` is the
+ * **mains'** drop and `tailWheelAxleHeightBelowCg` the tail wheel's, optional and
+ * defaulting to the mains' value so a file that means "one axle line" says nothing.
+ * The difference stands the airframe nose-up: with both axles on one drop the two
+ * drops cancel out of `restingPitchRad` and the only thing tilting the airframe is
+ * the difference between the two tyre radii — 4.4112 deg on the PA-18, a Super Cub
+ * sitting almost level, which reads as an inverted tricycle on the strip. With the
+ * tail wheel's own 0.037 m against the mains' 0.120 m the same airframe sits at
+ * 10.4776 deg, which is where a real one sits three-point.
+ *
+ * A tricycle has one axle line and no tail wheel, so it carries no
+ * `tailWheelAxleHeightBelowCg`: the field is `NaN` there, exactly as the other
+ * layout's arms are, and its nose wheel keeps the mains' drop because on a tricycle
+ * it is the same gear.
  */
 export interface GearParams extends Sourced {
   /** `tricycle` or `taildragger`. The pair of arms below that applies. */
@@ -233,8 +251,13 @@ export interface GearParams extends Sourced {
   readonly tailWheelRadius: number;
   /** Centreline to a main axle. Positive. */
   readonly halfTrack: number;
-  /** CG to the axle line, downward. The contact points sit one radius below it. */
+  /** CG to the *mains'* axle line, downward. The main contact points sit one main tyre radius
+   * below it. */
   readonly axleHeightBelowCg: number;
+  /** Taildragger: CG to the *tail wheel's* axle line, downward — its own vertical station, a short
+   * leg beside the tall main gear. Positive, defaults to `axleHeightBelowCg` when absent, `NaN` on
+   * a tricycle. */
+  readonly tailWheelAxleHeightBelowCg: number;
   /** Tyre friction coefficient, the cap on the force a wheel can transmit. */
   readonly tyreFrictionCoefficient: number;
   /** Rolling resistance as a fraction of the wheel load. */
@@ -621,7 +644,12 @@ function normaliseGear(raw: Record<string, unknown>): GearParams {
     );
   }
   if (layout === 'tricycle') {
-    for (const key of ['mainWheelArmAheadOfCg', 'tailWheelArmBehindCg', 'tailWheelRadius']) {
+    for (const key of [
+      'mainWheelArmAheadOfCg',
+      'tailWheelArmBehindCg',
+      'tailWheelRadius',
+      'tailWheelAxleHeightBelowCg',
+    ]) {
       if (gear[key] !== undefined) {
         fail('a tricycle gear has a nose wheel ahead of the CG, not a tail wheel');
       }
@@ -675,6 +703,21 @@ function normaliseGear(raw: Record<string, unknown>): GearParams {
     }
     tailWheelRadius = radius;
   }
+  // The tail wheel's own vertical station, or — when a taildragger's file states none — the
+  // common axle line, which is the reading every file had before this field existed. A value that
+  // is there has to be a real distance: zero would put the axle on the CG and a negative one above
+  // it, so both are refused rather than quietly treated as the default.
+  let tailWheelAxleHeightBelowCg = Number.NaN;
+  if (layout === 'taildragger') {
+    const drop =
+      gear.tailWheelAxleHeightBelowCg === undefined
+        ? axleHeightBelowCg
+        : gear.tailWheelAxleHeightBelowCg;
+    if (!isPositive(drop)) {
+      fail('gear tailWheelAxleHeightBelowCg must be positive');
+    }
+    tailWheelAxleHeightBelowCg = drop;
+  }
 
   // The raw group is carried through (it holds the provenance, the assumption and
   // any documented extra sub-group such as the Ranger's own `noseGearBox`), with
@@ -689,6 +732,7 @@ function normaliseGear(raw: Record<string, unknown>): GearParams {
     tailWheelRadius,
     halfTrack,
     axleHeightBelowCg,
+    tailWheelAxleHeightBelowCg,
     tyreFrictionCoefficient,
     rollingResistanceCoefficient,
     brakeTorquePerWheelNm,
@@ -730,7 +774,10 @@ export function gearStations(aircraft: Aircraft): GearStations {
       id: tricycle ? 'nose' : 'tail',
       armX: thirdArmX,
       armY: 0,
-      axleDrop: gear.axleHeightBelowCg,
+      // The third wheel's own vertical station: a tricycle's nose wheel is on the same gear as its
+      // mains, while a taildragger's tail wheel rides a short leg of its own. That difference is
+      // what stands the airframe nose-up — the two drops no longer cancel in `restingPitchRad`.
+      axleDrop: tricycle ? gear.axleHeightBelowCg : gear.tailWheelAxleHeightBelowCg,
       tyreRadius: thirdRadius,
       braked: false,
       steers: true,

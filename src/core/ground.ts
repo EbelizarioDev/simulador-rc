@@ -323,18 +323,24 @@ function clamp(value: number, low: number, high: number): number {
 /**
  * The pitch the airframe rests at, radians, nose-up positive.
  *
- * Two rigid wheels of different radius cannot lie on one plane at zero pitch: the
- * main contact hangs `axleDrop + wheelRadius` below the CG and the third wheel's
- * `axleDrop + tailWheelRadius`, so the airframe has to rotate until both reach the
- * plane. Solving `h + x sin(t) - z cos(t) = 0` for the two stations gives
+ * A wheel pair whose contacts hang at different depths below the CG cannot lie on one plane at zero
+ * pitch: the main contact hangs `axleDrop + wheelRadius` below the CG and the third wheel's
+ * `axleDrop + tailWheelRadius`, so the airframe has to rotate until both reach the plane. Solving
+ * `h + x sin(t) - z cos(t) = 0` for the two stations gives
  *
  *   `tan(t) = (z_main - z_third) / (x_main - x_third)`
  *
- * with the *signed* arms `gearStations` hands out — 0.0594 / 0.77 = 4.41 deg
- * nose-up on the PA-18, and exactly zero on a tricycle, whose two tyres are one
- * radius and whose arms are equal and opposite. Nothing here is typed for a
- * layout: the same expression gives a level tricycle and a nose-up taildragger
- * from the stations alone.
+ * with the *signed* arms `gearStations` hands out — 0.1424 / 0.77 = 10.48 deg nose-up on the PA-18,
+ * and exactly zero on a tricycle, whose third tyre is one radius with one axle drop and whose arms
+ * are equal and opposite. Nothing here is typed for a layout: the same expression gives a level
+ * tricycle and a nose-up taildragger from the stations alone.
+ *
+ * **Both drops matter, and only one of them used to exist.** `z_main - z_third` is
+ * `(axleDrop_main - axleDrop_third) + (wheelRadius - tailWheelRadius)`: the two vertical stations
+ * *and* the two tyre sizes. When one `axleHeightBelowCg` served all three wheels the first bracket
+ * cancelled and 4.41 deg of tyre-size difference was the whole of a taildragger's stance — a Super
+ * Cub sitting almost level, read by the owner as an inverted tricycle. The tail wheel's own axle
+ * drop is what carries the other 9.9 deg.
  */
 export function restingPitchRad(aircraft: Aircraft): number {
   const [main, , third] = gearStations(aircraft);
@@ -352,9 +358,11 @@ export function restingPitchRad(aircraft: Aircraft): number {
  * The main contact point, projected by the resting pitch: at rest the airframe is
  * `restingPitchRad` nose-up, so the contact that hangs lowest at zero pitch comes
  * up by `-armX sin(t)`. On a tricycle the pitch is exactly zero and this is the
- * axle drop plus one tyre radius, unchanged; on a taildragger it is 0.1919 m
- * rather than the 0.1994 m of a level airframe, because sitting nose-up lifts the
- * CG. Derived from the same stations as the pitch, so the two cannot drift apart.
+ * axle drop plus one tyre radius, unchanged; on a taildragger it is 0.1797 m
+ * rather than the 0.1994 m of a level airframe, because sitting nose-up drops the
+ * CG — and it read 0.1919 m at the 4.4112 deg stance the tail wheel's own axle
+ * drop replaced. Derived from the same stations as the pitch, so the two cannot
+ * drift apart.
  */
 export function restHeight(aircraft: Aircraft): number {
   const [main] = gearStations(aircraft);
@@ -473,11 +481,15 @@ export function steerAngle(aircraft: Aircraft, rudder: number): number {
  * On a tricycle the pitch is exactly zero, so `d` *is* `armX` and nothing about
  * the Ranger moves: -0.023 / (-0.023 - 0.12) = 16.1 % on the nose and 42.0 % on
  * each main, the light steering wheel a tricycle is built around. On the PA-18 the
- * arms alone give 0.09 / 0.77 = 11.7 % on the tail wheel, and its 4.41 deg of
- * nose-up rest attitude moves the horizontal arms to 0.10507 m and -0.66722 m, so
- * the resting split is 13.6 % on the tail and 43.2 % on each main. The difference
+ * arms alone give 0.09 / 0.77 = 11.7 % on the tail wheel, and its 10.48 deg of
+ * nose-up rest attitude moves the horizontal arms to 0.12476 m and -0.65830 m, so
+ * the resting split is 15.9 % on the tail and 42.0 % on each main. The difference
  * is the pitch, not a second model: both numbers come from the same stations, and
- * the arm ratio is the level-attitude answer.
+ * the arm ratio is the level-attitude answer. That 15.9 % is 2.3 points above the
+ * 13.6 % the airframe gave when its tail wheel still borrowed the mains' axle drop
+ * and it sat at 4.41 deg; with a fixed pair of arms the share rises monotonically
+ * with nose-up pitch, so a 10-11 deg stance at this airframe's arms and both axle drops gives about
+ * 15.74-16.14 %: 0.15741 at 10 deg, 0.16142 at 11 deg.
  *
  * An analytic answer, used to check the solver's; the loads a step reports come
  * from the impulses, not from this.

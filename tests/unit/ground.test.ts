@@ -1224,9 +1224,16 @@ describe('a taildragger on the strip', () => {
     const pitch = restingPitchRad(aircraft);
 
     // The resting attitude is derived, not typed: the mains' contact points hang
-    // 0.1994 m below the CG and the tail wheel's 0.14 m, so over the 0.77 m
-    // wheelbase the airframe has to sit atan(0.0594 / 0.77) = 4.41 deg nose-up.
-    expect(pitch).toBeCloseTo((4.4112 * Math.PI) / 180, 3);
+    // 0.1994 m below the CG and the tail wheel's 0.057 m — its own short leg, 0.037 m, under a
+    // 0.020 m tyre — so over the 0.77 m wheelbase the airframe has to sit
+    // atan(0.1424 / 0.77) = 10.4776 deg nose-up. It used to be atan(0.0594 / 0.77) = 4.4112 deg,
+    // when one `axleHeightBelowCg` cancelled out of that difference and only the tyre radii
+    // remained: the airframe read as an inverted tricycle (finding F5). A real Super Cub sits at
+    // 10-11 deg three-point, which is the band this pin lives in.
+    const pitchDeg = (pitch * 180) / Math.PI;
+    expect(pitchDeg).toBeCloseTo(10.4776, 3);
+    expect(pitchDeg).toBeGreaterThan(10);
+    expect(pitchDeg).toBeLessThan(11);
     expect(pitch).toBeGreaterThan(0);
     // A tricycle's two tyres of one radius put it at exactly zero: the same two
     // stations, one expression, no layout special case. (Zero to the last digit,
@@ -1239,16 +1246,17 @@ describe('a taildragger on the strip', () => {
       expect(heights[id], `wheel ${id}`).toBeCloseTo(0, 12);
     }
     expect(wheelIds(aircraft)).toEqual(['mainLeft', 'mainRight', 'tail']);
-    // The CG sits 0.1919 m above the strip in that pose: the axle drop plus the
+    // The CG sits 0.1797 m above the strip in that pose: the axle drop plus the
     // main tyre, rotated back by the pitch, which is not the 0.1994 m of a level
-    // airframe. Derived from the same two stations as the pitch.
-    expect(restHeight(aircraft)).toBeCloseTo(0.1919, 4);
+    // airframe. Derived from the same two stations as the pitch. It used to read 0.1919 m at the
+    // 4.4112 deg attitude; the steeper stance lowers the CG by 12 mm.
+    expect(restHeight(aircraft)).toBeCloseTo(0.1797, 4);
     expect(restHeight(aircraft)).toBeLessThan(
       aircraft.gear.axleHeightBelowCg + aircraft.gear.wheelRadius,
     );
   });
 
-  it('carries the tail wheel light: 11.7 % of the arms at level, 13.6 % at its rest attitude', () => {
+  it('carries the tail wheel at 11.7 % of the arms at level and 15.9 % at its rest attitude', () => {
     const aircraft = loadTaildragger();
     const { loads, inContact } = contactStep(aircraft, restingState(aircraft));
 
@@ -1261,22 +1269,30 @@ describe('a taildragger on the strip', () => {
     expect(loads.nose).toBe(0);
 
     // The file's own rigging figure: 0.09 / 0.77 = 11.7 % on the tail wheel, which
-    // is what the two arms give at a level attitude.
+    // is what the two arms give at a level attitude. Unchanged by the new vertical station,
+    // which tilts the airframe but does not move an arm.
     const [main, , third] = gearStations(aircraft);
     const levelShare = main.armX / (main.armX - third.armX);
     expect(levelShare).toBeCloseTo(0.1169, 3);
 
     // At the attitude it actually rests at, the normal forces are vertical and
-    // their arms are the *horizontal* ones: 0.09 cos(4.41 deg) + 0.1994 sin(4.41
-    // deg) = 0.10507 m to the mains against -0.66722 m to the tail wheel. The
-    // split that balances those is 13.6 %, and the solver and the analytic answer
-    // agree to five decimals — one geometry, two readings of it.
+    // their arms are the *horizontal* ones: 0.09 cos(10.4776 deg) + 0.1994 sin(10.4776 deg) =
+    // 0.12476 m to the mains against -0.65830 m to the tail wheel. The split that balances those is
+    // 15.9 %, where the old 4.4112 deg stance gave 13.6 %, and the solver and the analytic answer
+    // agree to five decimals — one geometry, two readings of it. The share is above the 10-15 %
+    // a bush plane's tail wheel is rigged to by less than a point: at a fixed pair of arms it rises
+    // monotonically with nose-up pitch, so a 10-11 deg stance gives about 15.74-16.14 % (0.15741 at
+    // 10 deg, 0.16142 at 11 deg), and the lever that would is the mains' 0.09 m arm, which the
+    // owner's three-view fixes. Reported to
+    // the parent with the number rather than bent here.
     const sin = Math.sin(restingPitchRad(aircraft));
     const cos = Math.cos(restingPitchRad(aircraft));
     const mainArm = main.armX * cos + (main.axleDrop + main.tyreRadius) * sin;
     const thirdArm = third.armX * cos + (third.axleDrop + third.tyreRadius) * sin;
+    expect(mainArm).toBeCloseTo(0.12476, 5);
+    expect(thirdArm).toBeCloseTo(-0.6583, 5);
     const restShare = mainArm / (mainArm - thirdArm);
-    expect(restShare).toBeCloseTo(0.1361, 3);
+    expect(restShare).toBeCloseTo(0.1593, 3);
     expect(restShare).toBeGreaterThan(levelShare);
     expect(loads.tail / total).toBeCloseTo(restShare, 4);
 
@@ -1285,6 +1301,33 @@ describe('a taildragger on the strip', () => {
     expect(loads.mainLeft).toBeCloseTo(expected.mainLeft, 5);
     expect(loads.mainRight).toBeCloseTo(expected.mainRight, 5);
     expect(expected.nose).toBe(0);
+  });
+
+  /**
+   * The render follows from the same stations, so the one thing worth pinning is the contact point
+   * itself: the Cub's tail wheel moved up to its own leg's height and the Ranger's nose wheel did
+   * not move at all.
+   */
+  it('stands its tail wheel on the tail leg\'s own drop, and leaves the Ranger\'s nose wheel where it was', () => {
+    const cub = loadTaildragger();
+    const cubContacts = contactOffsets(cub);
+    // 0.037 m of leg under a 0.020 m tyre. The placeholder this replaces was the common
+    // 0.12 m axle drop under that same small tyre — 0.14 m — and it is what a single
+    // `axleHeightBelowCg` gives a taildragger.
+    expect(cubContacts.tail.z).toBeCloseTo(0.057, 12);
+    expect(cubContacts.tail.z).toBeLessThan(
+      cub.gear.axleHeightBelowCg + cub.gear.tailWheelRadius,
+    );
+    // The mains keep the tall gear's station.
+    expect(cubContacts.mainLeft.z).toBeCloseTo(0.1994, 12);
+    expect(cubContacts.mainRight.z).toBeCloseTo(0.1994, 12);
+
+    // The tricycle is untouched: no tail leg, no tail wheel, and its nose wheel's contact is the
+    // 0.105 m axle drop plus the 0.028 m tyre it has always been.
+    const ranger = load();
+    expect(Number.isNaN(ranger.gear.tailWheelAxleHeightBelowCg)).toBe(true);
+    expect(contactOffsets(ranger).nose.z).toBeCloseTo(0.133, 12);
+    expect(contactOffsets(ranger).mainLeft.z).toBeCloseTo(0.133, 12);
   });
 
   it('steers the tail wheel and brakes on the mains, read from the layout', () => {
@@ -1315,25 +1358,31 @@ describe('a taildragger on the strip', () => {
     // the tricycle's `nose` id finds no such wheel here and does not turn at all —
     // measured 3.8e-4 rad, which is the residual a steered wheel of the wrong
     // airframe leaves. With the pedal on the tail wheel: half a second of full
-    // pedal at 3 m/s turns the nose 0.4813 rad (27.6 deg) to the right and 0.4813 to
+    // pedal at 3 m/s turns the nose 0.4305 rad (24.7 deg) to the right and 0.4305 to
     // the left — symmetric, the sign right, and the same order as the Ranger's
-    // 0.43 rad, which is what a right pedal should do on any gear. The reading moved
-    // from 0.487 when `L14` gave the Cub's tail the areas the owner's three-view's
-    // traced outlines enclose (`odd/tasks/pa18-super-cub.md`): `Cm0` followed the
-    // bigger stabiliser from 0.009948 to 0.015506, the airframe's pitch attitude on
-    // its wheels with it, and the tail wheel's grip turned the nose 1.2 % less. The
-    // pin follows the data, never the other way round.
-    expect(noseHeading(right.final)).toBeCloseTo(0.4813, 2);
-    expect(noseHeading(left.final)).toBeCloseTo(-0.4813, 2);
+    // 0.43 rad, which is what a right pedal should do on any gear. The reading has
+    // moved twice with the data, never the other way round: 0.487 → 0.4813 when
+    // `L14` gave the Cub's tail the areas the owner's three-view's traced outlines
+    // enclose (`odd/tasks/pa18-super-cub.md`), and 0.4813 → 0.4305 when the tail
+    // wheel got its own vertical station (`L15`): standing the airframe at 10.4776
+    // deg instead of 4.4112 puts more weight on the tail wheel (15.9 % against
+    // 13.6 %) and turns the same pedal through a different contact patch, 10.5 %
+    // less nose heading per half second of full pedal.
+    expect(noseHeading(right.final)).toBeCloseTo(0.4305, 2);
+    expect(noseHeading(left.final)).toBeCloseTo(-0.4305, 2);
     expect(noseHeading(straight.final)).toBeCloseTo(0, 5);
 
     // And the brakes are on the mains: full pedal from 3 m/s stops it dead
-    // (measured 0.000 m/s after 6 s) while the unbraked roll keeps going (0.528
-    // m/s, rolling resistance and drag alone).
+    // (measured 0.000 m/s after 6 s) while the unbraked roll keeps going — 0.4406
+    // m/s from rolling resistance and drag alone, where the 4.4112 deg stance
+    // measured 0.528. The steeper stance puts more angle of attack on the wing while
+    // the wheels still roll, and the induced drag it adds outweighs the rolling
+    // resistance the lift unloads. Re-pinned at the measurement rather than left as a
+    // 0.5 m/s floor the new stance no longer clears.
     const braked = roll(aircraft, start, controls(), 1, 6);
     const rolling = roll(aircraft, start, controls(), NO_BRAKES, 6);
     expect(groundSpeedMs(braked.final)).toBeLessThan(0.05);
-    expect(groundSpeedMs(rolling.final)).toBeGreaterThan(0.5);
+    expect(groundSpeedMs(rolling.final)).toBeCloseTo(0.4406, 3);
   });
 
   it('settles onto its wheels from a nose-up attitude, and then holds still', () => {
@@ -1355,7 +1404,7 @@ describe('a taildragger on the strip', () => {
     // penetration at any step)...
     expect(lowest).toBeGreaterThan(-PENETRATION_TOLERANCE_M);
     // ...and it comes to rest on all three, at its own attitude, with the weight
-    // carried by the wheels: measured 0.1919 m of CG height at 4.4112 deg, the two
+    // carried by the wheels: measured 0.1797 m of CG height at 10.4776 deg, the two
     // numbers `restHeight` and `restingPitchRad` derive, to thirteen digits.
     const heights = clearances(aircraft, state);
     for (const id of wheelIds(aircraft)) {
