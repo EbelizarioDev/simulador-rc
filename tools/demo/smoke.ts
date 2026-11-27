@@ -17,7 +17,7 @@
  */
 
 import { FIXED_STEP_SECONDS } from '../../src/core/simulation';
-import { flapPosition } from '../../src/core/aircraft';
+import { flapPosition, hasFlaps } from '../../src/core/aircraft';
 import type { ControlInputs } from '../../src/core/forces';
 import type { DemoFlight, Readings } from './flight';
 
@@ -101,8 +101,16 @@ function number(value: number, digits: number): string {
   return Number(value.toFixed(digits)).toFixed(digits);
 }
 
-/** One summary line, in stable `key=value` tokens a test can parse. */
-function summaryLine(second: number, readings: Readings): string {
+/**
+ * One summary line, in stable `key=value` tokens a test can parse.
+ *
+ * `flapped` decides whether the flap column exists at all, and it comes from the
+ * airframe (`hasFlaps`), never from the lever: a report whose columns move breaks
+ * every consumer that parses it or compares it with the last one, so an airframe
+ * that declares no flaps keeps exactly the columns it always printed — and one
+ * that declares flaps prints the lever, clean or not.
+ */
+function summaryLine(second: number, readings: Readings, flapped: boolean): string {
   const degrees = 180 / Math.PI;
   return [
     column(`${second}s`, 4),
@@ -119,22 +127,31 @@ function summaryLine(second: number, readings: Readings): string {
     column(`ail=${number(readings.controls.aileron, 2)}`, 8),
     column(`rud=${number(readings.controls.rudder, 2)}`, 8),
     column(`brk=${readings.brakes > 0 ? 'on' : 'off'}`, 7),
-    column(`flap=${number(readings.controls.flap ?? 0, 2)}`, 9),
+    ...(flapped ? [column(`flap=${number(readings.controls.flap ?? 0, 2)}`, 9)] : []),
     column(`stalled=${readings.stalled ? 'yes' : 'no'}`, 12),
   ].join(' ');
 }
 
+/**
+ * The column line the report has always printed, byte for byte, so an airframe
+ * with no flaps is compared with the old report and comes out identical.
+ */
+const HEADER_COLUMNS =
+  '#   t        wheels    ias     alt       vs    pitch     bank     hdg    aoa    thr     elev      ail      rud     brk      stalled';
+
+/** The same line plus the flap column, for an airframe that declares flaps. */
+const HEADER_COLUMNS_FLAPPED =
+  '#   t        wheels    ias     alt       vs    pitch     bank     hdg    aoa    thr     elev      ail      rud     brk     flap      stalled';
+
 /** The four header lines, then the run. Written before the first step. */
-function writeHeader(write: (line: string) => void): void {
+function writeHeader(write: (line: string) => void, flapped: boolean): void {
   write('# simulador-rc terminal demo - smoke mode');
   write(
     `# fixed ${STEPS_PER_SECOND} Hz core step, still air, scripted: full throttle, rotate at ` +
       `${SMOKE_ROTATION_MULTIPLE.toFixed(2)} Vs, climb, left turn at ${SMOKE_TURN_START_SECONDS} s`,
   );
   write('# one summary line per simulated second; t=0 is the state before the first step');
-  write(
-    '#   t        wheels    ias     alt       vs    pitch     bank     hdg    aoa    thr     elev      ail      rud     brk     flap      stalled',
-  );
+  write(flapped ? HEADER_COLUMNS_FLAPPED : HEADER_COLUMNS);
 }
 
 /**
@@ -146,6 +163,10 @@ function writeHeader(write: (line: string) => void): void {
  * airframe before the first step, so a flaps-down run of an airframe that declares
  * no flaps is refused with the core's own message instead of flying clean and
  * reporting a flap it never had.
+ *
+ * The report's columns come from the airframe too: the flap column is printed by
+ * an airframe that declares flaps and omitted by one that does not, so the Ranger's
+ * report stays the exact bytes its consumers already parse.
  */
 export function runSmoke(
   flight: DemoFlight,
@@ -155,10 +176,11 @@ export function runSmoke(
 ): SmokeResult {
   const steps = Math.round(seconds * STEPS_PER_SECOND);
   const lever = flapPosition(flight.aircraft, flap);
-  writeHeader(write);
+  const flapped = hasFlaps(flight.aircraft);
+  writeHeader(write, flapped);
 
   let liftOffSecond: number | null = null;
-  write(summaryLine(0, flight.readings()));
+  write(summaryLine(0, flight.readings(), flapped));
 
   for (let index = 1; index <= steps; index += 1) {
     flight.controls = scriptedControls(flight.readings(), lever);
@@ -170,7 +192,7 @@ export function runSmoke(
       if (liftOffSecond === null && readings.airborne) {
         liftOffSecond = second;
       }
-      write(summaryLine(second, readings));
+      write(summaryLine(second, readings, flapped));
     }
   }
 
