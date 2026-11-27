@@ -37,15 +37,16 @@
  * **Two airframes, one set of builders, and one seam between them.** The registry
  * flies two models (S6 of `odd/tasks/pa18-super-cub.md`), and the second one is not
  * a Ranger: a Super Cub is a tube-and-fabric taildragger with a rounded cabin under a
- * 41.2° windshield, a round cowling, a high wing seated on the cabin's roof, its
+ * 39.5° windshield, a round cowling, a high wing seated on the cabin's roof, its
  * own drawn tail and a single-colour livery. So the shapes the data file cannot
  * carry — the fuselage's station table, the cabin's layout and section radii, the
  * planform's tip rounding, the nose treatment, the palette and the marking set —
  * are declared per airframe as a `ShapeProfile`, and every builder reads the
  * profile of the aircraft whose dimensions it was handed. The Ranger's profile is
  * its previous values, constant for constant, so its mesh did not move a vertex;
- * the Cub's profile is the owner's drawing (`Reference/Super_Cub.dwg`, L7 of the
- * task document) carried onto FMS's published figures. A third airframe is a third
+ * the Cub's profile is the owner's drawings (`Reference/Super_Cub.dwg`, L7, and the
+ * three-view `Reference/piper_pa_18_super_cub.jpg`, L12–L13, which is what the silhouette is
+ * measured against) carried onto FMS's published figures. A third airframe is a third
  * profile, not a second copy of this file and not an `if` in a builder.
  *
  * **The profile is selected by the airframe's own name, and an unknown name is an
@@ -317,10 +318,16 @@ export const CABIN_LAYOUT: CabinLayout = 'reference';
 export interface CabinLayoutStations {
   readonly frontRamp: number;
   readonly roofFront: number;
-  readonly roofRear: number;
+  /** Unused when `roofRearIsWingTrailingEdge` is set: the wing's own trailing edge is the roof's rear. */
+  readonly roofRear?: number;
   readonly rearRamp: number;
   readonly wingLeadingEdge: number;
   readonly roofIsChord: boolean;
+  /**
+   * When true, the roof's rear is resolved to the **wing's trailing edge** instead of
+   * `roofRear` — the cabin's flat crown is the wing's seat and ends with it (the Super Cub).
+   */
+  readonly roofRearIsWingTrailingEdge?: boolean;
 }
 
 export const CABIN_LAYOUTS: Record<CabinLayout, CabinLayoutStations> = {
@@ -768,14 +775,15 @@ export interface FinDimensions {
    *
    * Absent (the Ranger) the leading edge is a straight sweep and the trailing edge is a vertical
    * line. A Super Cub's fin and rudder are one curved silhouette: the leading edge leaves the
-   * dorsal fillet along an arc, the top is rounded, and the rudder's trailing edge bows aft in
-   * the middle (the owner's photograph, `L10` of `odd/tasks/pa18-super-cub.md`). The two numbers
-   * are the curve's shape and nothing about its size, which is still the published area.
+   * dorsal fillet along an arc, the top is rounded, and the rudder's trailing edge rakes forward
+   * with height from the tailpost (`L13` of `odd/tasks/pa18-super-cub.md`; the first version bowed
+   * it aft at mid height, which left the drawn outline 128 mm high at the rudder). The two numbers
+   * are the curve's shape and nothing about its size, which is still the declared area.
    */
   readonly outline?: FinOutline;
 }
 
-/** A curved fin outline's shape: how the leading edge arcs and how the rudder bows. */
+/** A curved fin outline's shape: how the leading edge arcs and how the rudder's edge rakes. */
 export interface FinOutline {
   /**
    * The leading edge's sweep: `x(v) = leadingEdgeX - (rootChord - tipChord) * v ** exponent`.
@@ -786,13 +794,21 @@ export interface FinOutline {
    */
   readonly leadingEdgeSweepExponent: number;
   /**
-   * The rudder's trailing edge's aft bow at mid height, over the fin's root chord.
+   * The rudder's trailing edge **rakes forward with height**:
+   * `x(v) = tailX + rakeToRootChord * rootChord * v ** exponent`.
    *
-   * The edge leaves the tailpost at the bottom, bows aft to the tailpost's own station at mid
-   * height and returns forward at the top, where the rounded tip closes it — so the aft-most point
-   * of the whole airframe stays the station the published length puts it at.
+   * The aft-most point of the whole airframe is the rudder's trailing edge **at its base**, which is
+   * where the published length puts it; from there the edge sweeps forward to the fin's rounded top.
+   * That is the shape both of the owner's drawings show, and it is the opposite of a mid-height bow:
+   * the first version bowed the edge aft at mid height, which left the tailpost 128 mm above the
+   * drawing at the rudder's trailing edge (`L12`'s worst station).
    */
-  readonly trailingEdgeBowToRootChord: number;
+  readonly trailingEdgeRake: {
+    /** The forward sweep at the top of the fin, over the fin's root chord. */
+    readonly rakeToRootChord: number;
+    /** The rake's exponent: above 1 leaves the base's edge nearly vertical and sweeps late. */
+    readonly exponent: number;
+  };
 }
 
 /** The propeller, including the incidence the published pitch implies. */
@@ -935,7 +951,16 @@ export interface StrutDimensions {
 export interface CabinDimensions {
   readonly stationX: number;
   readonly length: number;
+  /**
+   * The greenhouse's base line: the fuselage's own top at the cabin's **middle** station.
+   *
+   * `deckFrontY`/`deckRearY` are the same line at the cabin's front and rear, so a hull whose top
+   * rises aft carries the greenhouse's base with it (the Super Cub). On the Ranger all three are the
+   * same number and `cabinDeckAt` is its constant.
+   */
   readonly deckY: number;
+  readonly deckFrontY: number;
+  readonly deckRearY: number;
   readonly roofY: number;
   readonly height: number;
   /** The greenhouse's half width at its base. */
@@ -943,8 +968,10 @@ export interface CabinDimensions {
   /** The greenhouse's roof, flat between its shoulder radii. */
   readonly roofHalfWidth: number;
   readonly corner: number;
-  /** The glazing's lower edge. */
+  /** The glazing's lower edge, at the cabin's middle station (`cabinSillAt` per station). */
   readonly sillY: number;
+  /** The glazing's lower edge above its own station's deck, over that station's rise. */
+  readonly sillToHeight: number;
   /** The cabin's front and rear edges. */
   readonly frontX: number;
   readonly rearX: number;
@@ -1094,6 +1121,11 @@ const FUSELAGE_STATIONS: readonly FuselageStation[] = [
  * fuselage's side view at its own scale — spinner apex at x 1152.69, cowl and spinner at
  * 1152, windshield base at 982.9, roof's front corner at 919.73, roof's rear at 617.4
  * (handle `4DB`), rudder's trailing edge at 151.27 — and its plan view, 118 units wide.
+ * The **three-view** (`Reference/piper_pa_18_super_cub.jpg`, L12) is what the silhouette is
+ * measured against, and where the two disagree the three-view wins for shape: its cowl's
+ * full-depth face 64 mm behind the spinner, its low hood, its deck rising through the cabin
+ * and its fin's raked trailing edge are the table below's (`L13`). The DWG's `4DB` roof rear
+ * is the one station the refit dropped: the roof now ends with the wing it carries.
  * Everything below is those stations carried onto the published length at the drawing's
  * own 1.1344 mm per unit, plus the two section judgements it draws and the values `L7`
  * records: the **round cowling** (a section as deep as it is wide, so the engine sits
@@ -1141,10 +1173,15 @@ function cubAftStations(): FuselageStation[] {
       t,
       // The frame narrows to a quarter of the cabin's width at the fin.
       halfWidth: 1 - 0.72 * s ** 1.15,
-      // The top line leaves the cabin's roof with no step and drops away aft, and the belly
-      // rises under it: the two close to the small round section the fin stands on.
+      // The top line leaves the cabin's rear and drops away aft; the belly rises to meet it, and
+      // **that rise is the drawing's**: it is already at half depth under the cabin's rear and
+      // reaches the thrust line by 0.98 L, where the model used to hold a full-depth keel to 0.72 L
+      // and still sit 48 mm low at the tailpost. The top's own decline was measured and left as it
+      // was: raising it to the three-view's 0.079 m at the tailpost matched the rudder's trailing
+      // edge's lower end and lifted the fin's top 17 mm with it, which cost more than it bought
+      // (`L13`). The two lines close on a small round section at the tailpost.
       top: 1 - 0.42 * s ** 1.7,
-      bottom: -1 + 0.76 * s ** 1.35,
+      bottom: -0.502 * (1 - Math.min(s / 0.65, 1)) ** 1.15,
       // Rounder aft: the crown and the belly radii grow toward the tailpost, until the section is
       // nearly a circle instead of a rectangle with clipped corners.
       shoulder: 0.34 + 0.56 * s ** 1.1,
@@ -1156,23 +1193,33 @@ function cubAftStations(): FuselageStation[] {
 
 const CUB_FUSELAGE_STATIONS: readonly FuselageStation[] = [
   { t: 0.0, halfWidth: 0.03, top: 0.03, bottom: -0.03, shoulder: 0.35, corner: 0.35 },
-  { t: 0.015, halfWidth: 0.22, top: 0.2, bottom: -0.2, shoulder: 0.45, corner: 0.45 },
-  // The spinner's base, where the propeller disc stands: half a spinner cone behind the tip,
-  // the same station the Ranger's spinner ends on.
-  { t: 0.067, halfWidth: 0.34, top: 0.3, bottom: -0.3, shoulder: 0.6, corner: 0.6 },
-  // The cowl's front face, one step out — the propeller disc a few millimetres ahead of it and
-  // the engine behind it, so the blade roots cannot sink into the cowling.
-  { t: 0.0715, halfWidth: 0.95, top: 0.74, bottom: -0.74, shoulder: 0.98, corner: 0.98 },
-  { t: 0.1, halfWidth: 1.0, top: 0.78, bottom: -0.78, shoulder: 1.0, corner: 1.0 },
-  { t: 0.15, halfWidth: 1.0, top: 0.78, bottom: -0.78, shoulder: 1.0, corner: 1.0 },
-  // The firewall: the tube-and-fabric body begins, flat-crowned and flat-sided.
-  { t: 0.17, halfWidth: 1.0, top: 1.0, bottom: -1.0, shoulder: 0.25, corner: 0.32 },
-  // The cabin: slab sides under the greenhouse, with the corners turned wider than a clipped
-  // rectangle's — the section the accent band is painted on, and the one the glazing is lifted
-  // off. Boxy in plan, rounded in section: a fabric cabin, not a packing case.
-  { t: 0.24, halfWidth: 1.0, top: 1.0, bottom: -1.0, shoulder: 0.34, corner: 0.46 },
-  { t: 0.5, halfWidth: 1.0, top: 1.0, bottom: -1.0, shoulder: 0.34, corner: 0.46 },
-  { t: 0.625, halfWidth: 1.0, top: 1.0, bottom: -1.0, shoulder: 0.34, corner: 0.48 },
+  { t: 0.015, halfWidth: 0.22, top: 0.22, bottom: -0.22, shoulder: 0.45, corner: 0.45 },
+  // The spinner's base, where the propeller disc stands: the profile's spinner length behind the
+  // tip, which the drawing draws shorter than the trainer's half a prop radius.
+  { t: 0.0443, halfWidth: 0.32, top: 0.32, bottom: -0.32, shoulder: 0.6, corner: 0.6 },
+  // The cowl's front face, one step out — the propeller disc a few millimetres ahead of it and the
+  // engine behind it, so the blade roots cannot sink into the cowling. It is **asymmetric about the
+  // thrust line** on this airframe: the spinner sits at the top of the round cowl and the cowl's
+  // lower lip reaches well below it, which is the drawing's own line (0.029 m over the axis, 0.076
+  // under it, 64 mm behind the spinner).
+  { t: 0.0487, halfWidth: 0.95, top: 0.34, bottom: -0.885, shoulder: 0.98, corner: 0.98 },
+  { t: 0.088, halfWidth: 1.0, top: 0.4, bottom: -0.82, shoulder: 1.0, corner: 1.0 },
+  { t: 0.132, halfWidth: 1.0, top: 0.5, bottom: -0.86, shoulder: 1.0, corner: 1.0 },
+  { t: 0.15, halfWidth: 1.0, top: 0.58, bottom: -0.9, shoulder: 1.0, corner: 1.0 },
+  // **The cabin's deck rises aft, and the greenhouse's base rises with it.** The drawing's hood line
+  // is low at the firewall (0.052 m above the thrust line) and its spine reaches 0.086 m at the
+  // cabin's rear; a flat deck at the taller height put the windshield's base 28 mm too high and
+  // buried the greenhouse's lower flank in the hull. This straight ramp is the hull's top under the
+  // cabin, so `cabinDeckAt` is the same line and the glazing's sill follows it.
+  { t: 0.169548, halfWidth: 1.0, top: 0.605, bottom: -0.97, shoulder: 0.34, corner: 0.46 },
+  { t: 0.24, halfWidth: 1.0, top: 0.6664, bottom: -1.06, shoulder: 0.34, corner: 0.46 },
+  { t: 0.28, halfWidth: 1.0, top: 0.7009, bottom: -1.105, shoulder: 0.34, corner: 0.46 },
+  { t: 0.34, halfWidth: 1.0, top: 0.753, bottom: -1.02, shoulder: 0.34, corner: 0.46 },
+  { t: 0.4, halfWidth: 1.0, top: 0.8051, bottom: -0.92, shoulder: 0.34, corner: 0.46 },
+  { t: 0.47, halfWidth: 1.0, top: 0.8659, bottom: -0.79, shoulder: 0.34, corner: 0.46 },
+  { t: 0.54, halfWidth: 1.0, top: 0.9267, bottom: -0.66, shoulder: 0.34, corner: 0.46 },
+  // The cabin's rear: the deck the roof's ramp comes down to, and the belly already on its way up.
+  { t: 0.625, halfWidth: 1.0, top: 1.0, bottom: -0.502, shoulder: 0.34, corner: 0.48 },
   ...cubAftStations(),
 ];
 
@@ -1205,6 +1252,14 @@ export interface ShapeProfile {
   readonly wing: {
     /** The visible panel's chord as a share of the published wingspan. */
     readonly chordToSpan: number;
+    /**
+     * Section thickness over the mean chord: the profile's own number.
+     *
+     * The Ranger keeps the EPO trainer's 0.1 (`WING_THICKNESS_TO_CHORD`). The Super Cub's root
+     * section, measured on the owner's three-view, is about 15 mm of a 0.24 m chord — 6 % — which
+     * is why its profile declares a thinner section rather than the trainer's.
+     */
+    readonly thicknessToChord: number;
     /** Tip chord over root chord. */
     readonly taperRatio: number;
     /** The tip corner's radius over the tip chord. */
@@ -1223,6 +1278,12 @@ export interface ShapeProfile {
   };
   readonly tailplane: {
     readonly taperRatio: number;
+    /**
+     * The tailplane's trailing-edge station as a share of the published length, measured aft of the
+     * nose. Absent is the tailpost (the panel's trailing edge is the fuselage's end, as the Ranger's
+     * is): a drawing whose stabiliser stops short of the rudder's trailing edge declares it.
+     */
+    readonly trailingEdgeToLength?: number;
     /**
      * The corner radius over the tip chord, for the **cornered** family.
      *
@@ -1261,18 +1322,24 @@ export interface ShapeProfile {
      * Where the elevator's hinge is: a straight line a fixed chord behind the leading
      * edge, or a constant share of each station's own chord (a swept hinge).
      *
-     * The Ranger keeps the first, which is the mesh it has always drawn. The Cub's
-     * tailplane tapers to less than the data file's estimated elevator chord at the tip,
-     * so a straight hinge would leave the outer half of the surface with no elevator at
-     * all; the owner's drawing measures the elevator at 42.1 % of the tail chord at every
-     * station, which is the second, and that is what the Cub declares.
+     * The Ranger keeps the first, which is the mesh it has always drawn. `chordFraction` is a
+     * constant share of each station's own chord, the swept hinge a squared tail can use. `midChord`
+     * is for a planform whose chord shrinks **about its mid-chord**: there the one straight hinge
+     * that stays behind its own leading edge at every station is that mid-chord line, so the surface
+     * covers the aft half of every station's chord (the Cub's stabiliser, whose root chord puts that
+     * at 0.0708 m — within a millimetre of the 0.070 m elevator chord the data file carries).
      */
-    readonly hinge: 'constantChord' | 'chordFraction';
+    readonly hinge: 'constantChord' | 'chordFraction' | 'midChord';
     /** The largest share of the local panel chord the elevator may take. 1 is no clamp. */
     readonly chordToLocalChordMax: number;
   };
   readonly cabin: {
     readonly layout: CabinLayoutStations;
+    /**
+     * Where the greenhouse's base sits: on the fuselage's own top line (`skin`, the Super Cub) or on
+     * the one deck height the cabin's middle station gives (`deck`, the Ranger's mesh, unchanged).
+     */
+    readonly base: 'deck' | 'skin';
     /** The greenhouse's rise above the deck, over the fuselage's depth. */
     readonly riseToFuselageDepth: number;
     /** The cabin's width over the fuselage's width. */
@@ -1327,6 +1394,7 @@ export const RANGER_PROFILE: ShapeProfile = {
   },
   wing: {
     chordToSpan: WING_CHORD_TO_SPAN,
+    thicknessToChord: WING_THICKNESS_TO_CHORD,
     taperRatio: WING_TAPER_RATIO,
     tipCornerToTipChord: TIP_CORNER_TO_TIP_CHORD,
     mount: 'flushCrown',
@@ -1345,6 +1413,8 @@ export const RANGER_PROFILE: ShapeProfile = {
   elevator: { hinge: 'constantChord', chordToLocalChordMax: 1 },
   cabin: {
     layout: CABIN_LAYOUTS[CABIN_LAYOUT],
+    // One deck height for the whole cabin: the Ranger's mesh, unchanged to the last vertex.
+    base: 'deck',
     riseToFuselageDepth: CABIN_RISE_TO_FUSELAGE_DEPTH,
     widthToFuselageWidth: CABIN_WIDTH_TO_FUSELAGE_WIDTH,
     cornerToHalfWidth: CABIN_CORNER_TO_HALF_WIDTH,
@@ -1359,19 +1429,23 @@ export const RANGER_PROFILE: ShapeProfile = {
 /**
  * The Super Cub's profile: the owner's drawing, carried onto FMS's published figures.
  *
- * The stations in the layout are the drawing's own, divided by its 1001.43-unit length:
- * windshield base 169.79 units behind the spinner (0.1926 m), the windshield's top at
- * 914.8 (0.2699 m — 68.1 units of run over 59.6 of rise, the **41.2°** rake), the roof's
- * rear at handle `4DB` (535.29 units, 0.6073 m), and the wing's leading edge on the roof's
- * front corner at 919.73 (232.97 units, 0.2643 m). The greenhouse that spans from the
- * windshield's base to the roof's rear is 365.5 units — **36.5 % of the length**, 0.4147 m.
+ * The stations in the layout are the DWG's, divided by its 1001.43-unit length:
+ * windshield base 169.79 units behind the spinner (0.1926 m), the wing's leading edge on the
+ * roof's front corner at 919.73 (232.97 units, 0.2643 m). The greenhouse that spans from the
+ * windshield's base to its rear ramp is 455 units — **40.0 % of the length**, 0.4550 m — and
+ * its flat crown runs from the roof's front at 0.2699 m to the **wing's trailing edge**
+ * (0.5114 m): the roof is the wing's seat, so it ends with the wing, and the DWG's `4DB`
+ * roof rear (0.6073 m) was where the refit could not hold both the drawn top line and a flat
+ * crown (`L13`).
  *
  * The cabin's rise is the one number the drawing does not dimension (it draws no front
  * view and labels no floor line; the 184-unit depth it does show is only a bound), so the
- * rise ratio below is derived rather than read: the drawn 59.6-unit windshield rise over
- * the cabin model's own 0.16 front-edge fraction, over the fuselage's depth. That puts
- * the model's rake on the drawn 41.2° and the cabin's depth at 0.0805 m — 47 % of the
- * fuselage's depth, against the Ranger's 42 %, and inside the drawing's 0.209 m bound.
+ * rise ratio is derived rather than read. It is set by the **wing's top line**: `onRoof`
+ * stands the section on the crown, so the crown is `2 x the section's half thickness` below
+ * the drawing's 0.1416 m peak — 0.1278 m, a 0.0589 m greenhouse over the 0.1717 m hull. The
+ * drawn 59.6-unit rise over the cabin model's 0.16 front-edge fraction then gives a 39.5°
+ * ramp on the 0.0773 m front run, which is 0.7° from the three-view's own 40.2° windshield
+ * and 1.7° from the DWG's 41.2° — the crown the refit lowered is what those 1.7° were.
  *
  * The tail is the drawing's outlines and not its detached part `D8E`, which is not the
  * installed fin shape (L7): the tailplane spans 467.47 units (0.432 m at the spanwise
@@ -1379,6 +1453,10 @@ export const RANGER_PROFILE: ShapeProfile = {
  * fin stands 195 units (0.2212 m) with a 189-unit root chord (0.2144 m). The taper ratios
  * below are what the file's published *areas* need to land on those chords, so the
  * planform and the area the physics reads cannot drift apart.
+ *
+ * The wing's section is 6 % of the mean chord, measured on the three-view's own root section
+ * (about 15 mm over a 0.24 m chord): a fabric wing, not the EPO trainer's 10 %, and the number
+ * that puts its top at the drawing's peak once the crown is at 0.1278 m.
  *
  * The wing is the drawing's rectangle over the published span, at the **published mean
  * chord**: the drawing's 223.96-unit rectangle is 0.2541 m, but its *mean* chord — the
@@ -1406,6 +1484,10 @@ export const CUB_PROFILE: ShapeProfile = {
     // The published mean chord over the published span, which the drawing's own mean agrees
     // with to 0.1 %: 0.420 / 1.700. The drawn rectangle is 2.8 % wider than this.
     chordToSpan: 0.1453287197231834,
+    // The drawing's root section is about 15 mm over a 0.24 m chord — 6 %, a fabric wing, not the
+    // EPO trainer's 10 %. It is also what puts the wing's top at the drawing's own peak: `onRoof`
+    // stands the section on the crown, so the crown is `2 x the half thickness` below the top line.
+    thicknessToChord: 0.06,
     taperRatio: 1,
     // The drawn tip cap is 121.58 units spanwise (13.2 % of the half span), which is a
     // corner of 0.442 of the tip chord at the spanwise factor.
@@ -1418,6 +1500,12 @@ export const CUB_PROFILE: ShapeProfile = {
     // **nominal** taper — the one `span * (root + tip) / 2` equals the published area through —
     // while the planform that is drawn below is the curve, whose enclosed area is stated in L10.
     taperRatio: 0.3105,
+    // The stabiliser ends **short of the rudder's trailing edge**, as the three-view draws it:
+    // 0.9757 L is 1.1084 m aft of the nose, the drawing's 1.0721 m station carried onto the
+    // published length (its top view is drawn 1.0988 m long against the published 1.136, so a
+    // longitudinal station taken from it carries that 3.3 %). The mesh used to end the tailplane
+    // flush with the tailpost, 64 mm aft of the drawn station and with no visible gap to the rudder.
+    trailingEdgeToLength: 0.9757,
     // The drawn tailplane is a pointed ellipse: the chord follows `root * sqrt(1 - u)` out to the
     // tip, so the tip rounds off over the last few per cent of the span instead of ending square
     // and the elevator's trailing edge is a curve. 1.7 % more area than the nominal taper
@@ -1433,28 +1521,54 @@ export const CUB_PROFILE: ShapeProfile = {
     // height above it, so the fin that is drawn is the fin the drawing measured (`L11`).
     base: 'skin',
     // The side view's fin is one curved silhouette: a leading edge that springs out of the dorsal
-    // fillet and arcs aft into a rounded top, and a rudder whose trailing edge bows aft at mid
-    // height. The exponent and the bow are the outline's shape, read off that silhouette; the
-    // area it encloses against the published 0.031 m2 is L10's number.
-    outline: { leadingEdgeSweepExponent: 1.2, trailingEdgeBowToRootChord: 0.07 },
+    // fillet and arcs aft into a rounded top, and a rudder whose trailing edge **rakes forward with
+    // height** — the aft-most point of the whole model is the rudder's trailing edge at its base,
+    // exactly the station the published 1.136 m puts it at, and from there the edge sweeps forward
+    // 96 mm to the fin's rounded top. The rake and its exponent are read off the drawn silhouette
+    // (the last 100 mm of its height follow `rake * v ** 1.5` to within a millimetre); the area the
+    // outline encloses against the declared 0.031 m2 is L12's number.
+    outline: {
+      leadingEdgeSweepExponent: 1.2,
+      // 0.26 of the root chord: the aft-most point stays the tailpost's own station (the published
+      // 1.136 m) and the edge sweeps 56 mm forward to the fin's top, which leaves a 10 mm top chord.
+      // More than that and the top chord closes to a knife edge on this fin; the drawn top's own
+      // trailing edge (1.04 m) belongs to a fin 0.15 m tall, and the height the declared 0.031 m²
+      // needs is 0.221 m — the two drawings' disagreement, reported with `geometry.verticalTailArea`
+      // in `L13` and not bent here. The rake costs the drawn outline 11 % of the declared area
+      // (0.0276 m²), which is the direction the drawing itself is smaller in.
+      trailingEdgeRake: { rakeToRootChord: 0.26, exponent: 1.5 },
+    },
   },
   elevator: {
-    // The drawing measures the elevator at 52.70 of its 125.19-unit chord: 42.1 %.
-    hinge: 'chordFraction',
-    chordToLocalChordMax: 0.421,
+    // A planform whose chord shrinks about its mid-chord has one straight hinge that stays behind
+    // its own leading edge at every station: that mid-chord line. The surface covers the aft half of
+    // every station's chord, which on the 0.1415 m root chord is 0.0708 m — within a millimetre of
+    // the 0.070 m elevator chord the data file carries, and a straight hinge a real elevator hangs
+    // on. The drawing's 42.1 % share is measured on a *different* planform (its chord curves), so it
+    // is not the number this family can honour.
+    hinge: 'midChord',
+    chordToLocalChordMax: 0.5,
   },
   cabin: {
     layout: {
       frontRamp: 0.169548,
       roofFront: 0.23755,
-      roofRear: 0.534526,
-      // The Ranger's rear-window run (0.09 L) below a roof the drawing does measure.
+      // The flat crown is the wing's seat, so it ends with the wing it carries: 0.5114 m, the drawn
+      // leading edge (0.232637 L) plus the visible chord (0.2471 m). `roofRear` is not declared —
+      // a number no builder would read is not left in the file (`S7`).
+      roofRearIsWingTrailingEdge: true,
+      // The Ranger's rear-window run (0.09 L) below the roof's rear.
       rearRamp: 0.624526,
       wingLeadingEdge: 0.232637,
       roofIsChord: false,
     },
-    // Derived, not drawn: see the docblock. 0.0805 m of cabin over a 0.1717 m hull.
-    riseToFuselageDepth: 0.468764,
+    // The greenhouse's base is the hull's own top line, which rises through the cabin from 0.052 m
+    // at the windshield's base to 0.086 m at its rear: the deck is no longer one height, so the
+    // windshield's base stays on the hood and the glazing's sill follows the deck under it.
+    base: 'skin',
+    // 0.0589 m of greenhouse over the 0.1717 m hull: the roof's crown is 0.1278 m above the thrust
+    // line, which with the 6 % section on it puts the wing's top at the drawing's own 0.1416 m.
+    riseToFuselageDepth: 0.343,
     widthToFuselageWidth: 0.98,
     // A rounded greenhouse: the owner's photograph shows a deep cabin whose glazing wraps a
     // crown that turns into the sides, not the box with 0.12 corners the first Cub was drawn as.
@@ -1463,7 +1577,10 @@ export const CUB_PROFILE: ShapeProfile = {
     cornerToHalfWidth: 0.5,
     sillToHeight: 0.06,
   },
-  nose: { spinnerLengthToPropRadius: SPINNER_LENGTH_TO_PROP_RADIUS, cowling: 'round' },
+  // The drawing draws a shorter spinner than the trainer's half a prop radius: 50 mm of cone, which
+  // is where its cowl's full-depth face begins 64 mm behind the tip. A declared shape, not a
+  // measurement of a dimension the file could carry.
+  nose: { spinnerLengthToPropRadius: 0.33, cowling: 'round' },
   livery: CUB_LIVERY,
   // A 4 mm lens on the 0.0794 m balloon tyre: the Ranger's 0.12 would give 9.5 mm and a
   // fairing 4 mm wider than the published span.
@@ -1742,6 +1859,13 @@ export function panelPlanformAt(panel: PanelDimensions, absZ: number): PanelPlan
   if (panel.tipCurveExponent !== undefined) {
     const semi = panel.span / 2;
     const u = Math.min(Math.max(absZ / semi, 0), 1);
+    // The chord falls from the root along `(1 - u) ** exponent`, on the **leading edge's own
+    // station**: the trailing edge is the curve, which is the family the owner's photograph and
+    // the drawing both show, and it is what keeps the drawn panel's area within 2 % of the
+    // declared one (the nominal taper's `span * (root + tip) / 2`). A planform that curves *both*
+    // edges about the mid-chord was drawn and measured first: it follows the drawing's own
+    // centre-panel-plus-cap shape, but on this root chord it encloses 33 % more than the 0.0402 m²
+    // the data carries, and the surface the physics flies would no longer be the surface drawn.
     return {
       leadingX: panel.leadingEdgeX,
       chord: panel.rootChord * (1 - u) ** panel.tipCurveExponent,
@@ -1933,7 +2057,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   const visibleChord = geometry.wingspan * profile.wing.chordToSpan;
   const wingRootChord = (2 * visibleChord) / (1 + profile.wing.taperRatio);
   const wingTipChord = wingRootChord * profile.wing.taperRatio;
-  const wingThickness = chord * WING_THICKNESS_TO_CHORD;
+  const wingThickness = chord * profile.wing.thicknessToChord;
   const propellerRadius = prop.diameter / 2;
   const wingLeadingEdgeX = mass.cgFromLeadingEdge.nominal;
 
@@ -1948,9 +2072,12 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   // The spoken table's roof is one **visible** chord — the plan's 0.1867 m, not the published
   // 0.2082 m `chord` above — because the roof has to match the panel drawn over it: with the
   // narrower wing the spoken roof is 21 mm shorter, and it stays exactly one chord.
-  const roofLength = layout.roofIsChord
-    ? visibleChord
-    : (layout.roofRear - layout.roofFront) * geometry.overallLength;
+  // The roof's rear: `roofRear`, one visible chord, or the wing's own trailing edge for a cabin
+  // whose flat crown is the wing's seat (the Cub, whose crown ends with the wing it carries).
+  const roofLength =
+    layout.roofIsChord
+      ? visibleChord
+      : ((layout.roofRear ?? layout.roofFront) - layout.roofFront) * geometry.overallLength;
   const tailX = noseX - geometry.overallLength;
   // The hull as the section family reads it: the one object the deck, the fin's base and the tail
   // lens all measure the airframe's own top line from.
@@ -1974,6 +2101,13 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     { fuselageWidth, fuselageHeight, noseX, length: geometry.overallLength, stations },
     (noseX - cabinStationX) / geometry.overallLength,
   );
+  // Where the greenhouse's base sits. `deck` is the one deck height at the cabin's middle station
+  // (the Ranger). `skin` is the fuselage's own top line at the cabin's front and rear, so a hull
+  // whose top rises aft carries the greenhouse with it and the windshield's base stays on the hull.
+  const deckFrontY =
+    profile.cabin.base === 'skin' ? fuselageTopAt(frame, cabinFrontX) : deckSection.top;
+  const deckRearY =
+    profile.cabin.base === 'skin' ? fuselageTopAt(frame, cabinRearX) : deckSection.top;
   const cabinHeight = fuselageHeight * profile.cabin.riseToFuselageDepth;
   // The cabin's wall is the fuselage's wall: the same half width, a millimetre inboard so the
   // two surfaces cannot z-fight. Its corners are the greenhouse's own — a rounded rectangle of
@@ -1984,19 +2118,25 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   const frontX = cabinFrontX;
   const rearX = cabinRearX;
   const roofFrontX = noseX - layout.roofFront * geometry.overallLength;
-  const roofRearX = roofFrontX - roofLength;
+  const roofRearX =
+    layout.roofRearIsWingTrailingEdge === true
+      ? wingLeadingEdgeX - visibleChord
+      : roofFrontX - roofLength;
   const frontRun = frontX - roofFrontX;
   const rearRun = roofRearX - rearX;
   const cabin: CabinDimensions = {
     stationX: cabinStationX,
     length: cabinLength,
     deckY: deckSection.top,
+    deckFrontY,
+    deckRearY,
     roofY: deckSection.top + cabinHeight,
     height: cabinHeight,
     halfWidth: cabinHalfWidth,
     roofHalfWidth: cabinHalfWidth - cabinCorner,
     corner: cabinCorner,
     sillY: deckSection.top + cabinHeight * profile.cabin.sillToHeight,
+    sillToHeight: profile.cabin.sillToHeight,
     frontX,
     rearX,
     roofRearX,
@@ -2045,6 +2185,13 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   const tailplaneRootChord =
     (2 * tailplaneMeanChord) / (1 + profile.tailplane.taperRatio);
   const tailplaneTipChord = tailplaneRootChord * profile.tailplane.taperRatio;
+  // The stabiliser's trailing-edge station: the tailpost, or the drawn station on an airframe whose
+  // three-view puts it short of the rudder's trailing edge (the Cub, 0.9757 L, carried onto the
+  // published length from the top view's own 3.3 %-short scale).
+  const tailplaneTrailingEdgeX =
+    profile.tailplane.trailingEdgeToLength === undefined
+      ? tailX
+      : noseX - profile.tailplane.trailingEdgeToLength * geometry.overallLength;
   const tailplane: PanelDimensions = {
     span: geometry.horizontalTailSpan,
     rootChord: tailplaneRootChord,
@@ -2059,8 +2206,8 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
       : { tipCurveExponent: profile.tailplane.tipCurveExponent }),
     area: (geometry.horizontalTailSpan * (tailplaneRootChord + tailplaneTipChord)) / 2,
     thickness: tailplaneMeanChord * TAILPLANE_THICKNESS_TO_CHORD,
-    // The trailing edge at the root is the tail tip; the fuselage ends there.
-    leadingEdgeX: tailX + tailplaneRootChord,
+    // The trailing edge at the root: the tail tip, or the drawn station the Cub's stabiliser ends on.
+    leadingEdgeX: tailplaneTrailingEdgeX + tailplaneRootChord,
     midPlaneY: 0,
   };
 
@@ -2155,13 +2302,15 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   // leave the outer half of the tail with no elevator at all; its profile puts the hinge at the
   // constant share of each station's own chord that the drawing measures (42.1 %).
   const elevatorChordFraction =
-    profile.elevator.hinge === 'chordFraction'
-      ? Math.min(profile.elevator.chordToLocalChordMax, elevatorChord / tailplane.rootChord)
-      : elevatorChord / tailplane.rootChord;
+    profile.elevator.hinge === 'midChord'
+      ? Math.min(0.5, profile.elevator.chordToLocalChordMax)
+      : profile.elevator.hinge === 'chordFraction'
+        ? Math.min(profile.elevator.chordToLocalChordMax, elevatorChord / tailplane.rootChord)
+        : elevatorChord / tailplane.rootChord;
   const elevatorFixedChord =
-    profile.elevator.hinge === 'chordFraction'
-      ? tailplane.rootChord * (1 - elevatorChordFraction)
-      : tailplane.rootChord - elevatorChord;
+    profile.elevator.hinge === 'constantChord'
+      ? tailplane.rootChord - elevatorChord
+      : tailplane.rootChord * (1 - elevatorChordFraction);
   const elevator: SurfaceDimensions = {
     chord: elevatorChord,
     hingeX: tailplane.leadingEdgeX - elevatorFixedChord,
@@ -2857,13 +3006,12 @@ export function flapGeometry(dimensions: AirframeDimensions, side: 1 | -1): Hing
  * the drawn leading edge is that line at every station, so a deflection cannot open a gap between
  * the surface and the panel behind it.
  */
-function roundedElevatorHingeX(
-  panel: PanelDimensions,
-  fixedChord: number,
-  absZ: number,
-): number {
-  const semi = panel.span / 2;
-  return panel.leadingEdgeX - fixedChord * (1 - Math.min(1, absZ / semi));
+function roundedElevatorHingeX(panel: PanelDimensions): number {
+  // One straight hinge across a planform whose chord shrinks from the leading edge: the root's
+  // **mid-chord** station. It stays behind the leading edge at every station and the surface covers
+  // more than half of each station's chord outboard, the way a tapered elevator's does — 0.0708 m on
+  // the Cub's 0.1415 m root, within a millimetre of the 0.070 m chord the data file carries.
+  return panel.leadingEdgeX - panel.rootChord / 2;
 }
 
 /** The elevator: one part across the tail, hinged where its profile puts the hinge. */
@@ -2888,18 +3036,20 @@ export function elevatorGeometry(dimensions: AirframeDimensions): HingedGeometry
   // while its trailing edge stays the planform's own: the root's trailing edge *is* the published
   // tail tip, and a millimetre past it (the pride the aileron takes in mid-wing) would make the
   // whole model a millimetre longer than FMS's 1.136 m.
-  const proud = chordFractionHinge && panel.tipCurveExponent !== undefined;
+  const proud = panel.tipCurveExponent !== undefined;
   if (proud) {
-    // The rounded planform's bay: the hinge is the straight line above, and the surface runs from
-    // it to the planform's own curved trailing edge — out to the tip, where both close together.
-    // The stations crowd toward the tip for the same reason the panel's do.
+    // The rounded planform's bay: its chord shrinks about the **mid-chord**, so the one straight
+    // hinge that stays behind its own leading edge at every station is that mid-chord line, and the
+    // surface runs from it to the planform's own curved trailing edge out to the tip. The stations
+    // crowd toward the tip for the same reason the panel's do.
+    const midChord = roundedElevatorHingeX(panel);
     const right: PanelStation[] = [
-      0, 0.15, 0.3, 0.45, 0.6, 0.72, 0.82, 0.9, 0.95, 0.98, 0.995,
+      0, 0.15, 0.3, 0.45, 0.6, 0.72, 0.82, 0.9, 0.95, 0.98, 0.995, 1,
     ].map((fraction) => {
       const absZ = semi * fraction;
-      const chord = panelChordAt(panel, absZ);
-      const hingeX = roundedElevatorHingeX(panel, fixedChord, absZ);
-      const u0 = chord > 0 ? (panel.leadingEdgeX - hingeX) / chord : 1;
+      const planform = panelPlanformAt(panel, absZ);
+      const chord = planform.chord;
+      const u0 = chord > 0 ? (planform.leadingX - midChord) / chord : 1;
       return { z: absZ, u0: Math.min(Math.max(u0, 0), 1), u1: 1 };
     });
     const mirrored = right
@@ -2907,7 +3057,8 @@ export function elevatorGeometry(dimensions: AirframeDimensions): HingedGeometry
       .map((station) => ({ ...station, z: -station.z }))
       .reverse();
     stations.push(...mirrored, ...right);
-    hingeAxis = new Vector3(fixedChord, 0, 2 * semi);
+    // The hinge axis is the mid-chord station itself: a line across the tail at one x.
+    hingeAxis = new Vector3(0, 0, 1);
   } else {
     // The elevator stops where the tip starts to round off, like the aileron, so
     // every one of its stations has a chord left to give it.
@@ -3006,17 +3157,17 @@ export function finLeadingEdgeAt(fin: FinDimensions, v: number): number {
  * chord" rather than as a constant so the sweep and the taper have to stay in step for it to be
  * vertical.
  *
- * On a curved outline it **bows**: the edge leaves the tailpost at the base, reaches the tailpost's
- * own station at mid height and returns forward under the rounded top, so the airframe's aft-most
- * point is still exactly the station the published length puts it at.
+ * On a curved outline it **rakes forward**: the edge is the tailpost at the base — so the airframe's
+ * aft-most point is still exactly the station the published length puts it at — and sweeps forward
+ * with height along `rake * v ** exponent`, which is the curve the owner's three-view draws.
  */
 export function finTrailingEdgeAt(fin: FinDimensions, v: number): number {
   if (fin.outline === undefined) {
     return finLeadingEdgeAt(fin, v) - finChordAt(fin, v);
   }
-  const bow = fin.rootChord * fin.outline.trailingEdgeBowToRootChord;
-  const offset = Math.min(Math.max(2 * v - 1, -1), 1);
-  return fin.leadingEdgeX - fin.rootChord + bow * (1 - Math.sqrt(1 - offset * offset));
+  const rake = fin.rootChord * fin.outline.trailingEdgeRake.rakeToRootChord;
+  const height = Math.min(Math.max(v, 0), 1) ** fin.outline.trailingEdgeRake.exponent;
+  return fin.leadingEdgeX - fin.rootChord + rake * height;
 }
 
 /**
@@ -3481,15 +3632,42 @@ export function fuselageGeometry(dimensions: AirframeDimensions): BufferGeometry
   );
 }
 
+/**
+ * The greenhouse's base line at a station: the fuselage's own top there, or the one deck height.
+ *
+ * On the Ranger the two ends are the same number, so this is `cabin.deckY` exactly and its mesh does
+ * not move. On the Super Cub the hull's top rises aft through the cabin, so the greenhouse's base
+ * rises with it, the windshield's base stays on the hull, and the greenhouse's flanks are visible
+ * from their own sill instead of being buried by a taller deck.
+ */
+export function cabinDeckAt(cabin: CabinDimensions, x: number): number {
+  const run = cabin.frontX - cabin.rearX;
+  if (run <= 0) {
+    return cabin.deckY;
+  }
+  const t = Math.min(Math.max((cabin.frontX - x) / run, 0), 1);
+  return cabin.deckFrontY + (cabin.deckRearY - cabin.deckFrontY) * t;
+}
+
+/** The greenhouse's rise above its own station's deck: `roofY` minus `cabinDeckAt`. */
+export function cabinRiseAt(cabin: CabinDimensions, x: number): number {
+  return cabin.roofY - cabinDeckAt(cabin, x);
+}
+
+/** The glazing's lower edge at a station: the same share of that station's own rise. */
+export function cabinSillAt(cabin: CabinDimensions, x: number): number {
+  return cabinDeckAt(cabin, x) + cabinRiseAt(cabin, x) * cabin.sillToHeight;
+}
+
 /** One greenhouse section: a rounded rectangle from the deck up to a local top. */
-function cabinSectionAt(cabin: CabinDimensions, top: number): FuselageSection {
+function cabinSectionAt(cabin: CabinDimensions, top: number, bottom: number): FuselageSection {
   // The greenhouse is the cabin's own rounded rectangle: one radius at both the roof and the
   // deck, which is what keeps its flat roof and its flat-topped roof band. The hull's shoulder
   // and belly radii are the *fuselage's* family and would round the cabin's roof away.
   return {
     halfWidth: cabin.halfWidth,
     top,
-    bottom: cabin.deckY,
+    bottom,
     shoulder: cabin.corner,
     corner: cabin.corner,
   };
@@ -3500,16 +3678,21 @@ function cabinSectionAt(cabin: CabinDimensions, top: number): FuselageSection {
  * (the windshield's lower frame), the roof, the roof again, and a lower rear edge (the
  * rear window's slope).
  */
-function cabinStations(cabin: CabinDimensions): { x: number; top: number }[] {
+function cabinStations(cabin: CabinDimensions): { x: number; top: number; bottom: number }[] {
+  /** A station on the cabin's base: its top is a share of the rise above its own deck. */
+  const at = (x: number, riseShare: number): { x: number; top: number; bottom: number } => {
+    const bottom = cabinDeckAt(cabin, x);
+    return { x, top: bottom + (cabin.roofY - bottom) * riseShare, bottom };
+  };
   return [
     // The windshield's base, one steep run up to the roof.
-    { x: cabin.frontX, top: cabin.deckY + cabin.height * 0.16 },
-    { x: cabin.roofFrontX, top: cabin.roofY },
+    at(cabin.frontX, 0.16),
+    { x: cabin.roofFrontX, top: cabin.roofY, bottom: cabinDeckAt(cabin, cabin.roofFrontX) },
     // The flat roof, shorter than the cabin's base.
-    { x: cabin.roofRearX, top: cabin.roofY },
+    { x: cabin.roofRearX, top: cabin.roofY, bottom: cabinDeckAt(cabin, cabin.roofRearX) },
     // The rear transition: two gentler runs down to the deck.
-    { x: cabin.rearX + cabin.rearRun * 0.42, top: cabin.deckY + cabin.height * 0.52 },
-    { x: cabin.rearX, top: cabin.deckY + cabin.height * 0.1 },
+    at(cabin.rearX + cabin.rearRun * 0.42, 0.52),
+    at(cabin.rearX, 0.1),
   ];
 }
 
@@ -3560,8 +3743,8 @@ function cabinTopAt(cabin: CabinDimensions, x: number): number {
  */
 export function cabinGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const { cabin } = dimensions;
-  const rings = cabinStations(cabin).map(({ x, top }) => {
-    const section = cabinSectionAt(cabin, top);
+  const rings = cabinStations(cabin).map(({ x, top, bottom }) => {
+    const section = cabinSectionAt(cabin, top, bottom);
     return fuselageRingPoints(section).map((point) => new Vector3(x, point.y, point.z));
   });
   // The whole greenhouse is the body colour: "los pilares, el alero y el techo llevan el color
@@ -3586,9 +3769,9 @@ function glazingHalfArc(
   cabin: CabinDimensions,
   x: number,
   scale: number,
-  floor: number = cabin.sillY,
+  floor: number = cabinSillAt(cabin, x),
 ): { y: number; z: number }[] {
-  const section = cabinSectionAt(cabin, cabinTopAt(cabin, x));
+  const section = cabinSectionAt(cabin, cabinTopAt(cabin, x), cabinDeckAt(cabin, x));
   return glazingProfileHalf(section, floor).map((point) => scaledPoint(section, point, scale));
 }
 
@@ -3761,7 +3944,7 @@ export function canopyFrameGeometry(dimensions: AirframeDimensions): BufferGeome
   // from the rear post to the front one. It follows the section because the glass does.
   const stations = windshieldStations(cabin);
   const sillEdge = (x: number, drop: number): { y: number; z: number } => {
-    const arc = glazingHalfArc(cabin, x, CANOPY_FRAME_PROUD_FACTOR, cabin.sillY - drop);
+    const arc = glazingHalfArc(cabin, x, CANOPY_FRAME_PROUD_FACTOR, cabinSillAt(cabin, x) - drop);
     return arc[arc.length - 1] as { y: number; z: number };
   };
   for (const side of [1, -1] as const) {
@@ -4596,23 +4779,11 @@ export function panelLinesGeometry(dimensions: AirframeDimensions): BufferGeomet
       dimensions.tailplane,
       false,
       // The tailplane's hinge line, on whichever family its planform belongs to: a share of the
-      // root chord on the squared tail, and on the rounded one the straight hinge itself, which
-      // is not a constant share of a chord that curves to zero at the tip.
-      dimensions.tailplane.tipCurveExponent === undefined ||
-        dimensions.profile.elevator.hinge !== 'chordFraction'
+      // root chord on the squared tail, and on a rounded one the mid-chord share itself — its
+      // hinge is the straight mid-chord line, so the share is constant by construction.
+      dimensions.tailplane.tipCurveExponent === undefined
         ? dimensions.elevator.fixedChord / dimensions.tailplane.rootChord
-        : (absZ: number): number => {
-            const chord = panelChordAt(dimensions.tailplane, absZ);
-            if (!(chord > 0)) {
-              return 1;
-            }
-            const hingeX = roundedElevatorHingeX(
-              dimensions.tailplane,
-              dimensions.elevator.fixedChord,
-              absZ,
-            );
-            return (dimensions.tailplane.leadingEdgeX - hingeX) / chord;
-          },
+        : dimensions.elevator.chordFraction,
       0.02,
       panelRoundStart(dimensions.tailplane),
     ),

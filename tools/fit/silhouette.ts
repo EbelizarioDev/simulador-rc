@@ -194,61 +194,26 @@ function boundsOf(
   return bounds;
 }
 
-/** Rasterise a triangle soup into a mask of `plane`-projected points. */
-function rasterise(
-  triangles: readonly (readonly number[])[],
-  plane: 'side' | 'plan',
-  pxPerMetre: number,
-  frame: Bounds,
-): Mask {
-  // side: (x_aft, y). plan: (x_aft, z). `x` is the common axis.
-  const pick = (point: readonly number[]): { x: number; y: number } =>
-    plane === 'side'
-      ? { x: point[0] as number, y: point[1] as number }
-      : { x: point[0] as number, y: point[2] as number };
-
-  const pad = 1 / pxPerMetre;
-  const minX = frame.minX - pad;
-  const maxX = frame.maxX + pad;
-  const minY = frame.minY - pad;
-  const maxY = frame.maxY + pad;
-  if (!Number.isFinite(minX)) {
-    throw new Error('silhouette: no triangles to rasterise');
-  }
-  const width = Math.max(1, Math.ceil((maxX - minX) * pxPerMetre));
-  const height = Math.max(1, Math.ceil((maxY - minY) * pxPerMetre));
-  const data = new Uint8Array(width * height);
-
-  const columnOf = (x: number): number => (x - minX) * pxPerMetre;
-  const rowOf = (y: number): number => (maxY - y) * pxPerMetre;
-
-  for (const triangle of triangles) {
-    const a = pick([triangle[0] as number, triangle[1] as number, triangle[2] as number]);
-    const b = pick([triangle[3] as number, triangle[4] as number, triangle[5] as number]);
-    const c = pick([triangle[6] as number, triangle[7] as number, triangle[8] as number]);
-    const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-    if (Math.abs(area) < 1e-12) {
-      continue;
-    }
-    const firstColumn = Math.max(0, Math.floor(columnOf(Math.min(a.x, b.x, c.x))));
-    const lastColumn = Math.min(width - 1, Math.ceil(columnOf(Math.max(a.x, b.x, c.x))));
-    const firstRow = Math.max(0, Math.floor(rowOf(Math.max(a.y, b.y, c.y))));
-    const lastRow = Math.min(height - 1, Math.ceil(rowOf(Math.min(a.y, b.y, c.y))));
-    for (let row = firstRow; row <= lastRow; row += 1) {
-      const y = maxY - (row + 0.5) / pxPerMetre;
-      for (let column = firstColumn; column <= lastColumn; column += 1) {
-        const x = minX + (column + 0.5) / pxPerMetre;
-        // Half-open edge tests, so a shared edge is filled by exactly one triangle.
-        const w0 = ((b.x - x) * (c.y - y) - (b.y - y) * (c.x - x)) / area;
-        const w1 = ((c.x - x) * (a.y - y) - (c.y - y) * (a.x - x)) / area;
-        const w2 = 1 - w0 - w1;
-        if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
-          data[row * width + column] = 1;
-        }
-      }
-    }
-  }
-
+/**
+ * A mask over a rectangle of the drawing's frame, with its reads bound to **its own** pixels.
+ *
+ * One factory, because a mask returned by `union` must answer `topAt` and friends from the union's
+ * data. The first version spread the left operand and replaced `data`, leaving the reads closed over
+ * the left operand's pixels: `airframe.topAt` silently returned the *hull's* line, so the wing that
+ * stands above the cabin and the fin that rises off the tail were never in the top line the
+ * comparison measured. That is a defect in the instrument, not a shape.
+ */
+function maskFrom(frame: {
+  readonly width: number;
+  readonly height: number;
+  readonly pxPerMetre: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly data: Uint8Array;
+}): Mask {
+  const { width, height, pxPerMetre, minX, maxX, minY, maxY, data } = frame;
   const columnAt = (x: number): number => Math.round((x - minX) * pxPerMetre - 0.5);
   const rowAt = (y: number): number => Math.round((maxY - y) * pxPerMetre - 0.5);
 
@@ -257,7 +222,7 @@ function rasterise(
     height,
     pxPerMetre,
     minX,
-    maxX: minX + width / pxPerMetre,
+    maxX,
     minY,
     maxY,
     data,
@@ -320,6 +285,73 @@ function rasterise(
   };
 }
 
+/** Rasterise a triangle soup into a mask of `plane`-projected points. */
+function rasterise(
+  triangles: readonly (readonly number[])[],
+  plane: 'side' | 'plan',
+  pxPerMetre: number,
+  frame: Bounds,
+): Mask {
+  // side: (x_aft, y). plan: (x_aft, z). `x` is the common axis.
+  const pick = (point: readonly number[]): { x: number; y: number } =>
+    plane === 'side'
+      ? { x: point[0] as number, y: point[1] as number }
+      : { x: point[0] as number, y: point[2] as number };
+
+  const pad = 1 / pxPerMetre;
+  const minX = frame.minX - pad;
+  const maxX = frame.maxX + pad;
+  const minY = frame.minY - pad;
+  const maxY = frame.maxY + pad;
+  if (!Number.isFinite(minX)) {
+    throw new Error('silhouette: no triangles to rasterise');
+  }
+  const width = Math.max(1, Math.ceil((maxX - minX) * pxPerMetre));
+  const height = Math.max(1, Math.ceil((maxY - minY) * pxPerMetre));
+  const data = new Uint8Array(width * height);
+
+  const columnOf = (x: number): number => (x - minX) * pxPerMetre;
+  const rowOf = (y: number): number => (maxY - y) * pxPerMetre;
+
+  for (const triangle of triangles) {
+    const a = pick([triangle[0] as number, triangle[1] as number, triangle[2] as number]);
+    const b = pick([triangle[3] as number, triangle[4] as number, triangle[5] as number]);
+    const c = pick([triangle[6] as number, triangle[7] as number, triangle[8] as number]);
+    const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (Math.abs(area) < 1e-12) {
+      continue;
+    }
+    const firstColumn = Math.max(0, Math.floor(columnOf(Math.min(a.x, b.x, c.x))));
+    const lastColumn = Math.min(width - 1, Math.ceil(columnOf(Math.max(a.x, b.x, c.x))));
+    const firstRow = Math.max(0, Math.floor(rowOf(Math.max(a.y, b.y, c.y))));
+    const lastRow = Math.min(height - 1, Math.ceil(rowOf(Math.min(a.y, b.y, c.y))));
+    for (let row = firstRow; row <= lastRow; row += 1) {
+      const y = maxY - (row + 0.5) / pxPerMetre;
+      for (let column = firstColumn; column <= lastColumn; column += 1) {
+        const x = minX + (column + 0.5) / pxPerMetre;
+        // Half-open edge tests, so a shared edge is filled by exactly one triangle.
+        const w0 = ((b.x - x) * (c.y - y) - (b.y - y) * (c.x - x)) / area;
+        const w1 = ((c.x - x) * (a.y - y) - (c.y - y) * (a.x - x)) / area;
+        const w2 = 1 - w0 - w1;
+        if (w0 >= 0 && w1 >= 0 && w2 >= 0) {
+          data[row * width + column] = 1;
+        }
+      }
+    }
+  }
+
+  return maskFrom({
+    width,
+    height,
+    pxPerMetre,
+    minX,
+    maxX: minX + width / pxPerMetre,
+    minY,
+    maxY,
+    data,
+  });
+}
+
 export interface Bounds {
   minX: number;
   maxX: number;
@@ -336,7 +368,7 @@ function union(a: Mask, b: Mask): Mask {
   for (let index = 0; index < data.length; index += 1) {
     data[index] = a.data[index] === 1 || b.data[index] === 1 ? 1 : 0;
   }
-  return { ...a, data };
+  return maskFrom({ ...a, data });
 }
 
 /** The silhouette of every structure the reference has a curve for, in both views. */

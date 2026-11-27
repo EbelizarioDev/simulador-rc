@@ -15,6 +15,21 @@
  * a score to beat by bending the reference: the drawing is a *different* Super Cub (see below), and
  * what must fall is the mesh's distance from the shapes the owner asked it to have.
  *
+ * **Where the residual is the drawing's, stated as a number.** The top view draws the aircraft
+ * 1.0988 m long against the published 1.136 m, so every planform station taken from it is 3.3 %
+ * short; the planform curves' `x` residual therefore carries ~37 mm at the tail that no mesh can
+ * remove without moving away from the published length. And the drawing's wing chord (0.2587 m) and
+ * stabiliser chord (0.1695 m) are both larger than the data's published-derived 0.2471 m and
+ * 0.1420 m: the published wing area is a governing fact, and the tail's area is the DWG's estimate,
+ * which the file is not allowed to change from here — so those two curves' residuals are reported,
+ * not chased. `L13` of `odd/tasks/pa18-super-cub.md` carries the split, per curve.
+ *
+ * **What this suite measures after `L13`.** The baseline it replaced was pinned at 35.9 mm, measured
+ * through an instrument defect (`L13`: the union mask read its left operand's pixels, so the top line
+ * never saw the wing); corrected, that same mesh is 37.7 mm over 613 stations with a 128.2 mm worst
+ * station at the rudder's trailing edge. The mesh now sits at **18.3 mm**, with a 76.9 mm worst —
+ * the drawing's own wingtip cap, which the published area does not allow the mesh to chase.
+ *
  * What the reference is, and is not: the curves are measured off
  * `Reference/piper_pa_18_super_cub.jpg` — a **different** Super Cub, not the FMS airframe — and
  * they are proportions carried onto the published 1.700 m span and 1.136 m length, exactly as `L7`
@@ -106,6 +121,10 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
     expect(Math.abs(report.silhouette.spanM - 1.7)).toBeLessThan(0.002);
     expect(Math.abs(report.silhouette.lengthM - 1.136)).toBeLessThan(0.002);
     expect(report.silhouette.trianglesRasterised).toBeGreaterThan(2000);
+    // The `airframe` union is every structure: the wing that stands above the cabin and the fin
+    // that rises off the tail are in the top line, not silently dropped by a mask whose reads
+    // closed over the first family's pixels (`L13`'s instrument defect).
+    expect(report.silhouette.parts).toContain('canopy');
     // The structure the drawing has curves for is what is projected: the hull, the wing, the tail
     // and the fin. The gear and the propeller are outside, because the drawing's belly line is
     // above them.
@@ -117,45 +136,90 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
 
   it('pins today’s error curve by curve, in millimetres', () => {
     const top = curveNamed('side top line');
-    expect(top.rmsMm).toBeCloseTo(35.4, 1);
-    // The tallest term is the model's wing standing on the cabin's roof where the drawing's wing
-    // root fairing has already blended into the spine.
-    expect(top.worst.errorMm).toBeCloseTo(71.5, 1);
-    expect(top.worst.station).toBeCloseTo(0.5596, 3);
+    expect(top.rmsMm).toBeCloseTo(9.8, 1);
+    // The tallest term is the rear canopy roof and the wing's trailing edge: the drawing's wing is
+    // drawn with incidence (its upper surface falls to 0.110 m at the trailing edge) and the mesh's
+    // section is symmetric on a flat seat, so that slope is the one thing this refit leaves.
+    expect(top.worst.errorMm).toBeCloseTo(24.4, 1);
+    expect(top.worst.station).toBeCloseTo(0.5345, 3);
 
     const belly = curveNamed('side belly line');
-    expect(belly.rmsMm).toBeCloseTo(32.8, 1);
-    // At the cowl: the drawing's blunt face is already full depth 64 mm behind the spinner, where
-    // the model's hull is still the spinner's base ring.
-    expect(belly.worst.errorMm).toBeCloseTo(52.4, 1);
-    expect(belly.worst.station).toBeCloseTo(0.0637, 3);
+    expect(belly.rmsMm).toBeCloseTo(2.1, 1);
+    // The drawing's one bump under the cabin — a step or a strut fitting, 11 mm below its own
+    // belly line — is the worst station now.
+    expect(belly.worst.errorMm).toBeCloseTo(11.1, 1);
+    expect(belly.worst.station).toBeCloseTo(0.2547, 3);
 
     const fin = curveNamed('fin top line');
-    expect(fin.rmsMm).toBeCloseTo(50.4, 1);
-    // The drawing's rudder closes its top with a long rounded edge; the model's is the flat top
-    // edge of two plates, 128 mm above the drawing's outline at the trailpost.
-    expect(fin.worst.errorMm).toBeCloseTo(128.2, 1);
-    expect(fin.worst.station).toBeCloseTo(1.131, 3);
+    expect(fin.rmsMm).toBeCloseTo(22.4, 1);
+    // The fin's own height: the drawing's fin stands 0.150 m above its spine and the declared
+    // 0.031 m² needs 0.2212 m, so the two drawings disagree by ~70 mm at the top and `L13` reports
+    // it rather than bending `geometry.verticalTailArea` (out of bounds). The trailing edge itself
+    // now follows the drawn rake to within a few millimetres.
+    expect(fin.worst.errorMm).toBeCloseTo(57.6, 1);
+    expect(fin.worst.station).toBeCloseTo(1.0807, 3);
 
     const wingLeading = curveNamed('wing leading edge');
     expect(wingLeading.rmsMm).toBeCloseTo(27.0, 1);
+    // The drawing's rounded tip cap: its chord stays wide until the last per cent of the span,
+    // while the drawn panel's corner has already narrowed. The wing's chord is the published area's.
+    expect(wingLeading.worst.errorMm).toBeCloseTo(76.9, 1);
     expect(wingLeading.worst.station).toBeCloseTo(0.8455, 3);
     const wingTrailing = curveNamed('wing trailing edge');
     expect(wingTrailing.rmsMm).toBeCloseTo(18.5, 1);
 
     const tailplaneLeading = curveNamed('tailplane leading edge');
-    expect(tailplaneLeading.rmsMm).toBeCloseTo(80.8, 1);
+    // The stabiliser is now at the drawing's own station (its trailing edge 0.9757 L aft, carried
+    // onto the published length), so what is left is the drawing's larger chord: 0.1695 m against
+    // the data's 0.1420 m, 33 mm at the root.
+    expect(tailplaneLeading.rmsMm).toBeCloseTo(54.2, 1);
+    expect(tailplaneLeading.worst.errorMm).toBeCloseTo(63.9, 1);
     // The drawing's stabiliser is 0.457 m across and the data's 0.432 m, so the outermost stations
     // have no model edge at all: reported as unmeasured, never quietly dropped.
     expect(tailplaneLeading.skipped).toBe(2);
     const tailplaneTrailing = curveNamed('tailplane trailing edge');
-    expect(tailplaneTrailing.rmsMm).toBeCloseTo(34.7, 1);
+    expect(tailplaneTrailing.rmsMm).toBeCloseTo(27.9, 1);
+    expect(tailplaneTrailing.skipped).toBe(2);
+    // The trailing edge's root residual **is** the drawing's own 3.3 % scale error: the model sits
+    // on the station the top view's proportion gives when carried onto the published length, and
+    // the raw comparison charges it the difference. Not a mesh error, and not chased.
+    const carry = report.reference.provenance.carriedOnto.length / report.reference.provenance.calibration.topViewLength.metres;
+    const rootStation = report.reference.curves.tailplanePlanform[0]?.trailingX ?? 0;
+    expect(carry).toBeCloseTo(1.0338, 3);
+    expect(Math.abs((tailplaneTrailing.stations[0]?.errorMm ?? 0) - (carry - 1) * rootStation * 1000)).toBeLessThan(3);
 
     // The one number a future round can argue with instead of the shape.
-    expect(report.rmsMm).toBeCloseTo(35.9, 1);
-    expect(report.worst.curve).toBe('fin top line');
-    expect(report.worst.errorMm).toBeCloseTo(128.2, 1);
+    expect(report.rmsMm).toBeCloseTo(18.3, 1);
+    expect(report.worst.curve).toBe('wing leading edge');
+    expect(report.worst.errorMm).toBeCloseTo(76.9, 1);
     expect(report.curves.reduce((total, curve) => total + curve.stations.length, 0)).toBe(613);
+  });
+
+  it('draws the top view so span and chord are labelled axes at the side view\'s scale', () => {
+    // The overlay's plan panel is a measurement, so its axes are part of the report: a test can
+    // assert that span runs across it and station down it, without reading a picture.
+    const panels = report.overlay.panels;
+    expect(panels.map((panel) => panel.view)).toEqual(['side', 'plan']);
+    const side = panels[0];
+    const plan = panels[1];
+    if (side === undefined || plan === undefined) {
+      throw new Error('both panels must be reported');
+    }
+    // One metric scale for both: a millimetre of span is a millimetre of length is a millimetre
+    // of height, so a span deficit cannot hide behind an axis that was stretched.
+    expect(side.pixelsPerMetre).toBe(600);
+    expect(plan.pixelsPerMetre).toBe(side.pixelsPerMetre);
+    expect(report.overlay.scaleBarMetres * plan.pixelsPerMetre).toBe(300);
+    // Span across the page, station down it — the two axes that were unreadable.
+    expect(plan.xAxis).toContain('span z');
+    expect(plan.xAxis).toContain('wingtip');
+    expect(plan.yAxis).toContain('station x');
+    expect(plan.yAxis).toContain('aft of the nose');
+    // The panel spans the whole aircraft: 1.76 m of span, 1.195 m of station, at one scale.
+    expect(plan.xRangeM[1] - plan.xRangeM[0]).toBeGreaterThan(1.7);
+    expect(plan.yRangeM[1] - plan.yRangeM[0]).toBeGreaterThan(1.1);
+    expect(side.xAxis).toContain('station x');
+    expect(side.yAxis).toContain('up');
   });
 
   it('writes an overlay a human can read, on calibrated axes at one scale', () => {
@@ -168,6 +232,7 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
     // Both panels: the side view (1.136 m long) and the top view (1.700 m of span) at one scale,
     // 600 px per metre, so a millimetre in the drawing is the same length in both.
     expect(report.overlay.pixelsPerMetre).toBe(600);
+    expect(report.overlay.panels.length).toBe(2);
     expect(report.overlay.width).toBeGreaterThan(1.7 * 0.6);
     expect(report.overlay.height).toBeGreaterThan(report.overlay.width * 0.4);
   });

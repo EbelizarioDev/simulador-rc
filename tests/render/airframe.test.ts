@@ -113,9 +113,11 @@ function stationFraction(x: number): number {
  * roof is the table's own 0.08 L, so its rear is the table's 0.3800.
  */
 function roofRearFraction(): number {
+  // The Ranger's two layouts both declare a `roofRear`; the key is optional because the Cub's
+  // profile resolves its roof's rear to the wing's trailing edge instead (`L13`).
   return LAYOUT.roofIsChord
     ? LAYOUT.roofFront + DIMENSIONS.wing.rootChord / DIMENSIONS.length
-    : LAYOUT.roofRear;
+    : (LAYOUT.roofRear ?? NaN);
 }
 
 const RAW = readFileSync(
@@ -1205,7 +1207,7 @@ describe('the layout in fractions of the visible length', () => {
     expect(cabin.roofLength).toBeCloseTo(
       LAYOUT.roofIsChord
         ? wing.rootChord
-        : (LAYOUT.roofRear - LAYOUT.roofFront) * DIMENSIONS.length,
+        : ((LAYOUT.roofRear ?? NaN) - LAYOUT.roofFront) * DIMENSIONS.length,
       9,
     );
     // The visible airframe is the published length, nose to tail.
@@ -1269,8 +1271,8 @@ describe('the layout in fractions of the visible length', () => {
     for (const [name, layout] of Object.entries(CABIN_LAYOUTS)) {
       expect(layout.frontRamp, name).toBeGreaterThan(0);
       expect(layout.frontRamp, name).toBeLessThan(layout.roofFront);
-      expect(layout.roofFront, name).toBeLessThan(layout.roofRear);
-      expect(layout.roofRear, name).toBeLessThan(layout.rearRamp);
+      expect(layout.roofFront, name).toBeLessThan(layout.roofRear ?? NaN);
+      expect(layout.roofRear ?? NaN, name).toBeLessThan(layout.rearRamp);
       expect(layout.rearRamp, name).toBeLessThan(1);
       // The front ramp is the one station he stated in words and the photograph agrees with:
       // "donde comienza la rampa de la cabina, está como a 1/4 de la longitud".
@@ -1396,7 +1398,7 @@ describe('the wing meets the cabin, and the cabin is a trapezoid', () => {
     expect(cabin.roofLength).toBeCloseTo(
       LAYOUT.roofIsChord
         ? wing.rootChord
-        : (LAYOUT.roofRear - LAYOUT.roofFront) * DIMENSIONS.length,
+        : ((LAYOUT.roofRear ?? NaN) - LAYOUT.roofFront) * DIMENSIONS.length,
       9,
     );
     // The wing meets the cabin: the greenhouse reaches forward of the wing's leading edge, and the
@@ -2039,10 +2041,10 @@ describe('the plan\'s three proportions, applied to the visible mesh', () => {
     for (const [name, layout] of Object.entries(CABIN_LAYOUTS)) {
       expect(layout.frontRamp, name).toBeLessThan(layout.roofFront);
       expect(layout.wingLeadingEdge, name).toBe(layout.roofFront);
-      expect(layout.roofFront, name).toBeLessThan(layout.roofRear);
-      expect(layout.roofRear, name).toBeLessThan(layout.rearRamp);
+      expect(layout.roofFront, name).toBeLessThan(layout.roofRear ?? NaN);
+      expect(layout.roofRear ?? NaN, name).toBeLessThan(layout.rearRamp);
       expect(layout.wingLeadingEdge + wing.rootChord / DIMENSIONS.length, name).toBeGreaterThan(
-        layout.roofRear,
+        layout.roofRear ?? NaN,
       );
     }
   });
@@ -2630,7 +2632,9 @@ describe('both airframes are assembled from their own shapes', () => {
       (ranger.dimensions.fuselageWidth / AIRCRAFT.geometry.wingspan) * PA18.geometry.wingspan,
       3,
     );
-    expect(cub.dimensions.cabin.height / cub.dimensions.fuselageHeight).toBeCloseTo(0.4688, 4);
+    // 0.343: the greenhouse's rise over the hull, lower than the 0.469 the taller crown had, because
+    // `L13` set the crown by the wing's top line (the drawing's own 0.1416 m).
+    expect(cub.dimensions.cabin.height / cub.dimensions.fuselageHeight).toBeCloseTo(0.343, 4);
     expect(ranger.dimensions.cabin.height / ranger.dimensions.fuselageHeight).toBeCloseTo(0.42, 9);
     expect(cub.dimensions.wing.midPlaneY).toBeGreaterThan(cub.dimensions.cabin.roofY);
     expect(ranger.dimensions.wing.midPlaneY).toBeLessThan(ranger.dimensions.cabin.roofY);

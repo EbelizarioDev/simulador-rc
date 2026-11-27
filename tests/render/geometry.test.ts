@@ -796,7 +796,7 @@ describe('a published dimension moved in the data file moves the mesh', () => {
  * Two airframes, one set of builders, one seam: the shape profile.
  *
  * The owner's second model is not a Ranger (S5 of `odd/tasks/pa18-super-cub.md`): a Super
- * Cub is a tube-and-fabric taildragger with a boxy cabin under a 41.2° windshield, a round
+ * Cub is a tube-and-fabric taildragger with a boxy cabin under a 39.5° windshield, a round
  * cowling, a high wing seated on the cabin's roof, its own drawn tail and a single-colour
  * livery. These tests pin that seam where it can be measured: each airframe reads its own
  * profile, the profiles really differ, and the two shapes that must not be copied across —
@@ -858,10 +858,16 @@ describe('each airframe is drawn from its own shape profile', () => {
   it('builds the Cub\'s cabin at the stations the owner\'s drawing draws', () => {
     const { cabin } = cubDimensions;
     const length = cubDimensions.length;
-    // The greenhouse — the windshield's base to the roof's rear (handle `4DB`) — is 36.5 %
-    // of the length, which is 365.5 of the drawing's 1001.43 units, 0.4147 m.
-    expect((cabin.frontX - cabin.roofRearX) / length).toBeCloseTo(0.365, 3);
-    expect(cabin.frontX - cabin.roofRearX).toBeCloseTo(0.4147, 3);
+    // The greenhouse — the windshield's base to the wing's trailing edge — is 28.1 % of the
+    // length, 0.3187 m. The flat crown is the wing's seat, so it ends with the wing it carries:
+    // the roof runs 0.2126 L from the roof's front corner (0.23755 L) to the wing's trailing edge
+    // (0.45012 L). `L13` moved the roof's rear from the DWG's handle `4DB` (0.6073 m) to the wing's
+    // own trailing edge (0.5114 m) because the three-view's top line starts down there.
+    expect((cabin.frontX - cabin.roofRearX) / length).toBeCloseTo(0.28057, 4);
+    expect(cabin.frontX - cabin.roofRearX).toBeCloseTo(0.31873, 4);
+    expect((cabin.roofFrontX - cabin.roofRearX) / length).toBeCloseTo(0.21257, 4);
+    // The roof is the wing's seat by rule: its rear *is* the wing's trailing edge.
+    expect(cabin.roofRearX).toBeCloseTo(cubDimensions.wing.leadingEdgeX - cubDimensions.wing.rootChord, 9);
     // The windshield's base is 169.79 units behind the spinner, the roof's front corner
     // 232.96, and the wing's leading edge is that same corner (232.97).
     expect((cubDimensions.noseX - cabin.frontX) / length).toBeCloseTo(0.16955, 4);
@@ -894,10 +900,12 @@ describe('each airframe is drawn from its own shape profile', () => {
 /**
  * The windshield's rake, measured off the greenhouse the model draws.
  *
- * The drawing's windshield runs 68.1 units along the fuselage and rises 59.6: **41.2° above
- * the horizontal**, 48.8° from the vertical (L7). The greenhouse's front ramp *is* that
- * plane, so the rake is measured where it can be argued with: the crown of the cabin's own
- * front station and the crown of the roof's front station, and the run between them.
+ * The DWG's windshield runs 68.1 units along the fuselage and rises 59.6: **41.2° above the
+ * horizontal**, 48.8° from the vertical (L7); the three-view's own base-to-top line is 40.2°
+ * (L12). The greenhouse's front ramp *is* that plane, so the rake is measured where it can be
+ * argued with: the crown of the cabin's own front station and the crown of the roof's front
+ * station, and the run between them. After `L13` it is **39.5°**, because the crown it rises
+ * to dropped 39 mm to put the wing's top on the drawing's own peak.
  */
 describe('the windshield rake is the profile\'s, measured on the cabin', () => {
   /** The rake of a greenhouse's front ramp, in degrees above the horizontal. */
@@ -915,10 +923,15 @@ describe('the windshield rake is the profile\'s, measured on the cabin', () => {
     return (Math.atan2(crown(aft) - crown(forward), forward - aft) * 180) / Math.PI;
   }
 
-  it('is the drawn 41.2° above the horizontal on the Cub', () => {
+  it('is the drawn rake above the horizontal on the Cub, measured on its own ramp', () => {
     const cub = airframeDimensions(PA18);
     const rake = rampRakeOf(cabinGeometry(cub), cub.cabin.roofFrontX);
-    expect(rake).toBeCloseTo(41.2, 1);
+    // 39.5°: the crown dropped 39 mm in `L13` so the wing that stands on it peaks at the drawing's
+    // own 0.1416 m, and the same windshield base (0.16 of the rise above the deck) over the same
+    // 0.0773 m run now gives 39.5°. The three-view's own windshield is 40.2° (0.0712 m at the base
+    // to 0.1366 at the top) and the DWG's 41.2°, so this is 0.7° from the drawing the mesh is
+    // measured against — the 1.7° it gave up is the crown the refit had to lower.
+    expect(rake).toBeCloseTo(39.5, 1);
     // ...and the glazing sits on that plane rather than tilting off it: the pane stands proud
     // of the section it follows, which flattens its own measured rise by a whisker.
     const paneStations = [
@@ -933,7 +946,7 @@ describe('the windshield rake is the profile\'s, measured on the cabin', () => {
     const aft = Math.min(...paneStations);
     const paneRake =
       (Math.atan2(paneCrown(aft) - paneCrown(forward), forward - aft) * 180) / Math.PI;
-    expect(Math.abs(paneRake - 41.2)).toBeLessThan(0.3);
+    expect(Math.abs(paneRake - 39.5)).toBeLessThan(0.3);
   });
 
   it('is not the Cub\'s rake on the Ranger, whose ramp is its own', () => {
@@ -942,7 +955,7 @@ describe('the windshield rake is the profile\'s, measured on the cabin', () => {
     const rangerRake = rampRakeOf(cabinGeometry(ranger), ranger.cabin.roofFrontX);
     const cubRake = rampRakeOf(cabinGeometry(cub), cub.cabin.roofFrontX);
     // The Ranger's own table gives a 0.05 L run and a 0.42 cabin step: 42.6°, not the Cub's
-    // 41.2°, and the two profiles do not share a station table.
+    // 39.5°, and the two profiles do not share a station table.
     expect(rangerRake).toBeCloseTo(42.6, 1);
     expect(Math.abs(rangerRake - cubRake)).toBeGreaterThan(1);
   });
@@ -1037,12 +1050,13 @@ describe('the Cub\'s tail is the drawing\'s outlines', () => {
     expect(depth).toBeCloseTo(0.2212, 4);
   });
 
-  it('hinges the elevator on the drawn share of the local chord', () => {
-    // 52.70 of the drawing's 125.19-unit chord is 42.1 %. The data file's own elevator chord
-    // (0.070 m) is longer than the Cub's tailplane tip chord, so a straight hinge placed that
-    // way would leave the outer half of the tail with no elevator; the profile therefore puts
-    // the hinge at the drawn share and the whole surface stays covered.
-    expect(cub.elevator.chordFraction).toBeCloseTo(0.421, 9);
+  it('hinges the elevator on the one straight line its planform allows', () => {
+    // The rounded planform's chord shrinks from its leading edge, so the one straight hinge that
+    // stays behind that edge at every station is the root's **mid-chord** line: the surface covers
+    // the aft half of the root chord, 0.0708 m, within a millimetre of the 0.070 m elevator chord
+    // the data file carries. The drawing's 42.1 % share belongs to a planform whose chord curves
+    // (its leading edge sweeps as well), and the two cannot be honoured by one straight hinge.
+    expect(cub.elevator.chordFraction).toBeCloseTo(0.5, 9);
     // A straight hinge at that absolute chord would run past the tailplane's own trailing edge
     // at the tip — 0.082 m of chord on a 0.044 m tip — which is exactly why the Cub's hinge
     // follows the drawn *share* of each station's chord instead.
@@ -1159,11 +1173,18 @@ describe('the Cub\'s outlines are curves, not boxes', () => {
     const drawn = finLeadingEdgeAt(fin, 0.5) - straight;
     expect(drawn).toBeGreaterThan(fin.rootChord * 0.03);
     expect(drawn).toBeLessThan(fin.rootChord * 0.15);
-    // The rudder's trailing edge is a gentle curve too, aft-most at mid height, and its ends
-    // stay where they were so no length is added.
-    expect(finTrailingEdgeAt(fin, 0.5)).toBeLessThan(finTrailingEdgeAt(fin, 0) - 0.002);
-    expect(finTrailingEdgeAt(fin, 0.5)).toBeLessThan(finTrailingEdgeAt(fin, 1) - 0.002);
-    expect(finTrailingEdgeAt(fin, 0.5)).toBeCloseTo(cub.tailX, 9);
+    // The rudder's trailing edge **rakes forward with height**: the aft-most point of the whole
+    // model is that edge at its *base*, exactly the station the published 1.136 m puts it at, and
+    // from there it sweeps forward in a curve (forward is the model's +x, so each height is a
+    // larger number than the one below it).
+    expect(finTrailingEdgeAt(fin, 0)).toBeCloseTo(cub.tailX, 9);
+    expect(finTrailingEdgeAt(fin, 0.5)).toBeGreaterThan(finTrailingEdgeAt(fin, 0) + 0.002);
+    expect(finTrailingEdgeAt(fin, 1)).toBeGreaterThan(finTrailingEdgeAt(fin, 0.5) + 0.002);
+    // The rake is the curve the drawing's own trailing edge follows (it leaves the tailpost almost
+    // vertically and sweeps late), not a straight chamfer.
+    expect(finTrailingEdgeAt(fin, 0.25) - finTrailingEdgeAt(fin, 0)).toBeLessThan(
+      (finTrailingEdgeAt(fin, 1) - finTrailingEdgeAt(fin, 0)) * 0.18,
+    );
     // The built plate samples that arc, so the mesh is the curve and not one straight edge.
     const plate = pointsOf(finGeometry(cub));
     let onCurve = 0;
@@ -1200,7 +1221,12 @@ describe('the Cub\'s outlines are curves, not boxes', () => {
     }
     const drawn = integral * fin.height;
     const declared = PA18.geometry.verticalTailArea;
-    expect(Math.abs(drawn / declared - 1)).toBeLessThan(0.05);
+    // 0.0276 m² against the declared 0.031: the rake takes 11 % of the outline's area where the
+    // previous mid-height bow *added* 3 %. That is the direction the owner's three-view is smaller
+    // in (its fin stands 0.150 m above its own spine against the 0.2212 m the data's area needs),
+    // and `L13` states it rather than bending the height or hiding it behind a tolerance.
+    expect(Math.abs(drawn / declared - 1)).toBeLessThan(0.12);
+    expect(drawn).toBeLessThan(declared);
     // The nominal taper the declared area was solved from has not moved.
     expect(fin.area).toBeCloseTo(declared, 12);
   });
@@ -1271,12 +1297,13 @@ describe('the Cub\'s outlines are curves, not boxes', () => {
   });
 
   it('keeps the visible fin the area the drawing measured', () => {
-    // The plate *is* the visible fin now, so its outline's area is the drawing's 0.031 m²: fin and
-    // rudder together, dorsal fillet included, with 6 % of tolerance for the fillet and the
-    // rounded top the drawing measures as one silhouette.
+    // The plate *is* the visible fin now, so its outline's area is the declared 0.031 m² less what
+    // the raked trailing edge takes: fin and rudder together, dorsal fillet included, with 11 % of
+    // tolerance for the rake, the fillet and the rounded top the drawing measures as one silhouette.
     const visible = outlineArea(finOutline(cub)) + outlineArea(rudderOutline(cub));
     const declared = PA18.geometry.verticalTailArea;
-    expect(Math.abs(visible / declared - 1)).toBeLessThan(0.06);
+    // 0.0280 m²: −9.8 %, the rake above, stated with it.
+    expect(Math.abs(visible / declared - 1)).toBeLessThan(0.11);
   });
 
   it('sweeps the elevator under that curve on a straight hinge', () => {
@@ -1308,12 +1335,16 @@ describe('the Cub\'s outlines are curves, not boxes', () => {
       top.push(fuselageTopAt(cub, x));
       bottom.push(fuselageBottomAt(cub, x));
     }
-    // Monotone from the cabin's roof to the tailpost: the top line drops and the belly rises,
-    // every sample of the way, until they meet at the fin.
+    // The top line drops at every sample until the fin, and the belly rises — never falls — and it
+    // reaches the thrust line **before** the tailpost, which is where the drawing's own belly line
+    // goes (0.0008 m at 1.07 m aft of the nose). `L13`: the old formula held a full-depth keel to
+    // 0.72 L and was still 48 mm low at the tailpost.
     for (let index = 1; index <= samples; index += 1) {
       expect(top[index] as number).toBeLessThan(top[index - 1] as number);
-      expect(bottom[index] as number).toBeGreaterThan(bottom[index - 1] as number);
+      expect(bottom[index] as number).toBeGreaterThanOrEqual(bottom[index - 1] as number);
     }
+    expect(bottom[samples] as number).toBeGreaterThan(-1e-6);
+    expect(bottom[Math.round(samples * 0.8)] as number).toBeCloseTo(0, 6);
     // Curved, not four straight panels: the silhouette's slope changes at twenty or more of the
     // stations the loft is drawn through, where the table this replaced had four kinks in all.
     let kinks = 0;
@@ -1399,7 +1430,9 @@ describe('the marking set and the livery are the profile\'s', () => {
     const positions = geometry.getAttribute('position');
     const skin = new Set<string>();
     for (let index = 0; index < colours.count; index += 1) {
-      if (positions.getX(index) > cub.propeller.stationX) {
+      // The spinner is tinted from `stationX - 1 mm` (the builder's own boundary); the test skips
+      // exactly that, so a vertex on the boundary is not mistaken for a second skin tone.
+      if (positions.getX(index) > cub.propeller.stationX - 0.001) {
         expect(
           Math.min(colours.getX(index), colours.getY(index), colours.getZ(index)),
         ).toBeGreaterThan(0.5);
@@ -1416,7 +1449,7 @@ describe('the marking set and the livery are the profile\'s', () => {
     const rangerSkin = new Set<string>();
     const rangerPositions = fuselageGeometry(ranger).getAttribute('position');
     for (let index = 0; index < rangerColours.count; index += 1) {
-      if (rangerPositions.getX(index) > ranger.propeller.stationX) {
+      if (rangerPositions.getX(index) > ranger.propeller.stationX - 0.001) {
         continue;
       }
       rangerSkin.add(
@@ -1618,3 +1651,98 @@ describe('a tyre is one lathe, and an airframe keeps the flap it declares', () =
     expect(-lowest).toBeLessThan(0.041);
   });
 });
+
+/**
+ * The three shape properties `L13`'s refit must not trade away, asserted on the built parts.
+ *
+ * A millimetre of silhouette error can be bought with a wrong shape — a roof lowered until it is
+ * no longer the wing's seat, a fin whose height is its bounding box rather than its depth above its
+ * own skin, a rudder whose trailing edge is moved off the station the published 1.136 m fixes. Each
+ * one is measured here on the geometry, not read back off the profile that produced it.
+ */
+describe('the refitted Cub keeps the shapes the drawing demands', () => {
+  const cub = airframeDimensions(PA18);
+
+  it('keeps a flat roof over the wing\'s seat, and the drawing\'s wing top on it', () => {
+    const { cabin, wing } = cub;
+    // The flat crown is the wing's seat: its rear is the wing's trailing edge, so the seat and the
+    // wing end together instead of the cabin running on under a shorter wing.
+    expect(cabin.roofRearX).toBeCloseTo(wing.leadingEdgeX - wing.rootChord, 9);
+    // Level, station by station: every station the greenhouse is lofted through between those two
+    // ends tops out at exactly the roof's height. A dome or a slope here would put the wing's
+    // underside off its seat, which is the defect the first Cub had (a flat top over nothing).
+    const plate = pointsOf(cabinGeometry(cub));
+    // A float32 position attribute, so a station matches its dimension to a few 1e-8 m (`L10`).
+    const stations = [...new Set(plate.map((point) => point.x.toFixed(9)))]
+      .map(Number)
+      .filter((x) => x <= cabin.roofFrontX + 1e-6 && x >= cabin.roofRearX - 1e-6);
+    expect(stations.length).toBeGreaterThanOrEqual(2);
+    for (const x of stations) {
+      const top = Math.max(...plate.filter((point) => Math.abs(point.x - x) < 1e-6).map((p) => p.y));
+      expect(top).toBeCloseTo(cabin.roofY, 6);
+    }
+    // The wing's lowest skin *is* that level, and its top is the drawing's own line: 0.1416 m above
+    // the thrust line at its thickest, the peak `L12` measured on the three-view.
+    expect(bounds(wingGeometry(cub)).min.y).toBeCloseTo(cabin.roofY, 6);
+    expect(bounds(wingGeometry(cub)).max.y).toBeCloseTo(0.142, 3);
+    expect(cub.wing.thickness).toBeCloseTo(0.0148, 4);
+  });
+
+  it('stands the fin its declared height above its own skin, not a bounding box', () => {
+    const fin = cub.fin;
+    const depth = Math.max(
+      ...pointsOf(finGeometry(cub)).map((point) => point.y - fuselageTopAt(cub, point.x)),
+    );
+    expect(fin.height).toBeCloseTo(0.2212, 4);
+    expect(depth).toBeCloseTo(fin.height, 4);
+  });
+
+  it('leaves the rudder\'s trailing edge at the published tail station', () => {
+    const fin = cub.fin;
+    // The aft-most point of the whole model is the rudder's trailing edge at its base, which is the
+    // station the published length fixes: the rake above it sweeps forward, so no height adds a
+    // millimetre of length.
+    const outlines = [...finOutline(cub), ...rudderOutline(cub)];
+    expect(Math.min(...outlines.map((point) => point.x))).toBeCloseTo(cub.tailX, 9);
+    expect(cub.noseX - Math.min(...outlines.map((point) => point.x))).toBeCloseTo(
+      PA18.geometry.overallLength,
+      9,
+    );
+    expect(Math.min(...rudderOutline(cub).map((point) => point.x))).toBeCloseTo(cub.tailX, 9);
+    // The built rudder's own vertices reach it too, back in the airframe's axes.
+    const part = rudderGeometry(cub);
+    const positions = part.geometry.getAttribute('position');
+    let mostAft = Infinity;
+    for (let index = 0; index < positions.count; index += 1) {
+      const point = new Vector3(
+        positions.getX(index),
+        positions.getY(index),
+        positions.getZ(index),
+      )
+        .applyQuaternion(part.orientation)
+        .add(part.origin);
+      mostAft = Math.min(mostAft, point.x);
+    }
+    expect(mostAft).toBeCloseTo(cub.tailX, 4);
+    // And the fin's own trailing edge is the rake, not a mid-height bow: it moves forward with
+    // every step up, so the tailpost's station belongs to the base alone.
+    expect(finTrailingEdgeAt(fin, 0)).toBeCloseTo(cub.tailX, 9);
+    expect(finTrailingEdgeAt(fin, 0.25)).toBeGreaterThan(finTrailingEdgeAt(fin, 0));
+    expect(finTrailingEdgeAt(fin, 0.75)).toBeGreaterThan(finTrailingEdgeAt(fin, 0.5));
+    expect(finTrailingEdgeAt(fin, 1)).toBeGreaterThan(cub.tailX + 0.002);
+  });
+
+  it('ends the stabiliser at the station the three-view draws, short of the rudder', () => {
+    const tail = cub.tailplane;
+    const trailing = tail.leadingEdgeX - tail.rootChord;
+    // The drawing's stabiliser stops 1.0721 m aft of the nose on its own 1.0988 m aircraft; carried
+    // onto the published 1.136 m that is 1.1084 m, which is the station the mesh now uses.
+    expect(cub.noseX - trailing).toBeCloseTo(1.1084, 3);
+    expect(1.136 - 1.0721 * (1.136 / 1.0988)).toBeCloseTo(0.0276, 3);
+    // So it is 27.6 mm short of the tailpost instead of flush with the rudder's trailing edge, and
+    // its own trailing edge is the drawing's — the elevator ends there with it.
+    expect(Math.abs(cub.tailX - trailing)).toBeCloseTo(0.0276, 4);
+    expect(bounds(tailplaneGeometry(cub)).min.x).toBeCloseTo(trailing, 4);
+  });
+});
+

@@ -1310,3 +1310,149 @@ Verification, all green: `npx tsc --noEmit` exit 0; `npx vitest run` **631 passe
 across 34 files, exit 0; `npm run sign-off` **17 passed**, exit 0, its 8 rows unchanged. Nothing under
 `src/`, no data file and no `package.json` entry changed: the tool is `tools/fit/` and its baseline is
 `tests/fit.test.ts`.
+
+**L13** (S5's instrument corrected, and T4's mesh refitted to the three-view; the commits are the
+parent's, so the rows stay at `—`).
+
+L12 built the instrument and reported a baseline: **35.9 mm overall over 613 stations, worst
+128.2 mm**. This entry uses it. It fixed the instrument first — one real defect and one unreadable
+panel — and then refitted the mesh to the contour in the order the measurement said to: **18.3 mm
+overall, worst 76.9 mm**. The Ranger did not move a vertex.
+
+**The instrument's defect, and the honest baseline it was hiding.** `silhouette.ts`'s `union`
+returned `{ ...a, data }`: the mask's reads (`topAt`, `bottomAt`, `covers`) are closures over the
+pixels of the mask they were built with, so a union's methods answered from the **left operand's**
+array. Only the `airframe` shape unions families (`hull`, `wing`, `tailplane`, `fin`, `structure`),
+so `airframe.topAt` returned the *hull's* line alone — the wing standing above the cabin and the fin
+rising off the tail were never in the top line the suite measured. Measured against the base mesh
+with the defect fixed, that curve reads **41.7 mm**, not the reported 35.4: the corrected baseline
+is **37.7 mm overall**. The fix is one factory (`maskFrom`) that both `rasterise` and `union` build
+their masks through, so a mask's reads are bound to its own pixels; the top-line comparison now
+measures the airframe's uppermost structure, which is what the drawing's side view draws (its wing
+root section included).
+
+**The top-view panel, remade.** The parent could not tell span from chord on it: it drew two pairs
+of curves on axes titled only `Z (M)` and `X (M)`, and a wing 1.70 m across and 0.25 m deep reads as
+a featureless bar. The panel is still at **one metric scale with the side view** (600 px/m, so a
+span deficit has to read as a span deficit), and it now states its reading: span across the page and
+station down, the model's own fuselage plan drawn grey between the outline pairs, the centreline,
+and the span, chord and stabiliser span **dimensioned from the drawing's curves**
+(`WING SPAN 1.700 M (TIP TO TIP)`, `WING CHORD 0.259 M`, `STABILISER SPAN 0.457 M`, `STAB CHORD
+0.169 M`), plus a scale bar. The report carries both panels' axes in words
+(`report.overlay.panels`), so a test asserts the plan panel's horizontal axis is the span and its
+vertical axis the station, and that both are the same 600 px/m — instead of trusting a picture.
+The overlay is `/tmp/pa18-fit-overlay-l13.png`, 1166 × 1317 px, 34 KB.
+
+**The refit, and what each change was for.** Every change is a shape a profile declares; no data
+file, no core, no app was touched.
+
+| what the drawing said | what the mesh did | file |
+|---|---|---|
+| its cowl is full depth 64 mm behind the spinner, 0.029 m over the axis and 0.076 under it | the spinner is 50 mm long (profile `0.33`, was half a prop radius), the cowl's face one step behind the disc, and the cowl section is **asymmetric about the thrust line** — the engine sits high, the lower lip reaches down | `CUB_FUSELAGE_STATIONS`, `nose.spinnerLengthToPropRadius` |
+| its hood is low at the firewall (0.052 m) and its spine rises to 0.086 at the cabin's rear | the hull's top line **ramps through the cabin** instead of jumping to a full-height deck at the firewall −28 mm was the windshield's base error | `CUB_FUSELAGE_STATIONS`, `cabin.base: 'skin'` |
+| its belly is deepest at 0.27–0.31 m (−0.095 m) and rises without a flat run to the thrust line by 0.98 m | the cabin's bottom deepened to −1.105 of the half height and the aft belly's rise is `−0.502 · (1 − s/0.65)^1.15`; it used to hold a full-depth keel to 0.72 m and still sit 48 mm low at the tailpost | `CUB_FUSELAGE_STATIONS`, `cubAftStations` |
+| the cabin's greenhouse is a rounded crown under a thin wing section (~15 mm over 0.24 m) | the Cub's wing section is **6 % of the chord** (Ranger unchanged at 10 %), the crown lowered to 0.1278 m so the wing's top peaks at the drawing's **0.1416 m**, and the flat crown now ends at the **wing's trailing edge** — the DWG's `4DB` roof rear gave way to the three-view's top line | `wing.thicknessToChord`, `cabin.riseToFuselageDepth`, `roofRearIsWingTrailingEdge` |
+| its rudder's trailing edge **rakes forward with height** from the tailpost, and the aft-most point of the airframe is that edge at its base | `finTrailingEdgeAt` is `tailX + rake · v^1.5` (0.26 of the root chord) instead of a mid-height bow; the aft-most point is still the published 1.136 m, now at the rudder's base instead of mid-height | `fin.outline.trailingEdgeRake` |
+| its stabiliser ends at 1.0721 m on its own 1.0988 m aircraft — 1.1084 m carried onto the published 1.136 m | the tailplane's trailing edge is at **0.9757 L**, 27.6 mm short of the tailpost, and no longer flush with the rudder | `tailplane.trailingEdgeToLength` |
+| a rounded planform cannot carry a chord-fraction hinge | the elevator hinges on the one straight line such a planform allows — its root **mid-chord** (0.0708 m, against the data's 0.070 m chord) | `elevator.hinge: 'midChord'` |
+
+**The numbers, before and after, and whose residual is whose.** Both columns are the same
+instrument; "before" is the base mesh measured with the corrected one.
+
+| curve | before: RMS / worst (station) | after: RMS / worst (station) | what is left, and whose |
+|---|---|---|---|
+| side top line | 41.7 / 71.5 (0.5600) | **9.8 / 24.4** (0.5345) | the drawing's **wing incidence**: its upper surface falls to 0.110 m at the trailing edge while the mesh's symmetric section on a flat seat is level. A shape not modelled (see below) |
+| side belly line | 32.8 / 52.4 (0.0637) | **2.1 / 11.1** (0.2547) | one bump in the drawing under the cabin — a step or a strut fitting — 11 mm below its own belly line |
+| fin top line | 50.4 / 128.2 (1.1310) | **22.4 / 57.6** (1.0807) | the drawing's **fin height**: 0.150 m above its own spine against the 0.2212 m the declared 0.031 m² needs. The trailing edge now follows the drawn rake from 1.10 m aft (at 1.116 m it is 1.2 mm off) |
+| wing leading edge | 27.0 / 76.9 (0.8455) | **27.0 / 76.9** (0.8455) | the top view's **3.3 % scale error** (8.1 mm of the 25.5 mm at the root), the **two drawings' leading-edge disagreement** (17.4 mm: the DWG's 0.2643 m against the three-view's 0.2471 m carried) and the drawing's **larger chord** (0.2587 m raw, against the published 0.2471 m that governs) |
+| wing trailing edge | 18.5 / 44.9 (0.850) | **18.5 / 44.9** (0.850) | the same chord (the drawing's wing is 12–20 mm wider) and the drawing's **elliptical tip cap**, whose chord is still 0.103 m at 99.5 % of the span where the drawn panel's corner has narrowed to 0.055 |
+| tailplane leading edge | 80.8 / 91.9 (0.000) | **54.2 / 63.9** (0.000) | 29.8 mm of the 63.9 is the top view's **3.3 % scale error**; the rest is the drawing's **larger stabiliser chord** (0.1695 m raw, 0.1752 carried, against the data's 0.1420 m from the DWG's 0.0402 m²) |
+| tailplane trailing edge | 34.7 / 63.4 (0.000) | **27.9 / −64.9** (0.2141) | at the root the **whole** residual is the 3.3 % carry (35.4 mm measured, 36.3 predicted); the worst station is the tip, where the drawing's chord is broader |
+| **all stations** | **37.7 / 128.2 over 613** | **18.3 / 76.9 (wing leading edge)** | — |
+
+No curve got worse in exchange for another: every one either fell or is the planform pair whose
+residual is the drawing's own, and those two fell at the root and traded at the tip.
+
+**The floor, stated in the drawing's terms and not argued away.** Three published figures govern —
+1.700 m, 1.136 m, 0.420 m² — and none moved. What the three-view cannot buy is written here:
+
+- **The top view is 3.3 % short in length** (1.0988 m drawn against 1.136 m published). Its
+  longitudinal stations are compared raw, so ~37 mm at the tail of every planform curve is the
+  drawing's own inconsistency. The mesh now sits on the stations those proportions give when carried
+  onto the published length, and the summary line says so; it was **not** moved to chase the raw
+  number.
+- **The drawing's wing is wider than the published area.** Its top-view chord is 0.2587 m
+  (0.2675 carried) against the 0.420 / 1.700 = 0.2471 m the published area gives. The published
+  area is a governing fact, so the wing's chord was not widened, and the leading and trailing edges'
+  residuals are that disagreement plus the scale error.
+- **The two owner drawings disagree about the tail by 30–55 %.** The DWG's fin is 0.031 m² and its
+  stabiliser 0.0402 m²; the three-view's fin stands 0.150 m above its spine (≈0.021 m²) and its
+  stabiliser is 0.1695 m in chord. The data file carries the DWG's figures and they are what the
+  physics flies, so the mesh draws them: the fin's top stayed 0.2212 m above its skin (57.6 mm above
+  the three-view at its worst) and the stabiliser kept its 0.1420 m root chord (33 mm shorter than
+  the drawing's). The fields that would settle it are **`geometry.verticalTailArea`** and
+  **`geometry.horizontalTailArea` / `horizontalTailSpan`**, and what settles them is the FMS
+  airframe's own three-view or a measurement of the two surfaces — `src/data/` is out of this unit's
+  surfaces, so the fields are reported, not bent.
+- **The wing's incidence is a shape the mesh does not have.** The three-view draws the root
+  section's upper surface falling from 0.1416 m at 15 % of the chord to 0.110 m at the trailing
+  edge — about 5° of incidence over a cambered section. The mesh's section is symmetric on a flat
+  seat, so from 0.40 m aft it is 10–24 mm high and that is the top line's remaining error. Adding
+  incidence would re-seat the ailerons, the flaps and the struts on the tilted chord line, and it is
+  a shape the profile could declare (`wing.incidenceRad`) — a follow-up, not a number to fake with
+  a lower crown, which would break the flat roof the wing stands on.
+
+**What the refit cost, said out loud, because it is a shape and not a rounding.**
+- The **windshield's rake** is 39.5°, not 41.2°: the crown it rises to dropped 39 mm so the wing's
+  top could meet the drawing's peak. The three-view's own base-to-top line is 40.2°, so the ramp is
+  0.7° from the drawing it is measured against and 1.7° from the DWG the number came from.
+- The **fin's drawn outline** is 0.0276 m² against the declared 0.031 (−11 %): the raked trailing
+  edge takes what the mid-height bow used to add (+3 %). That is the direction the three-view's own
+  fin is smaller in; the tolerance in the test moved from 5 % to 12 % and the number is pinned, not
+  hidden.
+- The **elevator's hinge** is the mid-chord (0.5) instead of the drawing's 42.1 % share, because one
+  straight hinge cannot follow a planform whose chord curves: 0.0708 m against the data's 0.070 m.
+
+**The Ranger did not move, and the differential is exact zeros.** A `git archive ca137f6` tree and
+this working tree (with `node_modules` symlinked) each built the Ranger's assembled model, walked its
+world matrices and dumped every mesh's vertices and colours at 17 significant digits, plus every
+number in `airframeDimensions`: **30 meshes, 18,560 position/colour lines, 0 differing** — and the
+dimensions' one line differs only by the fields this entry adds (`cabin.deckFrontY`, `deckRearY`,
+`sillToHeight`, all equal to `deckY`'s 0.055449), with **no existing number changed**.
+
+**The guards are tests, through the public interface.** The RED was observed **against the base
+commit**: the new `tests/render/geometry.test.ts` and `tests/fit.test.ts` copied into the
+`ca137f6` tree → **10 failed | 66 passed**: the pin (`expected 41.65 to be close to 9.8`), the
+cabin's greenhouse fraction, the rake (`41.19` against `39.5`), the elevator's share (`0.421`
+against `0.5`), the fin's trailing edge (`expected −0.7742 to be close to −0.7892`, the bow), the
+fin's drawn area (0.0318 against the 0.031 box), the aft belly (`−0.0206` at the tailpost), the
+roof's rear (`−0.2604` against the wing's trailing edge — the DWG's `4DB`) and the stabiliser's
+station (`1.136` against `1.1084`). Green after it: **70 passed** in `geometry.test.ts`, and the
+suite below. New and re-pointed assertions, each measuring the built part:
+
+- the **flat roof over the wing's seat**: every greenhouse station between the roof's front and its
+  rear tops out at exactly `cabin.roofY`, the roof's rear *is* the wing's trailing edge, the wing's
+  lowest skin is that level, and its top is the drawing's 0.142 m on a 0.0148 m section;
+- the **fin's height above its own skin** (0.2212 m, measured on the built plate, not its bounding
+  box) and the **rudder's trailing edge station**: the aft-most point of the outlines *and* of the
+  built rudder is `tailX`, the published 1.136 m aft of the nose, with the rake moving forward from
+  there at every step up;
+- the **stabiliser's station**: 1.1084 m aft of the nose, 27.6 mm short of the tailpost, and the
+  built tailplane's own trailing edge;
+- the **belly**: never falls, and reaches the thrust line before the tailpost;
+- the **overlay's plan panel**: two panels, one 600 px/m scale, the horizontal axis the span
+  ("wingtip to wingtip") and the vertical the station ("aft of the nose"), with a 300 px = 0.50 m
+  scale bar;
+- the **pinned error table** above, curve by curve, and the 3.3 % carry asserted as the tailplane's
+  root residual: `|error − (carry − 1) · station · 1000| < 3 mm`.
+
+Verification, all green: `npx tsc --noEmit` exit 0; `npx vitest run` **636 passed | 3 skipped (639)**
+across 34 files, exit 0; `npm run sign-off` **17 passed**, exit 0, its 8 rows unchanged. The overlay
+the numbers come from: `PA18_FIT_OUT=/tmp/pa18-fit-overlay-l13.png npx vitest run tests/fit.test.ts`,
+the path in the report.
+
+**What is outside this unit's surfaces and stays there.** `tests/render/hud.test.ts`'s docblock still
+says "its 41.2° windshield" (line 350); it is prose, the suite passes, and it is reported rather than
+edited. Nothing under `src/core/`, `src/data/` or `src/app/` was touched, and no data field had to
+move for any shape — the three data figures that would settle the two drawings' disagreement are
+named above.

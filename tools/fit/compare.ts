@@ -103,6 +103,10 @@ export interface FitReport {
     readonly width: number;
     readonly height: number;
     readonly pixelsPerMetre: number;
+    /** Both panels' axes, in metres and in words: the plan panel is readable by contract. */
+    readonly panels: readonly OverlayPanel[];
+    /** The length of the scale bar drawn in both panels. */
+    readonly scaleBarMetres: number;
   };
   /** The whole comparison as a table, for a log entry or a failure message. */
   summary(): string;
@@ -199,6 +203,22 @@ function measurePlanform(
   return curveError(name, 'z', stations, skipped);
 }
 
+/** A mask **row** read at a fixed step, as a polyline to draw: a planform's outline. */
+function maskRowCurve(
+  mask: Mask,
+  read: (mask: Mask, at: number) => number | null,
+  stepM: number,
+): { x: number; y: number }[] {
+  const points: { x: number; y: number }[] = [];
+  for (let z = mask.minY; z <= mask.maxY; z += stepM) {
+    const x = read(mask, z);
+    if (x !== null) {
+      points.push({ x: z, y: x });
+    }
+  }
+  return points;
+}
+
 /** A mask column read at a fixed step, as a polyline to draw. */
 function maskCurve(
   mask: Mask,
@@ -245,22 +265,43 @@ function padBounds(bounds: Bounds, pad: number): Bounds {
   };
 }
 
-/** One panel of the overlay: where its world box is, and where it sits on the canvas. */
+/** One panel of the overlay: its world box, where it sits, and what its axes are. */
 interface Panel {
+  readonly view: 'side' | 'plan';
   readonly bounds: Bounds;
   readonly left: number;
   readonly top: number;
   readonly width: number;
   readonly height: number;
   readonly flipY: boolean;
+  readonly title: string;
+  /** The axis a reader measures across the page. */
+  readonly xLabel: string;
+  /** The axis a reader measures down the page. */
+  readonly yLabel: string;
 }
 
-function drawAxisFrame(
-  canvas: Canvas,
-  panel: Panel,
-  pixelsPerMetre: number,
-  labels: { readonly x: string; readonly y: string; readonly title: string },
-): void {
+/**
+ * A panel as the report states it: both axes, in metres and in words.
+ *
+ * The top-view panel is a measurement, not decoration, so what its axes *are* is part of the
+ * instrument's output: a test can assert that the plan panel is the same scale as the side view and
+ * that its horizontal axis is the span and its vertical axis the station, instead of trusting a
+ * picture nobody can read.
+ */
+export interface OverlayPanel {
+  readonly view: 'side' | 'plan';
+  readonly title: string;
+  /** e.g. `span z out from the centreline, metres (wingtip to wingtip)`. */
+  readonly xAxis: string;
+  /** e.g. `station x aft of the nose, metres (nose at the top, tail at the bottom)`. */
+  readonly yAxis: string;
+  readonly pixelsPerMetre: number;
+  readonly xRangeM: readonly [number, number];
+  readonly yRangeM: readonly [number, number];
+}
+
+function drawPanelFrame(canvas: Canvas, panel: Panel, pixelsPerMetre: number): void {
   const { bounds, left, top, width, height, flipY } = panel;
   const toX = (x: number): number => left + (x - bounds.minX) * pixelsPerMetre;
   const toY = (y: number): number =>
@@ -287,25 +328,27 @@ function drawAxisFrame(
   ] as const) {
     drawLine(canvas, x0, y0, x1, y1, GREY);
   }
-  // Labelled ticks, in metres, to two decimals.
+  // Labelled ticks, in metres, to two decimals. Both labels are placed clear of the frame.
   const tick = 0.1;
   const firstTickX = Math.ceil(bounds.minX / tick) * tick;
   for (let x = firstTickX; x <= bounds.maxX; x += tick) {
     const column = Math.round(toX(x));
     drawLine(canvas, column, top + height, column, top + height + 4, BLACK);
     const text = x.toFixed(2);
-    drawText(canvas, column - text.length * 3, top + height + 7, text, BLACK, 1);
+    const half = (text.length * 6) / 2;
+    drawText(canvas, column - half, top + height + 8, text, BLACK, 1);
   }
   const firstTickY = Math.ceil(bounds.minY / tick) * tick;
   for (let y = firstTickY; y <= bounds.maxY; y += tick) {
     const row = Math.round(toY(y));
     drawLine(canvas, left - 4, row, left, row, BLACK);
     const text = y.toFixed(2);
-    drawText(canvas, left - 6 - text.length * 6, row - 3, text, BLACK, 1);
+    drawText(canvas, left - 8 - text.length * 6, row - 3, text, BLACK, 1);
   }
-  drawText(canvas, left, top - 22, labels.title, BLACK, 2);
-  drawText(canvas, left + width / 2 - labels.x.length * 3, top + height + 22, labels.x, GREY, 1);
-  drawText(canvas, left - 52, top - 10, labels.y, GREY, 1);
+  drawText(canvas, left, top - 30, panel.title, BLACK, 2);
+  drawText(canvas, left - 64, top - 14, panel.yLabel, GREY, 1);
+  const xHalf = (panel.xLabel.length * 6) / 2;
+  drawText(canvas, left + width / 2 - xHalf, top + height + 22, panel.xLabel, GREY, 1);
 }
 
 function plot(
@@ -325,21 +368,164 @@ function plot(
   drawPolyline(canvas, mapped, colour);
 }
 
+/** A dimension line with end ticks and its value, drawn on a panel. */
+function drawDimension(
+  canvas: Canvas,
+  panel: Panel,
+  pixelsPerMetre: number,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  label: string,
+  colour: Colour,
+): void {
+  const { bounds, left, top, flipY } = panel;
+  const toX = (x: number): number => left + (x - bounds.minX) * pixelsPerMetre;
+  const toY = (y: number): number =>
+    flipY ? top + (y - bounds.minY) * pixelsPerMetre : top + (bounds.maxY - y) * pixelsPerMetre;
+  const x0 = toX(from.x);
+  const y0 = toY(from.y);
+  const x1 = toX(to.x);
+  const y1 = toY(to.y);
+  drawLine(canvas, x0, y0, x1, y1, colour);
+  const tick = 5;
+  drawLine(canvas, x0 - tick, y0 - tick, x0 + tick, y0 + tick, colour);
+  drawLine(canvas, x1 - tick, y1 - tick, x1 + tick, y1 + tick, colour);
+  drawText(canvas, (x0 + x1) / 2 - (label.length * 6) / 2, y0 - 12, label, colour, 1);
+}
+
+/**
+ * What makes the top view readable: the axes named, the fuselage's own plan under the panels, the
+ * centreline, and the span and chord dimensioned.
+ *
+ * The first overlay's plan panel drew two pairs of curves on axes titled `Z (M)` and `X (M)` with
+ * nothing else, and they were unreadable: a wing 1.70 m across and 0.25 m deep looks like a long
+ * thin bar, and no label said which way round it was. The panel is still at **one metric scale with
+ * the side view**, because a scale deficit has to be visible as a scale deficit; what is added is the
+ * reading: span across, station down, the aircraft's own plan drawn grey between the outline pairs,
+ * the centreline, and the span, chord and stabiliser span dimensioned from the drawing's curves.
+ */
+function drawPlanAnnotations(
+  canvas: Canvas,
+  panel: Panel,
+  pixelsPerMetre: number,
+  reference: Pa18Reference,
+  hull: {
+    readonly leading: readonly { x: number; y: number }[];
+    readonly trailing: readonly { x: number; y: number }[];
+  },
+): void {
+  const wingTips = reference.curves.wingPlanform;
+  const tipZ = wingTips.length === 0 ? 0.85 : (wingTips[wingTips.length - 1] as PlanformStation).z;
+  const root = wingTips[0];
+  const tailRoot = reference.curves.tailplanePlanform[0];
+  const tailTipStation = reference.curves.tailplanePlanform;
+  const tailTipZ =
+    tailTipStation.length === 0
+      ? 0.216
+      : (tailTipStation[tailTipStation.length - 1] as PlanformStation).z;
+  const wingChord = root === undefined ? 0 : root.trailingX - root.leadingX;
+  const wingLeading = root?.leadingX ?? 0;
+  const wingTrailing = root?.trailingX ?? 0;
+  const tailLeading = tailRoot?.leadingX ?? 0;
+  const tailTrailing = tailRoot?.trailingX ?? 0;
+
+  // The fuselage's plan, grey and labelled: the part that says which way is spanwise. The label
+  // sits beside the hull with a leader to its edge, so it names the grey lines and nothing else.
+  plot(canvas, panel, pixelsPerMetre, hull.leading, GREY);
+  plot(canvas, panel, pixelsPerMetre, hull.trailing, GREY);
+  const labelRow = panel.top + (panel.bounds.maxY - 0.66) * pixelsPerMetre;
+  const labelColumn = panel.left + (0.085 - panel.bounds.minX) * pixelsPerMetre;
+  drawLine(canvas, labelColumn - 24, labelRow, labelColumn - 4, labelRow, GREY);
+  drawText(canvas, labelColumn, labelRow - 3, 'MODEL FUSELAGE (PLAN)', GREY, 1);
+
+  // The centreline, dashed, in the panel's own middle.
+  const centre = panel.left + (0 - panel.bounds.minX) * pixelsPerMetre;
+  drawRule(canvas, centre, panel.top, centre, panel.top + panel.height, GREY, 3, 5);
+  drawText(canvas, centre + 4, panel.top + 6, 'CENTRELINE Z = 0', GREY, 1);
+
+  // Span across the page, below the wing: the number a span deficit has to show up in.
+  const spanRow = wingTrailing + 0.06;
+  drawDimension(
+    canvas,
+    panel,
+    pixelsPerMetre,
+    { x: -tipZ, y: spanRow },
+    { x: tipZ, y: spanRow },
+    `WING SPAN ${(2 * tipZ).toFixed(3)} M (TIP TO TIP)`,
+    REFERENCE_BLUE,
+  );
+  // Chord down the page, at a station inside the panel: the other axis, named.
+  drawDimension(
+    canvas,
+    panel,
+    pixelsPerMetre,
+    { x: 0.55, y: wingLeading },
+    { x: 0.55, y: wingTrailing },
+    `WING CHORD ${wingChord.toFixed(3)} M`,
+    REFERENCE_BLUE,
+  );
+  // The stabiliser, so a shrunken tail is a shrunken tail.
+  drawDimension(
+    canvas,
+    panel,
+    pixelsPerMetre,
+    { x: -tailTipZ, y: tailTrailing + 0.05 },
+    { x: tailTipZ, y: tailTrailing + 0.05 },
+    `STABILISER SPAN ${(2 * tailTipZ).toFixed(3)} M`,
+    REFERENCE_BLUE,
+  );
+  // Drawn inside the stabiliser's own rectangular centre, where the chord it states is the chord
+  // the outline has — not out at a tip where the planform has already narrowed.
+  drawDimension(
+    canvas,
+    panel,
+    pixelsPerMetre,
+    { x: -0.05, y: tailLeading },
+    { x: -0.05, y: tailTrailing },
+    `STAB CHORD ${(tailTrailing - tailLeading).toFixed(3)} M`,
+    REFERENCE_BLUE,
+  );
+}
+
 /** Build the overlay PNG: both views, one scale, calibrated axes, the numbers on it. */
 function drawOverlay(
   reference: Pa18Reference,
-  side: { readonly top: readonly { x: number; y: number }[]; readonly belly: readonly { x: number; y: number }[]; readonly fin: readonly { x: number; y: number }[] },
-  plan: { readonly wingLeading: readonly { x: number; y: number }[]; readonly wingTrailing: readonly { x: number; y: number }[]; readonly tailLeading: readonly { x: number; y: number }[]; readonly tailTrailing: readonly { x: number; y: number }[] },
+  side: {
+    readonly top: readonly { x: number; y: number }[];
+    readonly belly: readonly { x: number; y: number }[];
+    readonly fin: readonly { x: number; y: number }[];
+  },
+  plan: {
+    readonly wingLeading: readonly { x: number; y: number }[];
+    readonly wingTrailing: readonly { x: number; y: number }[];
+    readonly tailLeading: readonly { x: number; y: number }[];
+    readonly tailTrailing: readonly { x: number; y: number }[];
+    readonly hullLeading: readonly { x: number; y: number }[];
+    readonly hullTrailing: readonly { x: number; y: number }[];
+  },
   numbers: readonly string[],
-): { png: Buffer; width: number; height: number; pixelsPerMetre: number } {
+): {
+  png: Buffer;
+  width: number;
+  height: number;
+  pixelsPerMetre: number;
+  panels: readonly OverlayPanel[];
+} {
   const scale = OVERLAY_PX_PER_METRE;
   const referenceTop = reference.curves.sideTopLine.map((point) => ({ x: point.x, y: point.y }));
   const referenceBelly = reference.curves.sideBellyLine.map((point) => ({ x: point.x, y: point.y }));
   const referenceFin = reference.curves.finTopLine.map((point) => ({ x: point.x, y: point.y }));
 
   const sideBounds = padBounds(
-    boundPoints([...referenceTop, ...referenceBelly, ...referenceFin, ...side.top, ...side.belly, ...side.fin]),
-    0.02,
+    boundPoints([
+      ...referenceTop,
+      ...referenceBelly,
+      ...referenceFin,
+      ...side.top,
+      ...side.belly,
+      ...side.fin,
+    ]),
+    0.03,
   );
   // The top view is drawn the way a drawing draws it: span across the page, stations down it.
   const referenceWing = reference.curves.wingPlanform;
@@ -360,58 +546,60 @@ function drawOverlay(
       ...plan.wingTrailing,
       ...plan.tailLeading,
       ...plan.tailTrailing,
+      ...plan.hullLeading,
+      ...plan.hullTrailing,
     ]),
-    0.02,
+    0.03,
   );
 
-  const marginLeft = 64;
-  const marginRight = 16;
-  const marginTop = 46;
-  const marginBottom = 30;
-  const gap = 26;
-  const legendHeight = 18;
+  const marginLeft = 86;
+  const marginRight = 24;
+  const marginTop = 56;
+  const marginBottom = 40;
+  const gap = 34;
+  const legendHeight = 22;
 
   const sideWidth = (sideBounds.maxX - sideBounds.minX) * scale;
   const sideHeight = (sideBounds.maxY - sideBounds.minY) * scale;
   const planWidth = (planBounds.maxX - planBounds.minX) * scale;
   const planHeight = (planBounds.maxY - planBounds.minY) * scale;
 
-  // The axis title, then the legend row, then the numbers: three rows below each panel's axis,
-  // so a label never sits on a tick label.
-  const legendBlock = marginBottom + 24 + legendHeight + numbers.length * 10 + 10;
+  // The axis title, the legend row, the scale bar, then the numbers: four rows below the side
+  // panel's own axis, so a label never sits on a tick label.
+  const legendBlock = marginBottom + 26 + legendHeight + 18 + numbers.length * 10;
   const width = Math.ceil(marginLeft + Math.max(sideWidth, planWidth) + marginRight);
   const height = Math.ceil(
-    marginTop + sideHeight + legendBlock + gap + planHeight + marginBottom + 12,
+    marginTop + sideHeight + legendBlock + gap + planHeight + marginBottom,
   );
   const canvas = createCanvas(width, height, [255, 255, 255]);
 
   const sidePanel: Panel = {
+    view: 'side',
     bounds: sideBounds,
     left: marginLeft,
     top: marginTop,
     width: sideWidth,
     height: sideHeight,
     flipY: false,
+    title: 'SIDE VIEW - BOTH PANELS AT ONE SCALE, 600 PX/M',
+    xLabel: 'STATION X (M) AFT OF NOSE',
+    yLabel: 'Y (M) UP',
   };
   const planPanel: Panel = {
+    view: 'plan',
     bounds: planBounds,
     left: marginLeft,
     top: marginTop + sideHeight + legendBlock + gap,
     width: planWidth,
     height: planHeight,
     flipY: true,
+    title: 'TOP VIEW (PLAN) - SPAN ACROSS, STATION DOWN, SAME 600 PX/M',
+    xLabel: 'SPAN Z (M) OUT FROM THE CENTRELINE, WINGTIP TO WINGTIP',
+    yLabel: 'X (M) AFT, DOWN',
   };
 
-  drawAxisFrame(canvas, sidePanel, scale, {
-    title: 'SIDE VIEW - X AFT OF NOSE, Y UP FROM THRUST LINE (M)',
-    x: 'X AFT OF NOSE (M)',
-    y: 'Y (M)',
-  });
-  drawAxisFrame(canvas, planPanel, scale, {
-    title: 'TOP VIEW - Z OUT FROM CENTRELINE, X AFT OF NOSE (M)',
-    x: 'Z (M)',
-    y: 'X (M)',
-  });
+  drawPanelFrame(canvas, sidePanel, scale);
+  drawPanelFrame(canvas, planPanel, scale);
 
   // The reference in blue, the model in red: two colours, one meaning each, both panels.
   plot(canvas, sidePanel, scale, referenceTop, REFERENCE_BLUE);
@@ -420,44 +608,78 @@ function drawOverlay(
   plot(canvas, sidePanel, scale, side.top, MODEL_RED);
   plot(canvas, sidePanel, scale, side.belly, MODEL_RED);
   plot(canvas, sidePanel, scale, side.fin, MODEL_RED);
+  // Name the side panel's curves, on the drawing they belong to.
+  drawText(canvas, sidePanel.left + 8, sidePanel.top + 8, 'TOP LINE / BELLY / FIN', GREY, 1);
 
   const mirror = (points: readonly { x: number; y: number }[]) =>
     points.map((point) => ({ x: -point.x, y: point.y }));
-  plot(canvas, planPanel, scale, referenceWing.map((p) => ({ x: p.z, y: p.leadingX })), REFERENCE_BLUE);
-  plot(canvas, planPanel, scale, referenceWing.map((p) => ({ x: -p.z, y: p.leadingX })), REFERENCE_BLUE);
-  plot(canvas, planPanel, scale, referenceWing.map((p) => ({ x: p.z, y: p.trailingX })), REFERENCE_BLUE);
-  plot(canvas, planPanel, scale, referenceWing.map((p) => ({ x: -p.z, y: p.trailingX })), REFERENCE_BLUE);
-  plot(canvas, planPanel, scale, referenceTail.map((p) => ({ x: p.z, y: p.leadingX })), REFERENCE_BLUE);
-  plot(canvas, planPanel, scale, referenceTail.map((p) => ({ x: -p.z, y: p.leadingX })), REFERENCE_BLUE);
-  plot(canvas, planPanel, scale, referenceTail.map((p) => ({ x: p.z, y: p.trailingX })), REFERENCE_BLUE);
-  plot(canvas, planPanel, scale, referenceTail.map((p) => ({ x: -p.z, y: p.trailingX })), REFERENCE_BLUE);
-  plot(canvas, planPanel, scale, plan.wingLeading, MODEL_RED);
-  plot(canvas, planPanel, scale, mirror(plan.wingLeading), MODEL_RED);
-  plot(canvas, planPanel, scale, plan.wingTrailing, MODEL_RED);
-  plot(canvas, planPanel, scale, mirror(plan.wingTrailing), MODEL_RED);
-  plot(canvas, planPanel, scale, plan.tailLeading, MODEL_RED);
-  plot(canvas, planPanel, scale, mirror(plan.tailLeading), MODEL_RED);
-  plot(canvas, planPanel, scale, plan.tailTrailing, MODEL_RED);
-  plot(canvas, planPanel, scale, mirror(plan.tailTrailing), MODEL_RED);
+  for (const sideSign of [1, -1]) {
+    const flip = (points: readonly { x: number; y: number }[]) =>
+      sideSign === 1 ? points : mirror(points);
+    plot(canvas, planPanel, scale, flip(referenceWing.map((p) => ({ x: p.z, y: p.leadingX }))), REFERENCE_BLUE);
+    plot(canvas, planPanel, scale, flip(referenceWing.map((p) => ({ x: p.z, y: p.trailingX }))), REFERENCE_BLUE);
+    plot(canvas, planPanel, scale, flip(referenceTail.map((p) => ({ x: p.z, y: p.leadingX }))), REFERENCE_BLUE);
+    plot(canvas, planPanel, scale, flip(referenceTail.map((p) => ({ x: p.z, y: p.trailingX }))), REFERENCE_BLUE);
+    plot(canvas, planPanel, scale, flip(plan.wingLeading), MODEL_RED);
+    plot(canvas, planPanel, scale, flip(plan.wingTrailing), MODEL_RED);
+    plot(canvas, planPanel, scale, flip(plan.tailLeading), MODEL_RED);
+    plot(canvas, planPanel, scale, flip(plan.tailTrailing), MODEL_RED);
+  }
+  drawPlanAnnotations(
+    canvas,
+    planPanel,
+    scale,
+    reference,
+    { leading: plan.hullLeading, trailing: plan.hullTrailing },
+  );
 
-  // Legend and the numbers, so the picture carries its own reading.
-  const legendY = marginTop + sideHeight + marginBottom + 12;
+  // Legend, a scale bar and the numbers, so the picture carries its own reading.
+  const legendY = marginTop + sideHeight + marginBottom + 14;
   fillRect(canvas, marginLeft, legendY - 3, 26, 2, REFERENCE_BLUE);
   drawText(canvas, marginLeft + 32, legendY - 7, 'DRAWING (REFERENCE)', REFERENCE_BLUE, 1);
   fillRect(canvas, marginLeft + 160, legendY - 3, 26, 2, MODEL_RED);
   drawText(canvas, marginLeft + 192, legendY - 7, 'MODEL (BUILT MESH)', MODEL_RED, 1);
+  fillRect(canvas, marginLeft + 330, legendY - 3, 26, 2, GREY);
+  drawText(canvas, marginLeft + 362, legendY - 7, 'MODEL FUSELAGE (PLAN)', GREY, 1);
+  const barMetres = 0.5;
+  const barLeft = marginLeft + 560;
+  drawLine(canvas, barLeft, legendY - 2, barLeft + barMetres * scale, legendY - 2, BLACK);
+  drawLine(canvas, barLeft, legendY - 7, barLeft, legendY + 3, BLACK);
+  drawLine(
+    canvas,
+    barLeft + barMetres * scale,
+    legendY - 7,
+    barLeft + barMetres * scale,
+    legendY + 3,
+    BLACK,
+  );
+  drawText(canvas, barLeft + barMetres * scale + 8, legendY - 7, `SCALE BAR ${barMetres.toFixed(2)} M`, BLACK, 1);
   numbers.forEach((line, index) => {
-    drawText(
-      canvas,
-      marginLeft,
-      legendY + 8 + index * 10,
-      line,
-      BLACK,
-      1,
-    );
+    drawText(canvas, marginLeft, legendY + 20 + index * 10, line, BLACK, 1);
   });
 
-  return { png: encodePng(canvas), width, height, pixelsPerMetre: scale };
+  const panels: OverlayPanel[] = [
+    {
+      view: 'side',
+      title: 'side view',
+      xAxis: 'station x aft of the nose, metres',
+      yAxis: 'y up from the thrust line, metres',
+      pixelsPerMetre: scale,
+      xRangeM: [sidePanel.bounds.minX, sidePanel.bounds.maxX],
+      yRangeM: [sidePanel.bounds.minY, sidePanel.bounds.maxY],
+    },
+    {
+      view: 'plan',
+      title: 'top view (plan)',
+      xAxis: 'span z out from the centreline, metres, wingtip to wingtip',
+      yAxis: 'station x aft of the nose, metres, nose at the top and tail at the bottom',
+      pixelsPerMetre: scale,
+      xRangeM: [planPanel.bounds.minX, planPanel.bounds.maxX],
+      yRangeM: [planPanel.bounds.minY, planPanel.bounds.maxY],
+    },
+  ];
+
+  return { png: encodePng(canvas), width, height, pixelsPerMetre: scale, panels };
 }
 
 /**
@@ -520,6 +742,10 @@ export function comparePa18(options: CompareOptions = {}): FitReport {
     `REFERENCE: ${pa18Reference.provenance.source.file} (NOT THE FMS AIRFRAME), CARRIED ONTO 1.700 M SPAN / 1.136 M LENGTH`,
     `SIDE ${pa18Reference.provenance.calibration.side.pxPerMetre.toFixed(2)} PX/M FROM THE PUBLISHED LENGTH, TOP ${pa18Reference.provenance.calibration.top.pxPerMetre.toFixed(2)} PX/M FROM THE PUBLISHED SPAN (DISAGREE ${(100 * pa18Reference.provenance.calibration.disagreement).toFixed(2)}%)`,
     `MODEL SILHOUETTE: SPAN ${span.span.toFixed(4)} M, LENGTH ${length.length.toFixed(4)} M, ${silhouettes.triangleCount} TRIANGLES`,
+    // The planform curves' x stations are the top view's own, and that view draws the aircraft
+    // 3.3 % shorter than the published length: the planform residual carries ~37 mm at the tail
+    // that is the drawing's, not the mesh's. Stated here so nobody re-tunes the airframe to it.
+    `TOP VIEW'S LONGITUDINAL STATIONS ARE 3.3% SHORT (DRAWN LENGTH ${pa18Reference.provenance.calibration.topViewLength.metres.toFixed(4)} M AGAINST ${pa18Reference.provenance.carriedOnto.length} M): THE PLANFORM X RESIDUAL CARRIES ~${(1000 * 0.0338 * 1.1).toFixed(0)} MM AT THE TAIL, THE DRAWING'S OWN SCALE ERROR`,
     ...curves.map(
       (curve) =>
         `${curve.name.toUpperCase()}: RMS ${curve.rmsMm.toFixed(1)} MM, WORST ${curve.worst.errorMm.toFixed(1)} MM AT ${curve.worst.station.toFixed(3)} M${curve.skipped > 0 ? `, ${curve.skipped} STATIONS UNMEASURED` : ''}`,
@@ -539,6 +765,8 @@ export function comparePa18(options: CompareOptions = {}): FitReport {
       wingTrailing: maskCurve(plan.wing, (mask, z) => mask.trailingAt(z), 2 / pxPerMetre),
       tailLeading: maskCurve(plan.tailplane, (mask, z) => mask.leadingAt(z), 2 / pxPerMetre),
       tailTrailing: maskCurve(plan.tailplane, (mask, z) => mask.trailingAt(z), 2 / pxPerMetre),
+      hullLeading: maskRowCurve(plan.hull, (mask, z) => mask.leadingAt(z), 2 / pxPerMetre),
+      hullTrailing: maskRowCurve(plan.hull, (mask, z) => mask.trailingAt(z), 2 / pxPerMetre),
     },
     summaryLines.slice(3),
   );
@@ -565,6 +793,8 @@ export function comparePa18(options: CompareOptions = {}): FitReport {
       width: overlay.width,
       height: overlay.height,
       pixelsPerMetre: overlay.pixelsPerMetre,
+      panels: overlay.panels,
+      scaleBarMetres: 0.5,
     },
     summary(): string {
       return summaryLines.join('\n');
