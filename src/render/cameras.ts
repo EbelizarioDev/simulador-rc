@@ -1,5 +1,5 @@
 /**
- * The three cameras.
+ * The four cameras.
  *
  * - **chase**: behind and above the model, looking at it. The offset is built
  *   from the aircraft's *horizontal* nose direction, so a banked aircraft does not
@@ -12,6 +12,18 @@
  * - **side**: a fixed point beside the strip that turns to keep the model in
  *   frame. This is the view for watching a flare: a fixed camera is the only one
  *   where "the nose is still high" and "it is sinking" are both readable at once.
+ * - **free**: an orbit rig the user drives with the mouse — left-drag to yaw and
+ *   pitch around a focus point, the wheel to change the distance, right-drag to
+ *   pan the focus. It is **world referenced**, not bolted to the airframe: the
+ *   model's attitude never turns it, so a banked aircraft stays banked in frame.
+ *   The focus follows the aircraft's position every frame and the user's pan offset
+ *   is carried along with it, so the view keeps up with the model on the keyboard
+ *   while the viewpoint stays where the user put it.
+ *
+ * The free view is the only one with state of its own, and that state is pure
+ * numbers (`OrbitRig`): deltas in, deltas out, no DOM and no clock, so
+ * `tests/render/cameras.test.ts` can drive it without a browser. `src/app/main.ts`
+ * owns the mouse events that feed it, the way it owns the keys.
  *
  * Nothing here reads the aircraft's physics. A camera is a choice of viewpoint,
  * and every one of them looks at the state the core returned.
@@ -24,10 +36,10 @@ import type { FlightState } from '../core/simulation';
 import type { AirframeDimensions } from './geometry';
 import { attitudeToThree, nedToThree } from './frame';
 
-/** The three views, in the order `C` cycles them. */
-export type CameraMode = 'chase' | 'cockpit' | 'side';
+/** The four views, in the order `C` cycles them. */
+export type CameraMode = 'chase' | 'cockpit' | 'side' | 'free';
 
-export const CAMERA_MODES: readonly CameraMode[] = ['chase', 'cockpit', 'side'];
+export const CAMERA_MODES: readonly CameraMode[] = ['chase', 'cockpit', 'side', 'free'];
 
 /** The next view after `mode`: the whole of the cycle's behaviour. */
 export function nextCameraMode(mode: CameraMode): CameraMode {
@@ -58,6 +70,163 @@ export const CAMERA_NEAR_M = 0.05;
 export const CAMERA_FAR_M = 4000;
 
 /**
+ * How far a free orbit may pitch above or below its focus, radians (85 degrees).
+ *
+ * The pole is where the orbit has no defined right or left, so a camera that
+ * reached it would flip and lose the pan plane. Stopping five degrees short
+ * keeps every frame in the orbit well-conditioned.
+ */
+export const FREE_PITCH_LIMIT_RADIANS = (85 * Math.PI) / 180;
+
+/** The closest and furthest a free orbit may sit from its focus, metres. */
+export const FREE_MIN_DISTANCE_M = 0.5;
+export const FREE_MAX_DISTANCE_M = 200;
+
+/**
+ * One wheel notch's change of distance, as a ratio. Multiplicative rather than a
+ * fixed number of metres, so one notch covers the same *fraction* of the view at
+ * half a metre as at a hundred: a metre-per-notch zoom is unusable up close and
+ * glacial far away.
+ */
+export const FREE_ZOOM_PER_NOTCH = 1.1;
+
+/** How far one pixel of a free orbit's drag turns it, radians (about 0.29 deg). */
+export const FREE_ORBIT_RADIANS_PER_PIXEL = 0.005;
+
+/** World up in three's Y-up frame. */
+const WORLD_UP = new Vector3(0, 1, 0);
+
+/** `value` limited to [`min`, `max`]. */
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+/**
+ * The free view's orbit: a focus point, an angle around it and a distance from it.
+ *
+ * Pure state and pure arithmetic — every method takes numbers (pixels, notches,
+ * a viewport height) and returns nothing, and every number the user sees comes
+ * from `CameraRig` asking this object where to put the camera. No DOM, no clock, no
+ * `window`, so a test can drive it directly.
+ *
+ * Signs are "the model follows the cursor", the feel a mouse gives on every 3D
+ * viewer: dragging right swings the camera left round the focus (so the aircraft
+ * turns with the drag), dragging down lifts the focus (so the aircraft slides down
+ * the screen), and the wheel's forward notch comes towards the focus.
+ */
+export class OrbitRig {
+  /** Angle about world up: the camera's bearing from the focus, radians. */
+  yaw = 0;
+
+  /** Angle above the focus's horizon, radians, clamped to ±85 degrees. */
+  pitch = 0;
+
+  /** How far the camera sits from the focus, metres. */
+  distance = 20;
+
+  /** Where the user has slid the focus away from the aircraft, metres, world axes. */
+  readonly pan = new Vector3();
+
+  private readonly forward = new Vector3();
+
+  private readonly right = new Vector3();
+
+  private readonly up = new Vector3();
+
+  /** The unit vector from the focus towards the camera, written into `out`. */
+  direction(out: Vector3): Vector3 {
+    const horizontal = Math.cos(this.pitch);
+    return out.set(
+      horizontal * Math.sin(this.yaw),
+      Math.sin(this.pitch),
+      horizontal * Math.cos(this.yaw),
+    );
+  }
+
+  /** The camera's own right and up axes, in world space, from the angles alone. */
+  screenAxes(right: Vector3, up: Vector3): void {
+    this.direction(this.forward).negate(); // the camera looks in at the focus
+    right.crossVectors(this.forward, WORLD_UP).normalize();
+    up.crossVectors(right, this.forward).normalize();
+  }
+
+  /** Yaw and pitch from a left-button drag, in screen pixels. */
+  drag(deltaXPixels: number, deltaYPixels: number): void {
+    this.yaw -= deltaXPixels * FREE_ORBIT_RADIANS_PER_PIXEL;
+    this.pitch = clamp(
+      this.pitch + deltaYPixels * FREE_ORBIT_RADIANS_PER_PIXEL,
+      -FREE_PITCH_LIMIT_RADIANS,
+      FREE_PITCH_LIMIT_RADIANS,
+    );
+  }
+
+  /**
+   * Change the distance as the wheel does. Positive `notches` travel towards the
+   * focus (the wheel's forward roll) and the change is multiplicative, then
+   * clamped to [0.5 m, 200 m].
+   */
+  zoom(notches: number): void {
+    this.distance = clamp(
+      this.distance * FREE_ZOOM_PER_NOTCH ** -notches,
+      FREE_MIN_DISTANCE_M,
+      FREE_MAX_DISTANCE_M,
+    );
+  }
+
+  /**
+   * Slide the focus in the camera's own screen plane, in screen pixels.
+   *
+   * The metres-per-pixel scale comes from the distance and the field of view over
+   * the viewport's height, so a drag moves the same fraction of the screen however
+   * far the orbit sits from its focus.
+   */
+  panByPixels(deltaXPixels: number, deltaYPixels: number, viewportHeightPixels: number): void {
+    if (!(viewportHeightPixels > 0)) {
+      return;
+    }
+    const visibleHeightM =
+      2 * this.distance * Math.tan(((CAMERA_FIELD_OF_VIEW_DEGREES / 2) * Math.PI) / 180);
+    const metresPerPixel = visibleHeightM / viewportHeightPixels;
+    this.screenAxes(this.right, this.up);
+    this.pan
+      .addScaledVector(this.right, -deltaXPixels * metresPerPixel)
+      .addScaledVector(this.up, deltaYPixels * metresPerPixel);
+  }
+
+  /**
+   * Adopt a starting camera position around `focus`, as the angles that put the
+   * camera exactly there. Used once, when `free` is first selected: the view opens
+   * from the fixed side view instead of teleporting to nowhere, and the pan offset
+   * starts at zero.
+   */
+  snapFrom(cameraPosition: Vector3, focus: Vector3): void {
+    const offset = cameraPosition.clone().sub(focus);
+    const distance = offset.length();
+    this.pan.set(0, 0, 0);
+    if (!(distance > 1e-9)) {
+      this.yaw = 0;
+      this.pitch = 0;
+      this.distance = FREE_MIN_DISTANCE_M;
+      return;
+    }
+    this.pitch = clamp(
+      Math.asin(clamp(offset.y / distance, -1, 1)),
+      -FREE_PITCH_LIMIT_RADIANS,
+      FREE_PITCH_LIMIT_RADIANS,
+    );
+    this.yaw = Math.atan2(offset.x, offset.z);
+    this.distance = clamp(distance, FREE_MIN_DISTANCE_M, FREE_MAX_DISTANCE_M);
+  }
+
+  /** Put `camera` where the orbit says, looking in at `focus`. */
+  place(camera: PerspectiveCamera, focus: Vector3): void {
+    this.direction(this.forward);
+    camera.position.copy(focus).addScaledVector(this.forward, this.distance);
+    camera.lookAt(focus);
+  }
+}
+
+/**
  * A camera's forward axis is -Z, and the airframe's nose is +X, so the cockpit
  * camera is the airframe's own attitude turned a quarter turn about +Y.
  */
@@ -66,7 +235,7 @@ const EYE_ROTATION = new Quaternion().setFromAxisAngle(
   -Math.PI / 2,
 );
 
-/** A camera rig over an airframe: one camera, three ways of placing it. */
+/** A camera rig over an airframe: one camera, four ways of placing it. */
 export class CameraRig {
   readonly camera: PerspectiveCamera;
 
@@ -75,7 +244,20 @@ export class CameraRig {
   /** False until the first placement, so a mode switch does not fly in. */
   private placed = false;
 
+  /**
+   * The free view's orbit, exposed because it is pure state: the host only feeds
+   * it mouse deltas, and the tests drive it directly.
+   */
+  readonly orbit = new OrbitRig();
+
+  /** False until `free` has been entered once, so its opening snap happens once. */
+  private orbitReady = false;
+
   private readonly dimensions: AirframeDimensions;
+
+  private readonly startPosition = new Vector3();
+
+  private readonly focus = new Vector3();
 
   constructor(aspect: number, dimensions: AirframeDimensions) {
     this.dimensions = dimensions;
@@ -98,6 +280,33 @@ export class CameraRig {
     return this.mode;
   }
 
+  /**
+   * Yaw and pitch the free orbit by a left-button drag, in screen pixels. A drag in
+   * any other view is ignored, so the free orbit cannot drift unseen.
+   */
+  orbitDrag(deltaXPixels: number, deltaYPixels: number): void {
+    if (this.mode === 'free') {
+      this.orbit.drag(deltaXPixels, deltaYPixels);
+    }
+  }
+
+  /** Zoom the free orbit by a signed number of wheel notches. Ignored elsewhere. */
+  orbitZoom(notches: number): void {
+    if (this.mode === 'free') {
+      this.orbit.zoom(notches);
+    }
+  }
+
+  /**
+   * Pan the free orbit's focus by a right-button drag, in screen pixels, inside a
+   * viewport `viewportHeightPixels` tall. Ignored outside the free view.
+   */
+  orbitPan(deltaXPixels: number, deltaYPixels: number, viewportHeightPixels: number): void {
+    if (this.mode === 'free') {
+      this.orbit.panByPixels(deltaXPixels, deltaYPixels, viewportHeightPixels);
+    }
+  }
+
   setAspect(aspect: number): void {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
@@ -109,6 +318,8 @@ export class CameraRig {
       this.placeCockpit(state);
     } else if (this.mode === 'side') {
       this.placeSide(state);
+    } else if (this.mode === 'free') {
+      this.placeFree(state);
     } else {
       this.placeChase(state, dt);
     }
@@ -157,6 +368,31 @@ export class CameraRig {
   private placeSide(state: FlightState): void {
     this.camera.position.set(...SIDE_VIEW_POSITION);
     this.camera.lookAt(nedToThree(state.position));
+    this.placed = true;
+  }
+
+  /**
+   * The free view: the user's orbit around a focus that rides with the aircraft.
+   *
+   * The first placement opens from the fixed side view looking at the aircraft —
+   * entering `free` is then a change of control, not a teleport — and it is exact,
+   * with no blend: an orbit is rigid, so the model moving never pulls the rig in.
+   * Later entries into `free` keep the orbit the user left, pan offset and all.
+   */
+  private placeFree(state: FlightState): void {
+    const aircraft = nedToThree(state.position);
+    if (!this.orbitReady) {
+      this.startPosition.set(...SIDE_VIEW_POSITION);
+      this.orbit.snapFrom(this.startPosition, aircraft);
+      this.orbitReady = true;
+      this.camera.position.copy(this.startPosition);
+      this.camera.lookAt(aircraft);
+    } else {
+      // The pan offset is in world axes and stays with the aircraft, so the focus
+      // is the model's position plus it — never rotated by the airframe.
+      this.focus.copy(aircraft).add(this.orbit.pan);
+      this.orbit.place(this.camera, this.focus);
+    }
     this.placed = true;
   }
 }

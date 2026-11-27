@@ -1,10 +1,11 @@
 /**
- * The three cameras.
+ * The four cameras.
  *
- * Chase, cockpit and a fixed side view. They are worth testing because each one
- * has a way of being wrong that looks fine in a screenshot: a chase camera in
- * front of the model, a cockpit camera outside the fuselage, a "fixed" side view
- * that quietly follows.
+ * Chase, cockpit, a fixed side view, and a free orbit. They are worth testing
+ * because each one has a way of being wrong that looks fine in a screenshot: a
+ * chase camera in front of the model, a cockpit camera outside the fuselage, a
+ * "fixed" side view that quietly follows, and a free camera that is quietly
+ * bolted to the airframe instead of the world.
  */
 
 import { Vector3 } from 'three';
@@ -18,7 +19,12 @@ import {
   vec3,
 } from '../../src/core/frames';
 import { initialState } from '../../src/core/simulation';
-import { CameraRig, nextCameraMode } from '../../src/render/cameras';
+import {
+  CAMERA_MODES,
+  CameraRig,
+  nextCameraMode,
+  SIDE_VIEW_POSITION,
+} from '../../src/render/cameras';
 import { attitudeToThree, nedToThree } from '../../src/render/frame';
 import { airframeDimensions } from '../../src/render/geometry';
 
@@ -32,15 +38,18 @@ function settle(rig: CameraRig, state: ReturnType<typeof initialState>): void {
 }
 
 describe('cycling the camera', () => {
-  it('goes chase, cockpit, side and back to chase', () => {
+  it('goes chase, cockpit, side, free and back to chase', () => {
+    expect(CAMERA_MODES).toEqual(['chase', 'cockpit', 'side', 'free']);
     expect(nextCameraMode('chase')).toBe('cockpit');
     expect(nextCameraMode('cockpit')).toBe('side');
-    expect(nextCameraMode('side')).toBe('chase');
+    expect(nextCameraMode('side')).toBe('free');
+    expect(nextCameraMode('free')).toBe('chase');
 
     const rig = new CameraRig(16 / 9, DIMENSIONS);
     expect(rig.mode).toBe('chase');
     expect(rig.cycle()).toBe('cockpit');
     expect(rig.cycle()).toBe('side');
+    expect(rig.cycle()).toBe('free');
     expect(rig.cycle()).toBe('chase');
   });
 });
@@ -117,6 +126,186 @@ describe('the cockpit camera', () => {
     const bankedUp = new Vector3(0, 1, 0).applyQuaternion(rig.camera.quaternion);
     expect(levelUp.y).toBeCloseTo(1, 12);
     expect(bankedUp.y).toBeLessThan(0.95);
+  });
+});
+
+/** A rig in `free`, placed once: the orbit now knows where the aircraft is. */
+function enterFree(state: ReturnType<typeof initialState>): CameraRig {
+  const rig = new CameraRig(16 / 9, DIMENSIONS);
+  rig.cycle();
+  rig.cycle();
+  rig.cycle(); // free
+  rig.update(state, 0.1);
+  return rig;
+}
+
+/** The camera's own right and up axes: the plane the free view pans in. */
+function screenAxes(rig: CameraRig): { forward: Vector3; right: Vector3; up: Vector3 } {
+  const forward = new Vector3(0, 0, -1).applyQuaternion(rig.camera.quaternion);
+  const right = new Vector3().crossVectors(forward, new Vector3(0, 1, 0)).normalize();
+  const up = new Vector3().crossVectors(right, forward).normalize();
+  return { forward, right, up };
+}
+
+const PITCH_LIMIT_RADIANS = (85 * Math.PI) / 180;
+
+describe('the free camera', () => {
+  it('starts from the side view, looking at the aircraft', () => {
+    const state = initialState({ position: vec3(4, 2, -12) });
+    const rig = enterFree(state);
+    expect(rig.camera.position.toArray()).toEqual([...SIDE_VIEW_POSITION]);
+
+    const { forward } = screenAxes(rig);
+    const toAircraft = nedToThree(state.position).sub(rig.camera.position).normalize();
+    expect(forward.dot(toAircraft)).toBeGreaterThan(0.999999);
+  });
+
+  it('yaws about world up, so a level drag keeps the height above the focus', () => {
+    const state = initialState({ position: vec3(0, 2, -10) });
+    const rig = enterFree(state);
+    const focus = nedToThree(state.position);
+    const heightBefore = rig.camera.position.y - focus.y;
+    const before = rig.camera.position.clone();
+    const radiusBefore = rig.camera.position.distanceTo(focus);
+
+    rig.orbitDrag(150, 0);
+    rig.update(state, 0.1);
+
+    expect(rig.camera.position.y - focus.y).toBeCloseTo(heightBefore, 9);
+    expect(rig.camera.position.distanceTo(focus)).toBeCloseTo(radiusBefore, 9);
+    expect(rig.camera.position.distanceTo(before)).toBeGreaterThan(1);
+
+    const { forward } = screenAxes(rig);
+    const toFocus = focus.clone().sub(rig.camera.position).normalize();
+    expect(forward.dot(toFocus)).toBeGreaterThan(0.999999);
+  });
+
+  it('clamps the pitch to 85 degrees at both ends', () => {
+    const state = initialState({ position: vec3(0, 2, -10) });
+    const rig = enterFree(state);
+    const focus = nedToThree(state.position);
+    const radius = rig.camera.position.distanceTo(focus);
+
+    rig.orbitDrag(0, 100000);
+    rig.update(state, 0.1);
+    const overhead = rig.camera.position.clone().sub(focus).normalize();
+    expect(overhead.y).toBeCloseTo(Math.sin(PITCH_LIMIT_RADIANS), 9);
+
+    rig.orbitDrag(0, -200000);
+    rig.update(state, 0.1);
+    const below = rig.camera.position.clone().sub(focus).normalize();
+    expect(below.y).toBeCloseTo(-Math.sin(PITCH_LIMIT_RADIANS), 9);
+
+    // Never through the pole: the orbit keeps its radius at the clamp.
+    expect(rig.camera.position.distanceTo(focus)).toBeCloseTo(radius, 9);
+  });
+
+  it('clamps the wheel to half a metre and two hundred', () => {
+    const state = initialState({ position: vec3(0, 2, -10) });
+    const rig = enterFree(state);
+    const focus = nedToThree(state.position);
+
+    rig.orbitZoom(1000);
+    rig.update(state, 0.1);
+    expect(rig.camera.position.distanceTo(focus)).toBeCloseTo(0.5, 9);
+
+    rig.orbitZoom(-1000);
+    rig.update(state, 0.1);
+    expect(rig.camera.position.distanceTo(focus)).toBeCloseTo(200, 9);
+  });
+
+  it('zooms by a fraction of the distance, not by a fixed number of metres', () => {
+    const state = initialState({ position: vec3(0, 2, -10) });
+    const focus = nedToThree(state.position);
+
+    const rig = enterFree(state);
+    const start = rig.camera.position.distanceTo(focus);
+    rig.orbitZoom(1);
+    rig.update(state, 0.1);
+    const first = rig.camera.position.distanceTo(focus);
+    rig.orbitZoom(1);
+    rig.update(state, 0.1);
+    const second = rig.camera.position.distanceTo(focus);
+
+    // The same notch is the same *ratio* at whatever distance it is used.
+    expect(second / first).toBeCloseTo(first / start, 9);
+
+    const triple = enterFree(state);
+    triple.orbitZoom(3);
+    triple.update(state, 0.1);
+    expect(triple.camera.position.distanceTo(focus) / start).toBeCloseTo(
+      (first / start) ** 3,
+      9,
+    );
+  });
+
+  it('pans the focus in the screen plane and keeps that offset with the aircraft', () => {
+    const state = initialState({ position: vec3(0, 2, -10) });
+    const rig = enterFree(state);
+    const before = rig.camera.position.clone();
+    const { forward, right, up } = screenAxes(rig);
+    const focus = nedToThree(state.position);
+
+    rig.orbitPan(120, 60, 720);
+    rig.update(state, 0.1);
+    const moved = rig.camera.position.clone().sub(before);
+    expect(moved.length()).toBeGreaterThan(0.1);
+    expect(moved.dot(forward)).toBeCloseTo(0, 9); // inside the screen plane
+    expect(moved.dot(right)).toBeLessThan(0); // the model follows the cursor
+    expect(moved.dot(up)).toBeGreaterThan(0); // a downward drag lifts the focus
+
+    // The aircraft is no longer centred: the user panned off it on purpose.
+    const after = screenAxes(rig);
+    const toAircraft = nedToThree(state.position).sub(rig.camera.position).normalize();
+    expect(after.forward.dot(toAircraft)).toBeLessThan(0.9999);
+
+    // The pan offset is rigid with the aircraft: same angles, same distance, and
+    // the whole rig slides by exactly the aircraft's own displacement.
+    const panned = rig.camera.position.clone();
+    const movedState = initialState({ position: vec3(5, 2, -10) });
+    rig.update(movedState, 0.1);
+    const delta = rig.camera.position.clone().sub(panned);
+    expect(delta.x).toBeCloseTo(5, 9);
+    expect(delta.y).toBeCloseTo(0, 9);
+    expect(delta.z).toBeCloseTo(0, 9);
+    // …and the whole rig slid with it: the aircraft keeps the same distance.
+    expect(rig.camera.position.distanceTo(nedToThree(movedState.position))).toBeCloseTo(
+      panned.distanceTo(focus),
+      9,
+    );
+  });
+
+  it('is world referenced: the aircraft\u2019s attitude does not turn the camera', () => {
+    const level = initialState({ position: vec3(0, 2, -10) });
+    const rig = enterFree(level);
+    rig.update(level, 0.1); // the second placement is the one the orbit derives
+    const position = rig.camera.position.clone();
+    const quaternion = rig.camera.quaternion.clone();
+
+    const rolled = initialState({
+      position: vec3(0, 2, -10),
+      attitude: quatFromAxisAngle(vec3(1, 0, 0), 0.7),
+    });
+    rig.update(rolled, 0.1);
+    expect(rig.camera.position.toArray()).toEqual(position.toArray());
+    expect(rig.camera.quaternion.toArray()).toEqual(quaternion.toArray());
+  });
+
+  it('leaves the other views alone when the mouse is used', () => {
+    const state = initialState({ position: vec3(0, 2, -10) });
+    const side = new CameraRig(16 / 9, DIMENSIONS);
+    side.cycle();
+    side.cycle(); // side
+    side.update(state, 0.1);
+    const position = side.camera.position.clone();
+    const quaternion = side.camera.quaternion.clone();
+
+    side.orbitDrag(200, 200);
+    side.orbitZoom(3);
+    side.orbitPan(200, 200, 720);
+    side.update(state, 0.1);
+    expect(side.camera.position.toArray()).toEqual(position.toArray());
+    expect(side.camera.quaternion.toArray()).toEqual(quaternion.toArray());
   });
 });
 

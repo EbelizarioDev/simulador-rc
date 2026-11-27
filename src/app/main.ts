@@ -26,6 +26,13 @@
  * to centre, which is why `input.ts` owns a discrete, spring-loaded stick and the
  * elevator's sign. Key repeats are dropped: the throttle lever's ramp already
  * covers a held key, and counting the browser's repeats as well would double it.
+ *
+ * The mouse belongs to the `free` camera and to nothing else: left-drag orbits,
+ * the wheel changes the distance, right-drag pans the focus. The handlers live
+ * here, beside the keyboard, because `src/render/cameras.ts` is pure arithmetic —
+ * it is handed pixel and notch deltas and never sees an event. The keyboard keeps
+ * flying the aircraft in every view, including this one: the mouse chooses where to
+ * look, never what the model does.
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
@@ -42,6 +49,15 @@ const HUD_PERIOD_MS = 1000 / HUD_RATE_HZ;
 
 /** The most real time one frame may hand the model, seconds. */
 const MAX_FRAME_SECONDS = 0.25;
+
+/** No mouse button is dragging the free camera. */
+const NO_DRAG = -1;
+
+/** A wheel notch's `deltaY` where the browser reports pixels. */
+const WHEEL_NOTCH_PIXELS = 100;
+
+/** One wheel line in pixels, where the browser reports lines instead. */
+const WHEEL_LINE_PIXELS = 33;
 
 /**
  * The host page's half of the viewer: the clock and the frame queue.
@@ -113,6 +129,80 @@ export function startViewer(host: FrameHost): void {
   });
   window.addEventListener('keyup', (event) => {
     pilot.release(event.code);
+  });
+
+  // --- the free camera's mouse ------------------------------------------------
+  // Left button orbits, right button pans, the wheel zooms. Every gesture is
+  // reported as a delta in pixels (the wheel as notches), which is all that
+  // `CameraRig` knows how to take.
+  let dragButton = NO_DRAG;
+  let lastX = 0;
+  let lastY = 0;
+
+  canvas.addEventListener('mousedown', (event) => {
+    if (viewer.cameras.mode !== 'free' || (event.button !== 0 && event.button !== 2)) {
+      return;
+    }
+    dragButton = event.button;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    // No text selection from the left button, no menu from the right.
+    event.preventDefault();
+  });
+
+  canvas.addEventListener('mousemove', (event) => {
+    if (dragButton === NO_DRAG) {
+      return;
+    }
+    if (viewer.cameras.mode !== 'free') {
+      // `C` mid-drag: drop the gesture rather than hand it to another view.
+      dragButton = NO_DRAG;
+      return;
+    }
+    const deltaX = event.clientX - lastX;
+    const deltaY = event.clientY - lastY;
+    lastX = event.clientX;
+    lastY = event.clientY;
+    if (dragButton === 0) {
+      viewer.cameras.orbitDrag(deltaX, deltaY);
+    } else {
+      // The pan scale is derived from the viewport height the camera's aspect uses.
+      viewer.cameras.orbitPan(deltaX, deltaY, window.innerHeight);
+    }
+    event.preventDefault();
+  });
+
+  window.addEventListener('mouseup', (event) => {
+    if (event.button === dragButton) {
+      dragButton = NO_DRAG;
+    }
+  });
+
+  canvas.addEventListener(
+    'wheel',
+    (event) => {
+      if (viewer.cameras.mode !== 'free') {
+        return;
+      }
+      // A flying page must not scroll under the model.
+      event.preventDefault();
+      const pixels =
+        event.deltaMode === event.DOM_DELTA_LINE
+          ? event.deltaY * WHEEL_LINE_PIXELS
+          : event.deltaMode === event.DOM_DELTA_PAGE
+            ? event.deltaY * window.innerHeight
+            : event.deltaY;
+      // The wheel's forward roll comes towards the focus, one notch at a time.
+      viewer.cameras.orbitZoom(-pixels / WHEEL_NOTCH_PIXELS);
+    },
+    // Without this, Chrome treats a wheel listener on a canvas as passive and
+    // `preventDefault` is a no-op.
+    { passive: false },
+  );
+
+  canvas.addEventListener('contextmenu', (event) => {
+    // The right button is the pan gesture; the menu would steal the drag.
+    event.preventDefault();
   });
 
   const clock = new FixedStepClock();

@@ -154,8 +154,19 @@ describe('the HUD', () => {
   it('names the camera view and the wind state', () => {
     expect(row(hudRows(parked(), 'cockpit'), 'Camera').value).toContain('cockpit');
     expect(row(hudRows(parked(), 'side'), 'Camera').value).toContain('side');
+    expect(row(hudRows(parked(), 'chase'), 'Camera').value).toContain('chase');
     expect(row(hudRows(parked(STILL_AIR), 'chase'), 'Wind').value).toContain('off');
     expect(row(hudRows(parked(windyAir()), 'chase'), 'Wind').value).toContain('on');
+  });
+
+  it('labels the free view, with the mouse it is driven by', () => {
+    const free = row(hudRows(parked(), 'free'), 'Camera');
+    expect(free.value).toContain('free');
+    expect(free.value).toContain('left-drag');
+    expect(free.value).toContain('wheel');
+    expect(free.value).toContain('right-drag');
+    // The cycle hint lists the four views in the order `C` walks them.
+    expect(free.value).toContain('chase \u00b7 cockpit \u00b7 side \u00b7 free');
   });
 
   it('prints a compass heading and a signed vertical speed', () => {

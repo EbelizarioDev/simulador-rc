@@ -151,12 +151,22 @@ export function hudRows(readings: Readings, camera: CameraMode): readonly HudRow
         ? `on   ${fixed(readings.windSpeed, 1)} m/s now`
         : 'off',
   });
-  rows.push({
-    label: 'Camera',
-    value: `${camera}   [C: chase \u00b7 cockpit \u00b7 side]`,
-  });
+  rows.push({ label: 'Camera', value: cameraState(camera) });
 
   return rows;
+}
+
+/**
+ * How the view reads: the mode, the cycle, and — in `free`, the only view with a
+ * mouse — the three gestures that drive it. The gestures are named here and not
+ * only in the page's legend because a camera the user has to guess at is a camera
+ * they will not use.
+ */
+function cameraState(camera: CameraMode): string {
+  const cycle = '[C: chase \u00b7 cockpit \u00b7 side \u00b7 free]';
+  return camera === 'free'
+    ? `${camera}   left-drag orbits \u00b7 wheel zooms \u00b7 right-drag pans   ${cycle}`
+    : `${camera}   ${cycle}`;
 }
 
 /** The DOM half: one text line per row, rebuilt only when the frame updates. */

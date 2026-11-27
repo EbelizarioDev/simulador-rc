@@ -63,7 +63,7 @@ flat rotation: see `docs/calibration/ranger-v2-1220.md` §7.8) is what you will 
 | `B` | brakes on / off (ramps to the full pedal) |
 | `G` | wind and seeded gusts on / off |
 | `R` | reset to the strip, at rest, sticks centred |
-| `C` | cycle the camera: chase, cockpit, side |
+| `C` | cycle the camera: chase, cockpit, side, free |
 
 The three sticks are **digital and spring-loaded** on a keyboard: a key puts its channel at full
 deflection and letting go springs it back to centre, the way a transmitter stick does, because a key
@@ -73,6 +73,15 @@ back and the nose goes up. The throttle is a lever and not a stick — `W`/`S` m
 press and it ramps while a key is held, and it stays where you leave it — and `B` ramps the brake to
 the pedal. A gamepad, when there is one, will hand over an absolute stick position that the keys
 never overwrite (see the note in `src/app/input.ts`).
+
+The four views are `chase` (behind and above the model), `cockpit` (at the pilot's eye, banking
+with it), `side` (a fixed point beside the strip that turns to keep the model in frame — the one to
+judge a flare from) and `free`, an orbit rig you drive yourself: **left-drag** orbits the aircraft
+around a focus point, the **wheel** changes the distance between 0.5 m and 200 m, and
+**right-drag** slides the focus point so you can look at the model off-centre. `free` is fixed to
+the world, not to the airframe, so a banked aircraft stays banked in frame, and the focus follows
+the model as you fly it on the keyboard. The first time you select it, it opens from the `side`
+view, so the switch is not a jump to somewhere meaningless.
 
 The HUD shows airspeed
 both in m/s and as a multiple of the **derived** 1 g stall speed, height of the lowest wheel above
