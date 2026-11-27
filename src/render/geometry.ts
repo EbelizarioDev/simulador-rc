@@ -33,6 +33,15 @@
  * model. Shape and proportion carry that reading; the repository is text-only, so
  * there is no image anywhere and the livery is flat colour.
  *
+ * **The visible wing is smaller than the wing that flies — on purpose, for now.** The
+ * builder's plan (`Reference/Hostettler_Cessna_150_merged.pdf`) reads the chord as 0.153 of the
+ * span, so the drawn panel carries 0.187 m and 0.228 m². `geometry.wingArea` is a published fact
+ * (0.254 m²) and the lift model, the stall speed and every measured band read it, so the two are
+ * 10.3 % apart: the mesh is the smaller wing. That divergence is the owner's ruling for visual
+ * fidelity ("lo que yo quiero es que se parezca lo más posible") and his open decision to close or
+ * not — `WING_CHORD_TO_SPAN` carries the flag, the tests assert it, and L25 of
+ * `odd/tasks/airframe-fidelity.md` states it beside the alternative.
+ *
  * **The one inconsistency the data file has, measured here.** The published
  * overall length is 0.947 m and the published wing chord is 0.208 m, so the wing's
  * leading edge sits 0.055 m ahead of the CG, and the tail group puts the tailplane's
@@ -113,7 +122,14 @@ export const WING_DIHEDRAL_RAD = 0;
  */
 export const TIP_CORNER_TO_TIP_CHORD = 0.09;
 
-/** Wing section thickness over the mean chord: an EPO trainer is about a tenth. */
+/**
+ * Wing section thickness over the mean chord: an EPO trainer is about a tenth.
+ *
+ * The mean chord it reads is the **published** `area / span` (0.2082 m), not the visible panel's
+ * 0.1867 m, so the drawn section is 11 % of its own chord rather than 10 %. Kept on the published
+ * chord deliberately: the area and the span are the facts, and re-basing the thickness is a visual
+ * knob nobody asked to turn. The chord itself is the plan's — see `WING_CHORD_TO_SPAN`.
+ */
 export const WING_THICKNESS_TO_CHORD = 0.1;
 
 /** Tailplane section thickness over its mean chord. */
@@ -123,16 +139,46 @@ export const TAILPLANE_THICKNESS_TO_CHORD = 0.08;
 export const FIN_THICKNESS_TO_CHORD = 0.06;
 
 /**
- * Fuselage width as a fraction of the propeller diameter (the motor box).
+ * Fuselage width as a fraction of the **published wingspan**, measured off the builder's plan.
  *
- * `Morro.jpg` and `Tres cuartos lateral.jpg` show a cabin nearly as wide as it is
- * deep; slice 2's 0.35 made a narrow tube. The data publishes a length and a wing,
- * not a width, so this is a declared ratio of the published propeller diameter.
+ * This is the first of the three proportions the owner ruled on: "A ver aplica las tres entonces,
+ * lo que yo quiero es que se parezca lo más posible". `Reference/Hostettler_Cessna_150_merged.pdf`
+ * draws its plan view at width/length = 0.154 against its own title block's span/length of
+ * 120"/86.7" = 1.384, so the hull is **0.111 of the span** — 0.135 m on the published 1.22 m span.
+ * The ratio it replaces (0.42 of the published propeller diameter) gave 0.107 m, so the hull is
+ * 26.9 % wider, not the 17 % his message estimated: the metres he quoted win over the percentage.
+ *
+ * Still a declared ratio *of* a published dimension and never a typed metre: move the wingspan in
+ * the data file and the hull follows.
  */
-export const FUSELAGE_WIDTH_TO_PROP_DIAMETER = 0.42;
+export const FUSELAGE_WIDTH_TO_WINGSPAN = 0.111;
 
-/** Fuselage height as a fraction of the mean wing chord. */
-export const FUSELAGE_HEIGHT_TO_WING_CHORD = 0.55;
+/**
+ * Fuselage (cabin) depth as a fraction of the **published wingspan**: the plan's second proportion.
+ *
+ * The plan's side view reads depth/length = 0.140, i.e. **0.101 of the span** → 0.123 m on the
+ * Ranger against the 0.1145 m the published mean chord × 0.55 gave (7.6 % deeper). The cabin's
+ * section and the greenhouse above it both read this depth, so both grew with it.
+ */
+export const FUSELAGE_HEIGHT_TO_WINGSPAN = 0.101;
+
+/**
+ * The visible wing's chord as a fraction of the **published wingspan**: the plan's third proportion.
+ *
+ * The plan's title block gives 2208 sq.in. over 120", i.e. chord/span = **0.153** → **0.187 m** on
+ * the Ranger, against the 0.2082 m the published area and span give. The owner ruled for the plan:
+ * "lo que yo quiero es que se parezca lo más posible". The whole panel takes this one chord, because
+ * his rectangle is not the plan's outboard taper.
+ *
+ * ⚠ **THE VISIBLE WING IS NOW SMALLER THAN THE WING THAT FLIES.** `geometry.wingArea` (0.254 m²)
+ * stays as published — the lift model, `clMax`, the stall speed and every measured band read it —
+ * while the drawn panel carries 1.22 × 0.1867 = **0.228 m²**, 10.3 % less. That divergence is
+ * accepted *for now*, for visual fidelity, and it is written down here, in `airframeDimensions`,
+ * in the tests that assert it and in `odd/tasks/airframe-fidelity.md` (L25). The alternative —
+ * re-deriving `wingArea` from the visible chord — moves the lift model, the stall speed and the
+ * measured bands, and is the owner's separate decision, not a rendering one.
+ */
+export const WING_CHORD_TO_SPAN = 0.153;
 
 /**
  * Fin height as a fraction of the tailplane span.
@@ -203,7 +249,7 @@ export const CANOPY_REAR_TO_LENGTH = 0.48;
  * Which cabin/wing layout the model builds.
  *
  * **Two station tables, one switch.** `'spoken'` is what the owner described in words over several
- * rounds — the front ramp from 0.25 L, the flat roof exactly one wing chord from 0.2918 L to 0.5116 L,
+ * rounds — the front ramp from 0.25 L, the flat roof exactly one wing chord from 0.2918 L to 0.4889 L,
  * the rear ramp ending at 0.6040 L, and the wing's leading edge on the front ramp's top. `'reference'`
  * is what the factory lateral reference measures (`/tmp/avifconvert/ranger-lateral-2.png`, 800×800,
  * spinner at x≈15 px and tail tip at x≈770 px: the front ramp 0.25, its top 0.30, the roof 0.30–0.41,
@@ -227,11 +273,13 @@ export const CABIN_LAYOUT: CabinLayout = 'reference';
  * installed wing overhangs the cabin's rear under `'reference'` and cannot under `'spoken'`: a roof
  * that is exactly one chord long has its rear edge on the wing's trailing edge, so the spoken table's
  * rear ramp necessarily descends *aft* of the wing. The reference roof is 0.11 L (0.104 m) against the
- * 0.2082 m chord and its rear ramp is the gentler of the two runs, so the wing's trailing edge lands
- * 0.019 m — 9 % of the chord — aft of the cabin's rear: "tiene que quedar un poco 'volada' de la
- * rampa trasera … una pequeña parte del ala quede volando sobre la rampa trasera". The cabin is the
- * smaller of the two — smaller than the wing's chord, which is what makes that overhang appear — while
- * its roof stays the longest of its three parts.
+ * plan's 0.187 m chord and its rear ramp is the gentler of the two runs. With the published 0.2082 m
+ * chord the wing's trailing edge landed 0.019 m — 9 % of the chord — aft of the cabin's rear ("tiene
+ * que quedar un poco 'volada' de la rampa trasera … una pequeña parte del ala quede volando sobre la
+ * rampa trasera"); the narrower chord brought the trailing edge forward, so the 0.50 L ramp now
+ * overshoots it by 0.0027 m and that sliver is gone — reported, not tuned, because the stations are
+ * the owner's and the chord is his later ruling (L25). The cabin is still the smaller of the two, and
+ * its roof still the longest of its three parts.
  */
 export const CABIN_LAYOUTS: Record<
   CabinLayout,
@@ -246,7 +294,7 @@ export const CABIN_LAYOUTS: Record<
 > = {
   // The factory lateral reference, measured off the PNG, with the wing's leading edge moved onto the
   // roof's front station as the owner asked: the roof 0.30–0.41 (0.104 m, still the longest part),
-  // the gentler rear ramp 0.41–0.50 ending 0.019 m ahead of the wing's trailing edge.
+  // the gentler rear ramp 0.41–0.50 ending level with the wing's trailing edge to within 3 mm.
   reference: {
     frontRamp: 0.25,
     roofFront: 0.3,
@@ -255,11 +303,14 @@ export const CABIN_LAYOUTS: Record<
     wingLeadingEdge: 0.3,
     roofIsChord: false,
   },
-  // The owner's spoken instructions, unchanged.
+  // The owner's spoken instructions, unchanged but for the one station the shorter chord moves: the
+  // roof is one chord *by rule*, so its rear is 0.2918 + 0.1867/0.947 = 0.4889 L where it recorded
+  // 0.5116 L against the published 0.2082 m chord. The rule is what the table records, and the chord
+  // is now the plan's (L25).
   spoken: {
     frontRamp: 0.25,
     roofFront: 0.2918,
-    roofRear: 0.5116,
+    roofRear: 0.4889,
     rearRamp: 0.604,
     wingLeadingEdge: 0.2918,
     roofIsChord: true,
@@ -484,22 +535,22 @@ export const LIVERY = {
 } as const;
 
 /**
- * Points a fuselage section's ring is sampled with: three per flat run and three per
- * corner radius, which is what makes the slab sides *flat* — the samples lie on a
- * straight line, so no amount of sampling can round them off.
+ * Points a fuselage section's ring is sampled with: twenty-three, three on each flat run
+ * and two on each arc. The three on the slab side are what makes it *flat* — they lie on a
+ * straight line, so no amount of sampling can round it off.
  */
-export const FUSELAGE_SECTION_SAMPLES = 24;
+export const FUSELAGE_SECTION_SAMPLES = 23;
 
 /** The right slab's top, middle and bottom in `fuselageRingPoints`'s order. */
 export const SECTION_RIGHT_SLAB_TOP = 5;
 export const SECTION_RIGHT_SLAB_MIDDLE = 6;
 export const SECTION_RIGHT_SLAB_BOTTOM = 7;
 
-/** The roof's right half and its centre. */
+/** The crown's apex and its right-hand end. */
 export const SECTION_ROOF_CENTRE = 0;
 export const SECTION_ROOF_RIGHT = 2;
 
-/** The belly's centre. */
+/** The belly's keel. */
 export const SECTION_BELLY_CENTRE = 11;
 
 /** The factor a painted band stands off the skin by, so it cannot z-fight. */
@@ -680,15 +731,33 @@ export interface AirframeDimensions {
 }
 
 /**
- * One station of the fuselage's family of **rounded rectangles**, in fractions.
+ * One station of the fuselage's section family, in fractions.
  *
  * This is the correction the owner's last message demands: "El fuselaje no es la
  * forma de un misil, el fuselaje debe de ser acorde al real". A foam trainer's hull
- * is not a tube of circles shrinking to a point — it is a shallow box with slab
- * sides, a flat belly under the cabin, a blunt cowl face and a tail cone that steps
- * down in section while keeping its flat sides. Each entry is the half width, the top
- * and bottom lines and the corner radius, in fractions of the published width and
- * height, so the whole family still scales with the data file.
+ * is not a tube of circles shrinking to a point — it is a box with **slab sides**, a
+ * flat belly under the cabin, a blunt cowl face and a tail cone that steps down in
+ * section while keeping its flat sides.
+ *
+ * The four corners are **not one radius**, and that is the correction the builder's
+ * plan (`Reference/Hostettler_Cessna_150_merged.pdf`, the Cessna 150/152 "AeroBrat",
+ * formers F1–F10) settles. Measured off the plan's own half-sections, about the
+ * centreline the sheet draws at the right of each former, every section is:
+ *
+ * - a **rounded crown**: a shoulder radius of **0.69–0.94 of the half width** (mean
+ *   0.80), leaving a flat run at the top of only 0.06–0.31 of the half width;
+ * - a **near-vertical slab side** over 20–35 % of the depth, which is where the navy
+ *   stripe and the door posts are painted;
+ * - a **wide belly radius** of 0.69–0.94 of the half width, so the belly's flat run is
+ *   short and the section turns under instead of being a box with clipped corners;
+ * - a depth of **1.68–2.03 half widths** (the cabin formers F2/F2A: 1.82 and 1.80).
+ *
+ * The silhouette before this table was one `corner` of 0.35 of the half width on all
+ * four corners, a flat crown run of 0.65 and a flat side of 66 % of the depth — the
+ * "rounded rectangle of constant corner radius" the plan contradicts. `shoulder` is
+ * the crown's radius and `corner` the belly's, both measured *against the section's own
+ * half width* the way the plan measures them, so a section that narrows toward the tail
+ * keeps the family's shape and the family still scales with the data file.
  */
 interface FuselageStation {
   /** Fraction of the published length from the spinner tip. */
@@ -699,46 +768,85 @@ interface FuselageStation {
   readonly top: number;
   /** Bottom line, over the fuselage's half height: negative is down. */
   readonly bottom: number;
-  /** Corner radius, over the fuselage's half width: a modest, nearly constant share. */
+  /** The crown's (shoulder) radius, over the section's own half width. */
+  readonly shoulder: number;
+  /** The belly's radius, over the section's own half width. */
   readonly corner: number;
 }
 
 /**
- * The station table, read off the photographs.
+ * The station table: the proportions off the photographs, the section family off the plan.
  *
  * The shapes it encodes, station by station: a small ring at the spinner's base
  * (0.067), the **cowl's blunt forward face** one step out (0.072 — the face the
  * spinner sits in the middle of, `Morro.jpg`), a cowl that is nearly full width by
  * 0.12, the cabin at its full section from 0.36 to 0.62 with the **belly flat**, then
  * a tail cone that rises off the belly while the top line gives up much less (0.72 to
- * 1.0), ending as a small rounded rectangle at the fin instead of a point.
+ * 1.0), ending as a small rounded section at the fin instead of a point.
+ *
+ * The `shoulder` and `corner` columns are the plan's measurements, station by station:
+ * the cabin is F2A/F2 (0.69–0.80 / 0.82–0.94), the shoulder *grows* toward the tail as the
+ * aft formers do (D: 0.88/0.69, E: 0.94/0.88, F: 0.94/0.94) — a tail cone that is almost
+ * round in section while the cabin keeps the widest slab — and the cowl's face (0.62/0.80)
+ * is the plan's F1 (0.75/0.93) drawn a little tighter, because it is the face the spinner
+ * sits in and the blunt step has to stay a step.
  */
 const FUSELAGE_STATIONS: readonly FuselageStation[] = [
-  { t: 0.0, halfWidth: 0.02, top: 0.02, bottom: -0.02, corner: 0.01 },
-  { t: 0.02, halfWidth: 0.2, top: 0.16, bottom: -0.16, corner: 0.09 },
-  { t: 0.067, halfWidth: 0.3, top: 0.26, bottom: -0.26, corner: 0.12 },
-  // The cowl's forward face: one step out from the spinner's base, and blunt.
-  { t: 0.072, halfWidth: 0.88, top: 0.76, bottom: -0.76, corner: 0.3 },
-  { t: 0.12, halfWidth: 0.95, top: 0.86, bottom: -0.86, corner: 0.34 },
-  { t: 0.18, halfWidth: 0.99, top: 0.92, bottom: -0.92, corner: 0.35 },
-  { t: 0.26, halfWidth: 1.0, top: 0.94, bottom: -0.96, corner: 0.35 },
-  // The deck: the fuselage's top line under the cabin, where the greenhouse sits.
-  { t: 0.36, halfWidth: 1.0, top: 0.9, bottom: -1.0, corner: 0.35 },
-  { t: 0.5, halfWidth: 1.0, top: 0.9, bottom: -1.0, corner: 0.35 },
-  { t: 0.62, halfWidth: 1.0, top: 0.9, bottom: -0.99, corner: 0.35 },
-  { t: 0.72, halfWidth: 0.97, top: 0.93, bottom: -0.9, corner: 0.34 },
-  { t: 0.8, halfWidth: 0.88, top: 0.95, bottom: -0.76, corner: 0.31 },
-  { t: 0.88, halfWidth: 0.7, top: 0.88, bottom: -0.56, corner: 0.27 },
-  { t: 0.95, halfWidth: 0.44, top: 0.76, bottom: -0.36, corner: 0.19 },
-  { t: 1.0, halfWidth: 0.26, top: 0.66, bottom: -0.24, corner: 0.13 },
+  { t: 0.0, halfWidth: 0.02, top: 0.02, bottom: -0.02, shoulder: 0.35, corner: 0.35 },
+  { t: 0.02, halfWidth: 0.2, top: 0.16, bottom: -0.16, shoulder: 0.45, corner: 0.45 },
+  { t: 0.067, halfWidth: 0.3, top: 0.26, bottom: -0.26, shoulder: 0.5, corner: 0.5 },
+  // The cowl's forward face: one step out from the spinner's base, and blunt. The plan's F1.
+  { t: 0.072, halfWidth: 0.88, top: 0.76, bottom: -0.76, shoulder: 0.62, corner: 0.8 },
+  { t: 0.12, halfWidth: 0.95, top: 0.86, bottom: -0.86, shoulder: 0.68, corner: 0.82 },
+  { t: 0.18, halfWidth: 0.99, top: 0.92, bottom: -0.92, shoulder: 0.71, corner: 0.84 },
+  { t: 0.26, halfWidth: 1.0, top: 0.94, bottom: -0.96, shoulder: 0.73, corner: 0.86 },
+  // The deck: the fuselage's top line under the cabin, where the greenhouse sits. F2/F2A.
+  { t: 0.36, halfWidth: 1.0, top: 0.9, bottom: -1.0, shoulder: 0.75, corner: 0.84 },
+  { t: 0.5, halfWidth: 1.0, top: 0.9, bottom: -1.0, shoulder: 0.75, corner: 0.8 },
+  { t: 0.62, halfWidth: 1.0, top: 0.9, bottom: -0.99, shoulder: 0.76, corner: 0.78 },
+  { t: 0.72, halfWidth: 0.97, top: 0.93, bottom: -0.9, shoulder: 0.8, corner: 0.74 },
+  { t: 0.8, halfWidth: 0.88, top: 0.95, bottom: -0.76, shoulder: 0.84, corner: 0.71 },
+  { t: 0.88, halfWidth: 0.7, top: 0.88, bottom: -0.56, shoulder: 0.88, corner: 0.7 },
+  { t: 0.95, halfWidth: 0.44, top: 0.76, bottom: -0.36, shoulder: 0.92, corner: 0.76 },
+  { t: 1.0, halfWidth: 0.26, top: 0.66, bottom: -0.24, shoulder: 0.94, corner: 0.84 },
 ];
 
-/** A fuselage section in metres: the rounded rectangle at one station. */
+/** A fuselage section in metres: the plan's rounded-top family at one station. */
 export interface FuselageSection {
   readonly halfWidth: number;
   readonly top: number;
   readonly bottom: number;
+  /** The crown's radius: the shoulder that rolls the top over into the slab side. */
+  readonly shoulder: number;
+  /** The belly's radius: the turn under, wider than a clipped corner. */
   readonly corner: number;
+}
+
+/**
+ * The section's two corner radii in metres, clamped so it cannot self-intersect.
+ *
+ * The ring, the clearance function and the tests all read the radii through here, so
+ * the shape a part is seated on and the shape the ring is drawn with are the same
+ * shape — a shoulder or belly larger than the half width or than the depth's share
+ * would fold the outline back on itself, and the clamp is where that is prevented
+ * rather than where two builders could disagree.
+ */
+export function fuselageSectionRadii(section: FuselageSection): {
+  readonly shoulder: number;
+  readonly belly: number;
+} {
+  const depth = section.top - section.bottom;
+  let shoulder = Math.min(Math.max(section.shoulder, 0), section.halfWidth * 0.98, depth * 0.9);
+  let belly = Math.min(Math.max(section.corner, 0), section.halfWidth * 0.98, depth * 0.9);
+  // A flat side is part of the family: keep at least a fiftieth of the depth between the
+  // two arcs, shrinking both radii in proportion when the station is too short for them.
+  const keepFlat = depth * 0.02;
+  if (shoulder + belly > depth - keepFlat) {
+    const scale = Math.max(0, depth - keepFlat) / (shoulder + belly);
+    shoulder *= scale;
+    belly *= scale;
+  }
+  return { shoulder, belly };
 }
 
 /** The station table's entry at a fraction of the length, interpolated. */
@@ -755,6 +863,7 @@ function stationAt(t: number): FuselageStation {
         halfWidth: current.halfWidth + (next.halfWidth - current.halfWidth) * blend,
         top: current.top + (next.top - current.top) * blend,
         bottom: current.bottom + (next.bottom - current.bottom) * blend,
+        shoulder: current.shoulder + (next.shoulder - current.shoulder) * blend,
         corner: current.corner + (next.corner - current.corner) * blend,
       };
     }
@@ -781,61 +890,69 @@ export interface FuselageFrame {
 /** The fuselage's section at a fraction of the length from the spinner. */
 export function fuselageShapeAt(frame: FuselageFrame, t: number): FuselageSection {
   const station = stationAt(t);
+  // The plan measures every corner *against the section's own half width*, so the two radii
+  // are that share of the local width: a section that narrows toward the tail keeps the same
+  // family shape instead of growing a radius wider than itself.
+  const halfWidth = (frame.fuselageWidth / 2) * station.halfWidth;
   return {
-    halfWidth: (frame.fuselageWidth / 2) * station.halfWidth,
+    halfWidth,
     top: (frame.fuselageHeight / 2) * station.top,
     bottom: (frame.fuselageHeight / 2) * station.bottom,
-    corner: (frame.fuselageWidth / 2) * station.corner,
+    shoulder: halfWidth * station.shoulder,
+    corner: halfWidth * station.corner,
   };
 }
 
 /**
- * A section's ring, as a rounded rectangle with **flat** runs between the corners.
+ * A section's ring: a **rounded crown over slab sides over a wide belly**.
  *
- * Twenty-two points, built as **half the outline and its mirror image**, so the ring
- * is symmetric in z to the last bit: the right half is emitted from the roof's centre
- * round to the belly's centre, and the left half is that half mirrored and reversed.
+ * Twenty-three points, built as **half the outline and its mirror image**, so the ring
+ * is symmetric in z to the last bit: the right half is emitted from the crown's apex
+ * round to the belly's keel, and the left half is that half mirrored and reversed.
  * The order is fixed, and every band in this file addresses the ring through it:
  *
- * - 0 the roof's centre, 1-2 the roof's right half,
- * - 3-4 the top-right corner, 5-6-7 the right slab (top, middle, bottom),
- * - 8-9 the bottom-right corner, 10 the belly's right end, 11 the belly's centre,
- * - 12 the belly's left end, 13-14 the bottom-left corner, 15-16-17 the left slab,
- * - 18-19 the top-left corner, 20-21 the roof's left half.
+ * - 0 the crown's apex, 1-2 the crown's flat run to its right end,
+ * - 3-4 the top-right shoulder (the big radius), 5-6-7 the right slab (top, middle, bottom),
+ * - 8-9 the bottom-right belly arc, 10 the belly's right end, 11 the belly's keel,
+ * - 12 the belly's left end, 13-14 the bottom-left belly arc, 15-16-17 the left slab,
+ * - 18-19 the top-left shoulder, 20-21 the crown's left run.
  *
- * Three samples on each flat run and two on each corner radius: a slab side is a
- * straight vertical run, and no amount of sampling can round it off.
+ * Three samples on each flat run and two on each arc: a slab side is a straight
+ * vertical run, and no amount of sampling can round it off. The crown's flat run is
+ * `halfWidth - shoulder` and the belly's is `halfWidth - belly`, which is what makes
+ * the family the plan's: a short flat at the top, a big radius over the shoulder, a
+ * near-vertical side, a short flat under the belly and a wide turn under it.
  */
 export function fuselageRingPoints(section: FuselageSection): { y: number; z: number }[] {
   const { top, bottom } = section;
   const halfWidth = section.halfWidth;
-  const cornerRadius = Math.min(section.corner, halfWidth * 0.9, ((top - bottom) * 0.9) / 2);
-  const slabTop = top - cornerRadius;
-  const slabBottom = bottom + cornerRadius;
-  const roofFlat = halfWidth - cornerRadius;
-  const bellyFlat = halfWidth - cornerRadius;
+  const { shoulder, belly } = fuselageSectionRadii(section);
+  const slabTop = top - shoulder;
+  const slabBottom = bottom + belly;
+  const roofFlat = halfWidth - shoulder;
+  const bellyFlat = halfWidth - belly;
 
   const right: { y: number; z: number }[] = [];
   const push = (y: number, z: number): void => {
     right.push({ y, z });
   };
-  // 0-2: the roof, from its centre out to its right-hand end.
+  // 0-2: the crown, from its apex out to its right-hand end.
   push(top, 0);
   push(top, roofFlat / 2);
   push(top, roofFlat);
-  // 3-4: the top-right corner, 60 and 30 degrees.
+  // 3-4: the top-right shoulder, 60 and 30 degrees.
   for (const degrees of [60, 30]) {
     const angle = (degrees * Math.PI) / 180;
-    push(slabTop + cornerRadius * Math.sin(angle), halfWidth - cornerRadius + cornerRadius * Math.cos(angle));
+    push(slabTop + shoulder * Math.sin(angle), halfWidth - shoulder + shoulder * Math.cos(angle));
   }
   // 5-7: the right slab, top to bottom.
   push(slabTop, halfWidth);
   push((slabTop + slabBottom) / 2, halfWidth);
   push(slabBottom, halfWidth);
-  // 8-9: the bottom-right corner, -30 and -60 degrees.
+  // 8-9: the bottom-right belly arc, -30 and -60 degrees.
   for (const degrees of [-30, -60]) {
     const angle = (degrees * Math.PI) / 180;
-    push(slabBottom + cornerRadius * Math.sin(angle), halfWidth - cornerRadius + cornerRadius * Math.cos(angle));
+    push(slabBottom + belly * Math.sin(angle), halfWidth - belly + belly * Math.cos(angle));
   }
   // 10-11: the belly, its right-hand end and its centre.
   push(bottom, bellyFlat);
@@ -872,14 +989,23 @@ export function fuselageClearance(
   point: { x: number; y: number; z: number },
 ): number {
   const section = fuselageShapeAt(frame, (frame.noseX - point.x) / frame.length);
-  const centreY = (section.top + section.bottom) / 2;
-  const halfHeight = (section.top - section.bottom) / 2;
-  const cornerRadius = Math.min(section.corner, section.halfWidth * 0.9, halfHeight * 0.9);
-  const dy = Math.abs(point.y - centreY) - (halfHeight - cornerRadius);
-  const dz = Math.abs(point.z) - (section.halfWidth - cornerRadius);
-  const outside = Math.hypot(Math.max(dy, 0), Math.max(dz, 0));
-  const inside = Math.min(Math.max(dy, dz), 0);
-  return outside + inside - cornerRadius;
+  const { shoulder, belly } = fuselageSectionRadii(section);
+  const slabTop = section.top - shoulder;
+  const slabBottom = section.bottom + belly;
+  const slab = Math.abs(point.z) - section.halfWidth;
+  if (point.y > slabTop) {
+    // The crown's shoulder: the arc's centre sits a shoulder radius below the top and a
+    // shoulder radius inboard of the flat side.
+    const dy = point.y - slabTop;
+    const dz = Math.abs(point.z) - (section.halfWidth - shoulder);
+    return Math.hypot(Math.max(dy, 0), Math.max(dz, 0)) + Math.min(Math.max(dy, dz), 0) - shoulder;
+  }
+  if (point.y < slabBottom) {
+    const dy = slabBottom - point.y;
+    const dz = Math.abs(point.z) - (section.halfWidth - belly);
+    return Math.hypot(Math.max(dy, 0), Math.max(dz, 0)) + Math.min(Math.max(dy, dz), 0) - belly;
+  }
+  return slab;
 }
 
 /** A section's ring point, pushed out or pulled in from the section's centre. */
@@ -947,12 +1073,23 @@ function panelRoundStart(panel: PanelDimensions): number {
  */
 export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   const { geometry, gear, prop, mass, control, derivatives } = aircraft;
+  // The published mean chord — `area / span` — is what the section's **thickness** still reads (see
+  // `WING_THICKNESS_TO_CHORD`). It is no longer the chord the panel is drawn with.
   const chord = meanChord(aircraft);
 
-  const fuselageWidth = prop.diameter * FUSELAGE_WIDTH_TO_PROP_DIAMETER;
-  const fuselageHeight = chord * FUSELAGE_HEIGHT_TO_WING_CHORD;
+  // The three proportions the owner ruled on, each a share of the **published wingspan** so a span
+  // moved in the data file still moves the hull and the wing with it: the builder's plan reads the
+  // hull's width as 0.111 of the span, its depth as 0.101, and the wing's chord as 0.153.
+  const fuselageWidth = geometry.wingspan * FUSELAGE_WIDTH_TO_WINGSPAN;
+  const fuselageHeight = geometry.wingspan * FUSELAGE_HEIGHT_TO_WINGSPAN;
 
-  const wingRootChord = (2 * chord) / (1 + WING_TAPER_RATIO);
+  // ⚠ The visible panel takes the plan's chord (`WING_CHORD_TO_SPAN`), so `wing.area` below is the
+  // area the mesh draws — 0.228 m² — and **not** the published `wingArea` (0.254 m²) the lift model
+  // reads. That 10.3 % divergence is accepted for visual fidelity; re-deriving `wingArea` from this
+  // chord would move the lift model, the stall speed and every measured band, and is the owner's
+  // separate decision. Nothing here reads back into the physics.
+  const visibleChord = geometry.wingspan * WING_CHORD_TO_SPAN;
+  const wingRootChord = (2 * visibleChord) / (1 + WING_TAPER_RATIO);
   const wingTipChord = wingRootChord * WING_TAPER_RATIO;
   const wingThickness = chord * WING_THICKNESS_TO_CHORD;
   const propellerRadius = prop.diameter / 2;
@@ -966,8 +1103,11 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   // The layout in use: the wing's leading edge at its own fraction, and the cabin's stations round it.
   const layout = CABIN_LAYOUTS[CABIN_LAYOUT];
   const noseX = wingLeadingEdgeX + layout.wingLeadingEdge * geometry.overallLength;
+  // The spoken table's roof is one **visible** chord — the plan's 0.1867 m, not the published
+  // 0.2082 m `chord` above — because the roof has to match the panel drawn over it: with the
+  // narrower wing the spoken roof is 21 mm shorter, and it stays exactly one chord.
   const roofLength = layout.roofIsChord
-    ? chord
+    ? visibleChord
     : (layout.roofRear - layout.roofFront) * geometry.overallLength;
   const tailX = noseX - geometry.overallLength;
   // The propeller disc sits one spinner cone behind the spinner's tip.
@@ -984,10 +1124,12 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     (noseX - cabinStationX) / geometry.overallLength,
   );
   const cabinHeight = fuselageHeight * CABIN_RISE_TO_FUSELAGE_DEPTH;
-  // The cabin's wall is the fuselage's wall: the same half width and the same corner
-  // family, a millimetre inboard so the two surfaces cannot z-fight.
+  // The cabin's wall is the fuselage's wall: the same half width, a millimetre inboard so the
+  // two surfaces cannot z-fight. Its corners are the greenhouse's own — a rounded rectangle of
+  // `CABIN_CORNER_TO_HALF_WIDTH`, the family it always had — and not the hull's new shoulder and
+  // belly radii, which belong to the fuselage the cabin stands on.
   const cabinHalfWidth = deckSection.halfWidth * CABIN_WIDTH_TO_FUSELAGE_WIDTH;
-  const cabinCorner = deckSection.corner;
+  const cabinCorner = cabinHalfWidth * CABIN_CORNER_TO_HALF_WIDTH;
   const frontX = cabinFrontX;
   const rearX = cabinRearX;
   const roofFrontX = noseX - layout.roofFront * geometry.overallLength;
@@ -1028,6 +1170,8 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     span: geometry.wingspan,
     rootChord: wingRootChord,
     tipChord: wingTipChord,
+    // The area the panel actually draws (0.228 m²). The published `wingArea` stays published and is
+    // what the lift model reads: see `WING_CHORD_TO_SPAN` for the accepted divergence.
     area: (geometry.wingspan * (wingRootChord + wingTipChord)) / 2,
     thickness: wingThickness,
     leadingEdgeX: wingLeadingEdgeX,
@@ -1937,7 +2081,16 @@ export function fuselageGeometry(dimensions: AirframeDimensions): BufferGeometry
  */
 /** One greenhouse section: a rounded rectangle from the deck up to a local top. */
 function cabinSectionAt(cabin: CabinDimensions, top: number): FuselageSection {
-  return { halfWidth: cabin.halfWidth, top, bottom: cabin.deckY, corner: cabin.corner };
+  // The greenhouse is the cabin's own rounded rectangle: one radius at both the roof and the
+  // deck, which is what keeps its flat roof and its flat-topped roof band. The hull's shoulder
+  // and belly radii are the *fuselage's* family and would round the cabin's roof away.
+  return {
+    halfWidth: cabin.halfWidth,
+    top,
+    bottom: cabin.deckY,
+    shoulder: cabin.corner,
+    corner: cabin.corner,
+  };
 }
 
 /**
@@ -2148,10 +2301,16 @@ export function fuselageStripeGeometry(dimensions: AirframeDimensions): BufferGe
     const rings = stations.map((t) => {
       const x = dimensions.noseX - t * dimensions.length;
       const section = fuselageShapeAt(dimensions, t);
+      const { shoulder, belly } = fuselageSectionRadii(section);
       const slab = section.halfWidth * SECTION_PROUD_FACTOR;
+      // The band lies on the *flat* side the section still has between its two arcs, so a
+      // station whose shoulder or belly has eaten into the belt line cannot leave the stripe
+      // hanging off the skin: the band is clamped to the slab it is painted on.
+      const low = Math.max(from, section.bottom + belly);
+      const high = Math.min(to, section.top - shoulder);
       return [
-        new Vector3(x, from, side * slab),
-        new Vector3(x, to, side * slab),
+        new Vector3(x, low, side * slab),
+        new Vector3(x, Math.max(high, low), side * slab),
       ];
     });
     const positions: number[] = [];
@@ -2678,7 +2837,9 @@ export function panelLinesGeometry(dimensions: AirframeDimensions): BufferGeomet
     parts.push(band(dimensions.noseX - fraction * dimensions.length, (ring) => ring, true));
   }
 
-  // The cabin door's outline on each side: a post fore and aft on the flat slab.
+  // The cabin door's outline on each side: a post fore and aft on the flat slab. The post runs
+  // from the slab's top down to the belt line, and stops at the slab's bottom where the plan's
+  // belly radius has already turned the section under.
   const doorFront = dimensions.canopy.stationX + dimensions.canopy.length * 0.45;
   const doorRear = dimensions.canopy.stationX - dimensions.canopy.length * 0.55;
   for (const x of [doorFront, doorRear]) {
@@ -2687,9 +2848,10 @@ export function panelLinesGeometry(dimensions: AirframeDimensions): BufferGeomet
         band(x, (ring) => {
           const halfWidth = (ring[SECTION_RIGHT_SLAB_TOP] as { y: number; z: number }).z;
           const slabTop = (ring[SECTION_RIGHT_SLAB_TOP] as { y: number; z: number }).y;
+          const slabBottom = (ring[SECTION_RIGHT_SLAB_BOTTOM] as { y: number; z: number }).y;
           return [
             { y: slabTop, z: side * halfWidth },
-            { y: -0.02, z: side * halfWidth },
+            { y: Math.max(-0.02, slabBottom), z: side * halfWidth },
           ];
         }),
       );

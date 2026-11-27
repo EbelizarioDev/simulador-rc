@@ -42,13 +42,28 @@ import {
   finTrailingEdgeAt,
   fuselageClearance,
   fuselageRingPoints,
+  fuselageSectionRadii,
   fuselageShapeAt,
   fuselageTopAt,
+  CABIN_CORNER_TO_HALF_WIDTH,
   CABIN_LAYOUT,
   CABIN_LAYOUTS,
+  CABIN_RISE_TO_FUSELAGE_DEPTH,
+  CABIN_WIDTH_TO_FUSELAGE_WIDTH,
   CANOPY_FRONT_TO_LENGTH,
   CHECKER_SPAN_TO_TIP_CHORD,
+  FUSELAGE_HEIGHT_TO_WINGSPAN,
+  FUSELAGE_SECTION_SAMPLES,
+  FUSELAGE_WIDTH_TO_WINGSPAN,
+  SECTION_BELLY_CENTRE,
+  SECTION_RIGHT_SLAB_BOTTOM,
+  SECTION_RIGHT_SLAB_MIDDLE,
+  SECTION_RIGHT_SLAB_TOP,
+  SECTION_ROOF_CENTRE,
+  SECTION_PROUD_FACTOR,
+  SECTION_ROOF_RIGHT,
   TIP_CORNER_TO_TIP_CHORD,
+  WING_CHORD_TO_SPAN,
   panelChordAt,
   panelPlanformAt,
   WING_DIHEDRAL_RAD,
@@ -836,13 +851,12 @@ describe.runIf(CABIN_LAYOUT === 'spoken')('the cabin roof is one wing chord long
   const { cabin, wing } = DIMENSIONS;
 
   it('measures the flat roof by the wing chord, and derives it from there', () => {
-    // The number is the wing's own chord, not a literal: change the published area or span and
-    // both move together.
+    // The number is the wing's own chord, not a literal: change the published span and both move
+    // together.
     expect(cabin.roofLength).toBeCloseTo(wing.rootChord, 6);
-    expect(wing.rootChord).toBeCloseTo(
-      AIRCRAFT.geometry.wingArea / AIRCRAFT.geometry.wingspan,
-      3,
-    );
+    // The chord is the plan's 0.153 of the published span (0.187 m), not area/span (0.2082 m): the
+    // spoken roof is therefore 21 mm shorter than it was, and still exactly one chord.
+    expect(wing.rootChord).toBeCloseTo(AIRCRAFT.geometry.wingspan * WING_CHORD_TO_SPAN, 6);
     // From the mesh: the flat run at the crown is one chord long, to the millimetre.
     const attribute = model.parts.cabin.geometry.getAttribute('position');
     let roofMin = Number.POSITIVE_INFINITY;
@@ -860,9 +874,13 @@ describe.runIf(CABIN_LAYOUT === 'spoken')('the cabin roof is one wing chord long
     expect(cabin.roofFrontX).toBeCloseTo(wing.leadingEdgeX, 9);
     expect(cabin.roofRearX).toBeCloseTo(wing.leadingEdgeX - wing.rootChord, 9);
     expect(Math.abs(cabin.roofRearX - (wing.leadingEdgeX - wing.rootChord))).toBeLessThan(1e-3);
-    // The fractions he will check: the roof's rear lands where the wing's trailing edge is.
+    // The fractions he will check: the roof's rear lands where the wing's trailing edge is, which
+    // with the plan's 0.187 m chord is 0.4889 L rather than the 0.5117 L the published chord gave.
     const roofRearFraction = (DIMENSIONS.noseX - cabin.roofRearX) / DIMENSIONS.length;
-    expect(roofRearFraction).toBeCloseTo(0.5117, 2);
+    expect(roofRearFraction).toBeCloseTo(
+      LAYOUT.roofFront + wing.rootChord / DIMENSIONS.length,
+      6,
+    );
     // The rear ramp descends aft from the trailing edge, and the cabin's rear lands past half.
     expect(cabin.rearX).toBeLessThan(cabin.roofRearX);
     const cabinRearFraction = (DIMENSIONS.noseX - cabin.rearX) / DIMENSIONS.length;
@@ -913,9 +931,16 @@ describe('the wing is a rectangle and the cabin reaches its top', () => {
     for (const chord of chords) {
       expect(chord).toBeCloseTo(chords[0] as number, 5);
     }
-    // The published area and span are what the chord comes from, so both still hold.
-    expect(chords[0]).toBeCloseTo(AIRCRAFT.geometry.wingArea / AIRCRAFT.geometry.wingspan, 3);
-    expect(wing.area).toBeCloseTo(AIRCRAFT.geometry.wingArea, 12);
+    // The chord is the plan's share of the **published span** (`WING_CHORD_TO_SPAN`), not the
+    // published area over the span: that divergence is the owner's visual ruling and is pinned in
+    // `the plan's three proportions` (L25). The span, and the published area the physics reads,
+    // still hold.
+    expect(chords[0]).toBeCloseTo(AIRCRAFT.geometry.wingspan * WING_CHORD_TO_SPAN, 6);
+    expect(wing.area).toBeCloseTo(
+      AIRCRAFT.geometry.wingspan * AIRCRAFT.geometry.wingspan * WING_CHORD_TO_SPAN,
+      12,
+    );
+    expect(AIRCRAFT.geometry.wingArea).toBe(0.254);
     expect(wing.span).toBe(AIRCRAFT.geometry.wingspan);
     expect(wing.rootChord).toBeCloseTo(wing.tipChord, 12);
     // And the mesh: the chord measured in two span bands — both of which contain full-chord
@@ -1146,15 +1171,18 @@ describe('the layout in fractions of the visible length', () => {
       // el tamaño del ala"): the photograph's roof is 0.11 L against a 0.2198 L chord.
       expect(layout.roofIsChord, name).toBe(name === 'spoken');
       // Where the wing's trailing edge falls, in the same fractions of the visible length. The
-      // reference table's rear ramp ends *ahead* of it, which is the small overhang the owner
-      // asked for; the spoken table's ramp necessarily runs past it, because its roof is exactly
-      // one chord long and the ramp descends from the wing's own trailing edge — that is why the
-      // overhang is measured under the reference layout only, not tuned away in the spoken one.
+      // reference table's rear ramp ends within a few millimetres of it, which is the small overhang
+      // the owner asked for; the spoken table's ramp necessarily runs past it, because its roof is
+      // exactly one chord long and the ramp descends from the wing's own trailing edge — that is why
+      // the overhang is measured under the reference layout only, not tuned away in the spoken one.
       const trailing = layout.wingLeadingEdge + DIMENSIONS.wing.rootChord / DIMENSIONS.length;
       if (layout.roofIsChord) {
         expect(layout.rearRamp, name).toBeGreaterThan(trailing);
       } else {
-        expect(layout.rearRamp, name).toBeLessThan(trailing);
+        // 0.50 L against a 0.4971 L trailing edge: the reference ramp now ends 0.0027 m *past* the
+        // trailing edge instead of 0.019 m ahead of it, because the plan's 0.187 m chord brought the
+        // trailing edge forward while the owner's 0.50 L station stayed where he put it (L25).
+        expect(Math.abs(layout.rearRamp - trailing), name).toBeLessThan(0.01);
       }
     }
     // And the geometry builds the selected one, station for station.
@@ -1216,26 +1244,24 @@ describe('the wing begins where the windshield ends, and flies over the rear ram
     expect(Math.abs(topX - cabin.roofFrontX)).toBeLessThan(0.01);
   });
 
-  it('flies a small part of the wing over the rear ramp', () => {
+  it('lands the trailing edge inside the cabin\'s length, and states the lost overhang', () => {
     const gap = overhang();
-    // The wing's trailing edge is aft of the cabin's rear ramp end: that sliver is the "volada".
-    expect(gap).toBeGreaterThan(0);
-    // Visible but modest — "una pequeña parte": a few per cent of the chord under it, never so much
-    // that the wing looks unmounted. The chosen reference cabin lands it at 0.019 m, 9.0 % of the
-    // 0.208 m chord.
-    expect(gap / wing.rootChord).toBeGreaterThan(0.04);
-    expect(gap / wing.rootChord).toBeLessThan(0.15);
-    expect(gap).toBeGreaterThan(0.01);
-    expect(gap).toBeLessThan(0.03);
-    // The wing's trailing edge is also aft of the roof's rear, so the whole rear ramp is under the
-    // wing and the overhang is a cantilever past the cabin's own aft edge.
+    // The wing's trailing edge used to reach 0.019 m aft of the cabin's rear ramp end — "tiene que
+    // quedar un poco 'volada' de la rampa trasera". The plan's 0.187 m chord brought it 0.0215 m
+    // forward, so the trailing edge now lands 0.0027 m *ahead* of the ramp's end: the sliver is
+    // gone, because the owner's 0.50 L station did not move and only the chord shrank (L25).
+    expect(gap).toBeLessThan(0);
+    expect(Math.abs(gap)).toBeLessThan(0.005);
+    expect(Math.abs(gap) / wing.rootChord).toBeLessThan(0.03);
+    // The trailing edge is still aft of the roof's rear station, so the rear ramp keeps running
+    // under the wing; it is the cabin's own aft edge that now sits 2.7 mm behind it.
     expect(wing.leadingEdgeX - wing.rootChord).toBeLessThan(cabin.roofRearX);
     expect(cabin.rearX).toBeLessThan(cabin.roofRearX);
-    // From the mesh: the wing's own vertices reach aft of the cabin's aft-most vertex, by the gap.
+    // From the mesh: the cabin's aft-most vertex is the wing's trailing edge less the gap (so
+    // ahead of it, since the gap is negative), to the millimetre.
     const wingBox = localBox(model.parts.wing);
     const cabinBox = localBox(model.parts.cabin);
-    expect(wingBox.min.x).toBeLessThan(cabinBox.min.x);
-    expect(cabinBox.min.x - wingBox.min.x).toBeCloseTo(gap, 2);
+    expect(cabinBox.min.x - wingBox.min.x).toBeCloseTo(gap, 3);
   });
 });
 
@@ -1277,7 +1303,10 @@ describe('the wing meets the cabin, and the cabin is a trapezoid', () => {
     // hull's, within a millimetre or two, in the same corner family.
     const hull = fuselageShapeAt(DIMENSIONS, (DIMENSIONS.noseX - cabin.stationX) / DIMENSIONS.length);
     expect(Math.abs(cabin.halfWidth - hull.halfWidth)).toBeLessThan(0.002);
-    expect(Math.abs(cabin.corner - hull.corner)).toBeLessThan(0.002);
+    // Its corners are the *greenhouse's* own rounded rectangle, a declared share of its half
+    // width: the hull's corners are now the plan's shoulder and belly radii, which are the
+    // fuselage's family and would round the cabin's flat roof band away.
+    expect(cabin.corner / cabin.halfWidth).toBeCloseTo(CABIN_CORNER_TO_HALF_WIDTH, 9);
     // The greenhouse is barely narrower than the hull, not a block on a wide body.
     expect(cabin.halfWidth * 2).toBeGreaterThan(DIMENSIONS.fuselageWidth * 0.9);
     const cabinBox = localBox(model.parts.cabin);
@@ -1461,13 +1490,24 @@ describe('the fuselage is a foam trainer, not a missile', () => {
     const slabTop = Math.max(...slab.map((point) => point.y));
     const slabBottom = Math.min(...slab.map((point) => point.y));
     const depth = cabin.top - cabin.bottom;
-    // Flat, and a real share of the section: the shoulder radii only turn the corners.
-    expect(slabTop - slabBottom).toBeGreaterThan(depth * 0.4);
+    const { shoulder, belly: bellyRadius } = fuselageSectionRadii(cabin);
+    // Flat, and exactly the run the plan's two radii leave behind: the shoulder and the belly are
+    // shares of the *half width* (0.75 and 0.80 here), so on a section 1.73 half widths deep — the
+    // plan's own 1.7–2.0 — the straight side is what they do not take, 0.10 of the depth. The plan's
+    // direct trace reads 18–34 % because it counts the stretch of each arc whose width is still
+    // within 3 % of the maximum, about a fifth of a half width a side; with that tolerance in it the
+    // two agree, and this is the straight run rather than the traced one.
+    expect(slabTop - slabBottom).toBeCloseTo(depth - shoulder - bellyRadius, 12);
+    expect((slabTop - slabBottom) / depth).toBeGreaterThan(0.05);
+    expect((slabTop - slabBottom) / depth).toBeLessThan(0.15);
     // The same on the left.
     const leftSlab = ring.filter((point) => Math.abs(point.z + cabin.halfWidth) < 1e-12);
     expect(leftSlab.length).toBeGreaterThanOrEqual(3);
-    // The cabin is deeper than it is wide, and the belly is flat under it.
-    expect(depth).toBeGreaterThan(cabin.halfWidth * 2);
+    // About as deep as it is wide, which is what the plan's formers measure — depth 1.68–2.03 half
+    // widths, i.e. 0.84–1.02 of the width. The old proportions made it deeper than wide (1.07), and
+    // `the plan's three proportions` is where the new depth is pinned.
+    expect(depth / (cabin.halfWidth * 2)).toBeGreaterThan(0.8);
+    expect(depth / (cabin.halfWidth * 2)).toBeLessThan(1.1);
     const belly = ring.filter((point) => Math.abs(point.y - cabin.bottom) < 1e-12);
     expect(belly.length).toBeGreaterThanOrEqual(3);
   });
@@ -1504,11 +1544,14 @@ describe('the fuselage is a foam trainer, not a missile', () => {
     const ring = ringAt(0.9);
     expect(tail.halfWidth).toBeGreaterThan(DIMENSIONS.fuselageWidth * 0.15);
     expect(tail.top - tail.bottom).toBeGreaterThan(DIMENSIONS.fuselageHeight * 0.25);
-    // Its sides are still flat, and its corner radius is still a share of the section.
+    // Its sides are still flat, and its corners are still a share of the section: the plan's
+    // aft formers roll over 0.69–0.94 of the half width, so the belly radius is a big share of
+    // the section and not a clipped corner (this read `< 0.6` while one radius served all four
+    // corners at 0.19 of the half width).
     const slab = ring.filter((point) => Math.abs(point.z - tail.halfWidth) < 1e-12);
     expect(slab.length).toBeGreaterThanOrEqual(3);
-    expect(tail.corner / tail.halfWidth).toBeGreaterThan(0.15);
-    expect(tail.corner / tail.halfWidth).toBeLessThan(0.6);
+    expect(fuselageSectionRadii(tail).belly / tail.halfWidth).toBeGreaterThan(0.55);
+    expect(fuselageSectionRadii(tail).belly / tail.halfWidth).toBeLessThan(0.95);
   });
 
   it('keeps every part that hangs off the fuselage on its skin', () => {
@@ -1552,6 +1595,345 @@ describe('the fuselage is a foam trainer, not a missile', () => {
     expect(widest).toBeGreaterThan(cabin.halfWidth - 0.01);
     expect(widest).toBeLessThan(cabin.halfWidth + 0.01);
     expect(lowest).toBeGreaterThan(cabin.deckY);
+  });
+});
+
+/**
+ * The section family, measured off the builder's plan.
+ *
+ * `Reference/Hostettler_Cessna_150_merged.pdf` — the Cessna 150/152 "AeroBrat" drawn by Wendell
+ * Hostettler, whose own title block reads span 120", length 86.7", wing area 2208 sq in, scale
+ * 30 % — draws its fuselage formers as **half-sections about a centreline** (the sheet even says
+ * `€ = center line`). Each former's skin was traced with a pixel scan of the page: for every column
+ * of the rotated drawing, the outer edge of the ink gives the half width at that depth, so the
+ * whole outline is a table of numbers rather than an impression. Six formers, cabin to tail:
+ *
+ * | former | depth | half width | depth/halfW | shoulder | belly | flat crown | flat side |
+ * | F2A    | 1548 px | 862 px   | 1.80        | 0.69 W   | 0.94 W | ≈0.2 W     | 20 %      |
+ * | F2     | 1464   | 804        | 1.82        | 0.80 W   | 0.82 W | ≈0.0 W     | 34 %      |
+ * | F1     | 1373   | 788        | 1.74        | 0.75 W   | 0.93 W | 0.18 W     | 18 %      |
+ * | aft D  | 1166   | 672        | 1.74        | 0.88 W   | 0.69 W | 0.33 W     | noisy     |
+ * | aft E  | 1123   | 667        | 1.68        | 0.94 W   | 0.88 W | 0.00 W     | —         |
+ * | aft F  | 1129   | 555        | 2.03        | 0.94 W   | 0.94 W | —          | —         |
+ *
+ * (`W` is the section's **half** width, which is what the plan's half-sections measure; the two
+ * radii were least-squares fitted to the trace over the top and bottom fifths of each section and
+ * the flat runs are where the half width stays within 3 % of its maximum.)
+ *
+ * So the family is: a **rounded crown** whose shoulder is seven to nine tenths of the half width,
+ * leaving a flat at the top of a fifth to a third of it; a **near-vertical slab side** over 20–35 %
+ * of the depth; and a **wide belly radius** that turns the section under instead of clipping a
+ * corner. The model it replaces had *one* radius of 0.35 W on all four corners, a flat crown of
+ * 0.65 W and a flat side of 66 % of the depth — the rounded box the plan contradicts.
+ */
+describe('the fuselage sections are the plan\'s rounded-top family', () => {
+  const model = buildAirframe(AIRCRAFT);
+  const cabin = fuselageShapeAt(DIMENSIONS, 0.5);
+
+  it('rolls the crown over a shoulder instead of clipping one corner', () => {
+    const shoulder = fuselageSectionRadii(cabin).shoulder / cabin.halfWidth;
+    // The plan's cabin formers F2/F2A read 0.69–0.80 of the half width.
+    expect(shoulder).toBeGreaterThan(0.65);
+    expect(shoulder).toBeLessThan(0.85);
+    // Which leaves a **short** flat at the top — a fifth to a third of the half width, where the
+    // old table left two thirds of it and the crown read as a lid.
+    const crownRun = (cabin.halfWidth - fuselageSectionRadii(cabin).shoulder) / cabin.halfWidth;
+    expect(crownRun).toBeGreaterThan(0.1);
+    expect(crownRun).toBeLessThan(0.35);
+    // On the ring: the apex and the end of the flat are at the section's top, and the flat ends
+    // exactly where the shoulder begins.
+    const ring = fuselageRingPoints(cabin);
+    const apex = ring[SECTION_ROOF_CENTRE] as { y: number; z: number };
+    const roofEnd = ring[SECTION_ROOF_RIGHT] as { y: number; z: number };
+    expect(apex.y).toBeCloseTo(cabin.top, 12);
+    expect(apex.z).toBeCloseTo(0, 12);
+    expect(roofEnd.y).toBeCloseTo(cabin.top, 12);
+    expect(roofEnd.z).toBeCloseTo(cabin.halfWidth - fuselageSectionRadii(cabin).shoulder, 12);
+    // The shoulder's tangent is the top of the slab: the arc ends where the straight side starts.
+    const slabTop = ring[SECTION_RIGHT_SLAB_TOP] as { y: number; z: number };
+    expect(slabTop.y).toBeCloseTo(cabin.top - fuselageSectionRadii(cabin).shoulder, 12);
+    expect(slabTop.z).toBeCloseTo(cabin.halfWidth, 12);
+  });
+
+  it('turns the belly under on a wide radius, with a short flat beneath it', () => {
+    const { shoulder, belly } = fuselageSectionRadii(cabin);
+    const bellyShare = belly / cabin.halfWidth;
+    expect(bellyShare).toBeGreaterThan(0.6);
+    expect(bellyShare).toBeLessThan(0.95);
+    // Two radii, not one: the belly turns under more widely than the crown rolls over.
+    expect(Math.abs(bellyShare - shoulder / cabin.halfWidth)).toBeGreaterThan(0.02);
+    const ring = fuselageRingPoints(cabin);
+    const slabBottom = ring[SECTION_RIGHT_SLAB_BOTTOM] as { y: number; z: number };
+    const bellyEnd = ring[SECTION_BELLY_CENTRE - 1] as { y: number; z: number };
+    const keel = ring[SECTION_BELLY_CENTRE] as { y: number; z: number };
+    expect(slabBottom.y).toBeCloseTo(cabin.bottom + belly, 12);
+    expect(slabBottom.z).toBeCloseTo(cabin.halfWidth, 12);
+    expect(keel.y).toBeCloseTo(cabin.bottom, 12);
+    expect(keel.z).toBeCloseTo(0, 12);
+    // The flat belly run is short — this is the "flat belly" the brief keeps, not a floor pan.
+    expect(bellyEnd.y).toBeCloseTo(cabin.bottom, 12);
+    expect(bellyEnd.z / cabin.halfWidth).toBeLessThan(0.4);
+  });
+
+  it('keeps the slab side straight over the plan\'s share of the depth, at every station', () => {
+    for (const t of [0.072, 0.12, 0.26, 0.36, 0.5, 0.62, 0.72, 0.88, 1.0]) {
+      const section = fuselageShapeAt(DIMENSIONS, t);
+      const ring = fuselageRingPoints(section);
+      const top = ring[SECTION_RIGHT_SLAB_TOP] as { y: number; z: number };
+      const middle = ring[SECTION_RIGHT_SLAB_MIDDLE] as { y: number; z: number };
+      const bottom = ring[SECTION_RIGHT_SLAB_BOTTOM] as { y: number; z: number };
+      // Three samples exactly on the section's full half width, straight up and down: a circle
+      // can have no such run, which is what makes the slab slab.
+      for (const point of [top, middle, bottom]) {
+        expect(point.z).toBeCloseTo(section.halfWidth, 12);
+      }
+      expect(middle.y).toBeCloseTo((top.y + bottom.y) / 2, 12);
+      // A real share of the depth, never most of it. The plan's radii are shares of the half width
+      // and its own aspect is 1.6–2.3 half widths of depth, so the *straight* run is 8–16 % from the
+      // cowl to the rear ramp and grows toward the short tail section; the plan's 3 %-width trace
+      // reads 18–34 % because it counts the part of each arc that has not yet dropped 3 % of the
+      // width.
+      const share = (top.y - bottom.y) / (section.top - section.bottom);
+      expect(share, `flat side at t=${t}`).toBeGreaterThan(0.05);
+      expect(share, `flat side at t=${t}`).toBeLessThan(0.6);
+    }
+  });
+
+  it('measures the same skin the ring draws, shoulder and belly included', () => {
+    // The clearance function and the ring clamp the two radii through one helper, so the crown,
+    // both tangent points, the keel and both slabs sit exactly on the skin.
+    for (const t of [0.2, 0.5, 0.8]) {
+      const x = DIMENSIONS.noseX - t * DIMENSIONS.length;
+      const section = fuselageShapeAt(DIMENSIONS, t);
+      const { shoulder, belly } = fuselageSectionRadii(section);
+      const probes = [
+        { x, y: section.top, z: 0 },
+        { x, y: section.top - shoulder, z: section.halfWidth },
+        { x, y: section.bottom + belly, z: section.halfWidth },
+        { x, y: section.bottom, z: 0 },
+        { x, y: 0, z: section.halfWidth },
+        { x, y: 0, z: -section.halfWidth },
+      ];
+      for (const probe of probes) {
+        expect(
+          Math.abs(fuselageClearance(DIMENSIONS, probe)),
+          `t=${t} at y=${probe.y.toFixed(4)} z=${probe.z.toFixed(4)}`,
+        ).toBeLessThan(1e-9);
+      }
+    }
+  });
+
+  it('keeps the ring a mirror pair at every station, in its fixed index order', () => {
+    for (const t of [0.07, 0.26, 0.5, 0.9]) {
+      const ring = fuselageRingPoints(fuselageShapeAt(DIMENSIONS, t));
+      expect(ring.length).toBe(FUSELAGE_SECTION_SAMPLES);
+      const seen = new Set(ring.map((point) => `${point.y.toFixed(12)},${point.z.toFixed(12)}`));
+      for (const point of ring) {
+        expect(
+          seen.has(`${point.y.toFixed(12)},${(-point.z).toFixed(12)}`),
+          `t=${t} z=${point.z}`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('is a family, not one radius: the shoulder grows from the cowl to the tail', () => {
+    // The plan's formers step from F1's 0.75 to the aft sections' 0.94, so the same table has to
+    // vary the radius station by station — the property a single `corner` could not have.
+    const shoulderAt = (t: number): number => {
+      const section = fuselageShapeAt(DIMENSIONS, t);
+      return fuselageSectionRadii(section).shoulder / section.halfWidth;
+    };
+    expect(shoulderAt(0.5)).toBeGreaterThan(shoulderAt(0.072));
+    expect(shoulderAt(1)).toBeGreaterThan(shoulderAt(0.5));
+    expect(shoulderAt(1) - shoulderAt(0.072)).toBeGreaterThan(0.2);
+    // And the belly does not follow it: at the aft stations the crown is the wider of the two
+    // radii, which is what the plan's aft formers draw (D: shoulder 0.88, belly 0.69).
+    const aft = fuselageShapeAt(DIMENSIONS, 0.88);
+    const radii = fuselageSectionRadii(aft);
+    expect(radii.shoulder / aft.halfWidth).toBeGreaterThan(radii.belly / aft.halfWidth);
+  });
+
+  it('keeps the navy stripe on the slab it is painted on', () => {
+    // The band straddles the belt line; with the plan's radii the flat side is narrower than it
+    // was, so each station's band is clamped to the slab rather than left hanging off the skin.
+    model.update(stripState(AIRCRAFT), 0, STICK);
+    const stripe = model.parts.fuselageStripe.geometry.getAttribute('position');
+    let outside = 0;
+    for (let index = 0; index < stripe.count; index += 1) {
+      const point = { x: stripe.getX(index), y: stripe.getY(index), z: stripe.getZ(index) };
+      const scaled = point.z / SECTION_PROUD_FACTOR;
+      const clearance = fuselageClearance(DIMENSIONS, { ...point, z: scaled });
+      if (clearance > 0.0005) {
+        outside += 1;
+      }
+    }
+    expect(outside).toBe(0);
+  });
+});
+
+/**
+ * The owner's ruling on the three proportions the plan disagrees with.
+ *
+ * > "A ver aplica las tres entonces, lo que yo quiero es que se parezca lo más posible..."
+ *
+ * `Reference/Hostettler_Cessna_150_merged.pdf` — the Cessna 150/152 "AeroBrat", title block span 120",
+ * length 86.7", wing area 2208 sq.in. — is a 3.05 m drawing, so only its **ratios** transfer to a
+ * 1.22 m model. Its plan view reads the hull's width as 0.154 of the length and its side view the
+ * depth as 0.140, against its own span/length of 1.384: **width 0.111 and depth 0.101 of the span**.
+ * Its own area over its own span makes the chord **0.153 of the span**. On the published 1.22 m span
+ * those are **0.135 m, 0.123 m and 0.187 m**, against the 0.1067 m, 0.1145 m and 0.2082 m the mesh
+ * derived before. Each is declared as a ratio of the **published wingspan** and never as metres, so
+ * the hull and the wing still follow a span moved in the data file.
+ *
+ * Three things have to survive it: the cabin's crown is still the wing's highest point, the wing
+ * still fits its station (leading edge on the windshield's end, chord across the cabin), and both
+ * cabin tables stay coherent — the spoken roof is one chord, and the chord is now the shorter one.
+ *
+ * **The divergence this round accepts, loudly.** `geometry.wingArea` (0.254 m²) stays as published
+ * and the lift model reads it; the visible panel now carries the plan's 0.187 m chord, i.e. 0.228 m².
+ * The drawn wing is 10.3 % smaller than the wing that flies. Re-deriving `wingArea` from the visible
+ * chord would move the lift model, the stall speed and every measured band, and that is the owner's
+ * separate decision (`odd/tasks/airframe-fidelity.md`, L25).
+ */
+describe('the plan\'s three proportions, applied to the visible mesh', () => {
+  const model = buildAirframe(AIRCRAFT);
+  model.update(stripState(AIRCRAFT), 0, STICK);
+  const span = AIRCRAFT.geometry.wingspan;
+  const { cabin, wing } = DIMENSIONS;
+
+  it('widens the hull to the plan\'s 0.111 of the wingspan', () => {
+    expect(FUSELAGE_WIDTH_TO_WINGSPAN).toBeCloseTo(0.111, 12);
+    // The ratio is a share of the published span, in metres by derivation: 0.135 m here.
+    expect(DIMENSIONS.fuselageWidth).toBeCloseTo(span * FUSELAGE_WIDTH_TO_WINGSPAN, 12);
+    expect(DIMENSIONS.fuselageWidth).toBeCloseTo(0.135, 3);
+    // Never a typed metre: a wider span widens the hull with it.
+    const wider = airframeDimensions(variant({ geometry: { wingspan: 1.5 } }));
+    expect(wider.fuselageWidth).toBeCloseTo(1.5 * FUSELAGE_WIDTH_TO_WINGSPAN, 12);
+    // The cabin's wall continues the hull's — "el tamaño de ancho debe de ser junto al fuselaje" —
+    // so the greenhouse is wider by the same share.
+    expect(cabin.halfWidth).toBeCloseTo(
+      (DIMENSIONS.fuselageWidth / 2) * CABIN_WIDTH_TO_FUSELAGE_WIDTH,
+      9,
+    );
+    // And the mesh is that width, on the lofted hull and on the cabin alike.
+    expect(localBox(model.parts.fuselage).max.z).toBeCloseTo(DIMENSIONS.fuselageWidth / 2, 5);
+    expect(localBox(model.parts.cabin).max.z).toBeCloseTo(cabin.halfWidth, 3);
+  });
+
+  it('deepens the cabin to the plan\'s 0.101 of the wingspan', () => {
+    expect(FUSELAGE_HEIGHT_TO_WINGSPAN).toBeCloseTo(0.101, 12);
+    expect(DIMENSIONS.fuselageHeight).toBeCloseTo(span * FUSELAGE_HEIGHT_TO_WINGSPAN, 12);
+    // 0.123 m against the 0.1145 m the published mean chord × 0.55 gave: 7.6 % deeper.
+    expect(DIMENSIONS.fuselageHeight).toBeCloseTo(0.123, 3);
+    // The depth the plan measures is the hull's at the cabin, and the greenhouse above the deck is
+    // a share of that same depth, so it grew with it rather than staying behind.
+    const station = (DIMENSIONS.noseX - cabin.stationX) / DIMENSIONS.length;
+    const section = fuselageShapeAt(DIMENSIONS, station);
+    expect(section.top - section.bottom).toBeCloseTo(DIMENSIONS.fuselageHeight * 0.95, 12);
+    expect(cabin.height).toBeCloseTo(
+      DIMENSIONS.fuselageHeight * CABIN_RISE_TO_FUSELAGE_DEPTH,
+      12,
+    );
+    // The hull is now about as deep as it is wide — the plan's formers read 0.85–1.0 of the width,
+    // where the old proportions gave 1.07 and the section was a deep box.
+    const aspect = (section.top - section.bottom) / (section.halfWidth * 2);
+    expect(aspect).toBeGreaterThan(0.8);
+    expect(aspect).toBeLessThan(1.0);
+    // The mesh: the hull's own skin at the cabin, crown to belly, is that depth.
+    const ring = fuselageRingPoints(fuselageShapeAt(DIMENSIONS, 0.5));
+    expect(Math.max(...ring.map((point) => point.y))).toBeCloseTo(
+      DIMENSIONS.fuselageHeight * 0.45,
+      12,
+    );
+    expect(Math.min(...ring.map((point) => point.y))).toBeCloseTo(
+      -DIMENSIONS.fuselageHeight * 0.5,
+      12,
+    );
+  });
+
+  it('narrows the visible chord to the plan\'s 0.153 of the wingspan', () => {
+    expect(WING_CHORD_TO_SPAN).toBeCloseTo(0.153, 12);
+    expect(wing.rootChord).toBeCloseTo(span * WING_CHORD_TO_SPAN, 12);
+    expect(wing.tipChord).toBeCloseTo(wing.rootChord, 12);
+    // 0.187 m against the 0.2082 m of the published area and span.
+    expect(wing.rootChord).toBeCloseTo(0.187, 3);
+    // Measured on the panel's own vertices: one constant chord, in two span bands.
+    const attribute = model.parts.wing.geometry.getAttribute('position');
+    const chordInBand = (low: number, high: number): number => {
+      let minX = Number.POSITIVE_INFINITY;
+      let maxX = Number.NEGATIVE_INFINITY;
+      for (let index = 0; index < attribute.count; index += 1) {
+        const band = Math.abs(attribute.getZ(index)) / (span / 2);
+        if (band >= low && band <= high + 1e-6) {
+          minX = Math.min(minX, attribute.getX(index));
+          maxX = Math.max(maxX, attribute.getX(index));
+        }
+      }
+      return maxX - minX;
+    };
+    expect(chordInBand(0.1, 0.3)).toBeCloseTo(span * WING_CHORD_TO_SPAN, 3);
+    expect(chordInBand(0.7, 0.8)).toBeCloseTo(span * WING_CHORD_TO_SPAN, 3);
+    // The ailerons and the paint follow the same chord, because they are built from the planform.
+    expect(DIMENSIONS.aileron.chordFraction).toBeGreaterThan(0.25);
+    expect(DIMENSIONS.aileron.chordFraction).toBeLessThan(0.33);
+  });
+
+  it('flags the visible wing as smaller than the wing the physics flies', () => {
+    // ⚠ The visible panel's area, from the plan's chord: 0.228 m². This is *not* `wingArea`.
+    expect(wing.area).toBeCloseTo(span * span * WING_CHORD_TO_SPAN, 9);
+    // The published area is untouched and is what the lift model reads, so the two numbers now
+    // disagree by 10.3 % — accepted for visual fidelity, recorded rather than hidden.
+    expect(AIRCRAFT.geometry.wingArea).toBe(0.254);
+    expect(wing.area).toBeLessThan(AIRCRAFT.geometry.wingArea);
+    expect((AIRCRAFT.geometry.wingArea - wing.area) / AIRCRAFT.geometry.wingArea).toBeCloseTo(
+      0.103,
+      2,
+    );
+    // The published mean chord still sets the section's thickness, which is why the drawn section
+    // reads 11 % of its own chord; and the physics' mean chord is still area/span, unchanged.
+    expect(wing.thickness).toBeCloseTo(
+      (AIRCRAFT.geometry.wingArea / AIRCRAFT.geometry.wingspan) * 0.1,
+      12,
+    );
+    expect(AIRCRAFT.geometry.wingArea / AIRCRAFT.geometry.wingspan).toBeCloseTo(0.2082, 4);
+  });
+
+  it('keeps the cabin\'s crown on the wing\'s highest point, and the wing on its station', () => {
+    const cabinBox = localBox(model.parts.cabin);
+    const wingBox = localBox(model.parts.wing);
+    // One level, at the new width, depth and chord: the crown is still the wing's top surface.
+    expect(Math.abs(cabinBox.max.y - wingBox.max.y)).toBeLessThan(0.002);
+    expect(cabin.roofY).toBeCloseTo(wingBox.max.y, 3);
+    // The leading edge is still the windshield's end, and the whole chord still lands across the
+    // cabin: from the roof's front station to aft of the roof's rear one (exactly on it under the
+    // spoken table, whose roof is one chord).
+    expect(wing.leadingEdgeX).toBeCloseTo(cabin.roofFrontX, 9);
+    const trailing = wing.leadingEdgeX - wing.rootChord;
+    expect(trailing).toBeLessThanOrEqual(cabin.roofRearX + 1e-9);
+    expect(trailing).toBeGreaterThan(DIMENSIONS.tailX);
+    // The wing's root is still inside the cabin's volume: the stack deck → cabin → wing is unbroken.
+    expect(wingBox.min.y).toBeGreaterThan(cabin.deckY);
+    expect(wingBox.min.y).toBeLessThan(cabin.roofY);
+  });
+
+  it('keeps both cabin tables coherent under the shorter chord', () => {
+    // The spoken roof is one chord by rule ("la cabina … tiene como largo el tamaño del ala"), so
+    // the plan's shorter chord shortens it: 0.2918 + 0.1971 = 0.4889 L, where it recorded 0.5116 L
+    // against the published 0.2082 m chord. The table records the same arithmetic it always did.
+    const spoken = CABIN_LAYOUTS.spoken;
+    expect(spoken.roofIsChord).toBe(true);
+    expect(spoken.roofRear).toBeCloseTo(spoken.roofFront + wing.rootChord / DIMENSIONS.length, 3);
+    // Both tables still order their stations, and the wing's chord still covers the roof.
+    for (const [name, layout] of Object.entries(CABIN_LAYOUTS)) {
+      expect(layout.frontRamp, name).toBeLessThan(layout.roofFront);
+      expect(layout.wingLeadingEdge, name).toBe(layout.roofFront);
+      expect(layout.roofFront, name).toBeLessThan(layout.roofRear);
+      expect(layout.roofRear, name).toBeLessThan(layout.rearRamp);
+      expect(layout.wingLeadingEdge + wing.rootChord / DIMENSIONS.length, name).toBeGreaterThan(
+        layout.roofRear,
+      );
+    }
   });
 });
 
@@ -1764,10 +2146,10 @@ describe('the proportions, as measured against the photographs', () => {
 
   it('states every ratio and where it comes from', () => {
     const ratios = {
-      // The cabin's depth against the overall length: `Tres cuartos lateral.jpg`,
-      // read against the published length (the data's mean chord x 0.55).
+      // The cabin's depth against the overall length: the builder's plan's 0.101 of the span, which
+      // on the published length is 0.130 (it was 0.121 at the published mean chord x 0.55).
       cabinDepth: dimensions.fuselageHeight / dimensions.length,
-      // The wing's one chord against the length: published area and span, and a rectangle.
+      // The wing's one chord against the length: the plan's 0.153 of the span, and a rectangle.
       wingRootChord: dimensions.wing.rootChord / dimensions.length,
       // Where the wing's leading edge sits behind the spinner, as a fraction of the
       // length: published CG position and length.
@@ -1790,12 +2172,13 @@ describe('the proportions, as measured against the photographs', () => {
       crownOverWing: 0,
     };
 
-    expect(ratios.cabinDepth).toBeCloseTo(0.121, 2);
-    // A rectangle: the one chord is area/span = 0.2082 m, i.e. 0.2198 of the length.
-    expect(ratios.wingRootChord).toBeCloseTo(0.22, 2);
+    expect(ratios.cabinDepth).toBeCloseTo(0.13, 2);
+    // A rectangle: the one chord is the plan's 0.153 of the span = 0.187 m, i.e. 0.197 of the
+    // length, where the published area and span would give 0.2082 m = 0.220 (L25).
+    expect(ratios.wingRootChord).toBeCloseTo(0.197, 2);
     expect(dimensions.wing.rootChord).toBeCloseTo(
-      AIRCRAFT.geometry.wingArea / AIRCRAFT.geometry.wingspan,
-      3,
+      AIRCRAFT.geometry.wingspan * WING_CHORD_TO_SPAN,
+      9,
     );
     // The wing's leading edge is the selected table's station behind the spinner, and in both
     // tables that station is the front ramp's top: 0.3000 L under the reference layout, 0.2918

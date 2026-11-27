@@ -33,7 +33,13 @@ import {
   tailplaneGeometry,
   wheelGeometry,
   wingGeometry,
+  CABIN_RISE_TO_FUSELAGE_DEPTH,
+  CABIN_WIDTH_TO_FUSELAGE_WIDTH,
+  FUSELAGE_HEIGHT_TO_WINGSPAN,
+  FUSELAGE_WIDTH_TO_WINGSPAN,
   WHEEL_SEGMENTS,
+  WING_CHORD_TO_SPAN,
+  WING_THICKNESS_TO_CHORD,
 } from '../../src/render/geometry';
 
 const RAW = readFileSync(
@@ -78,7 +84,17 @@ describe('the airframe dimensions come from the data file', () => {
   it('takes the length, the spans and the areas the file publishes', () => {
     expect(dimensions.length).toBe(AIRCRAFT.geometry.overallLength);
     expect(dimensions.wing.span).toBe(AIRCRAFT.geometry.wingspan);
-    expect(dimensions.wing.area).toBeCloseTo(AIRCRAFT.geometry.wingArea, 12);
+    // ⚠ The **visible** panel's area is the published span times the plan's chord (0.228 m²), not
+    // the published `wingArea` (0.254 m²), which the lift model keeps. The owner ruled for the
+    // plan's chord, and the divergence is flagged in `src/render/geometry.ts` (`WING_CHORD_TO_SPAN`)
+    // and in `odd/tasks/airframe-fidelity.md` L25. Nothing is loosened here: the published area is
+    // asserted to be exactly what it was, and the visible one to be exactly span × that chord.
+    expect(AIRCRAFT.geometry.wingArea).toBe(0.254);
+    expect(dimensions.wing.area).toBeCloseTo(
+      AIRCRAFT.geometry.wingspan * AIRCRAFT.geometry.wingspan * WING_CHORD_TO_SPAN,
+      12,
+    );
+    expect(dimensions.wing.area).toBeLessThan(AIRCRAFT.geometry.wingArea);
     expect(dimensions.tailplane.span).toBe(AIRCRAFT.geometry.horizontalTailSpan);
     expect(dimensions.tailplane.area).toBeCloseTo(
       AIRCRAFT.geometry.horizontalTailArea,
@@ -193,6 +209,61 @@ describe('the meshes measure what the dimensions say', () => {
     expect(box.max.y).toBeGreaterThan(dimensions.fuselageHeight / 2);
     expect(box.min.y).toBeLessThan(dimensions.fuselageHeight / 2);
     expect(box.min.x).toBeGreaterThan(dimensions.wing.leadingEdgeX);
+  });
+});
+
+describe('the declared shape ratios are shares of published dimensions', () => {
+  const dimensions = airframeDimensions(AIRCRAFT);
+  const span = AIRCRAFT.geometry.wingspan;
+
+  it('derives the hull\'s width and depth, and the wing\'s chord, from the wingspan', () => {
+    // Each of the three is the builder's plan's (`Reference/Hostettler_Cessna_150_merged.pdf`):
+    // width 0.111, depth 0.101 and chord 0.153 of the span — 0.135 m, 0.123 m and 0.187 m on the
+    // published 1.22 m span, against the 0.1067 m, 0.1145 m and 0.2082 m they replaced.
+    expect(FUSELAGE_WIDTH_TO_WINGSPAN).toBeCloseTo(0.111, 12);
+    expect(FUSELAGE_HEIGHT_TO_WINGSPAN).toBeCloseTo(0.101, 12);
+    expect(WING_CHORD_TO_SPAN).toBeCloseTo(0.153, 12);
+    expect(dimensions.fuselageWidth).toBeCloseTo(span * FUSELAGE_WIDTH_TO_WINGSPAN, 12);
+    expect(dimensions.fuselageHeight).toBeCloseTo(span * FUSELAGE_HEIGHT_TO_WINGSPAN, 12);
+    expect(dimensions.wing.rootChord).toBeCloseTo(span * WING_CHORD_TO_SPAN, 12);
+    expect(dimensions.fuselageWidth).toBeCloseTo(0.135, 3);
+    expect(dimensions.fuselageHeight).toBeCloseTo(0.123, 3);
+    expect(dimensions.wing.rootChord).toBeCloseTo(0.187, 3);
+    // The cabin's greenhouse reads the same two hull dimensions, so it is wider and deeper too.
+    expect(dimensions.cabin.halfWidth).toBeCloseTo(
+      (dimensions.fuselageWidth / 2) * CABIN_WIDTH_TO_FUSELAGE_WIDTH,
+      9,
+    );
+    expect(dimensions.cabin.height).toBeCloseTo(
+      dimensions.fuselageHeight * CABIN_RISE_TO_FUSELAGE_DEPTH,
+      12,
+    );
+  });
+
+  it('follows a wider span with the hull and with the chord', () => {
+    // Never a typed metre: the same three ratios on a 1.5 m span move all three, and the mesh's own
+    // width follows the hull's.
+    const wider = airframeDimensions(variant({ geometry: { wingspan: 1.5 } }));
+    expect(wider.fuselageWidth).toBeCloseTo(1.5 * FUSELAGE_WIDTH_TO_WINGSPAN, 12);
+    expect(wider.fuselageHeight).toBeCloseTo(1.5 * FUSELAGE_HEIGHT_TO_WINGSPAN, 12);
+    expect(wider.wing.rootChord).toBeCloseTo(1.5 * WING_CHORD_TO_SPAN, 12);
+    expect(extent(fuselageGeometry(wider), 'z')).toBeCloseTo(wider.fuselageWidth, 5);
+    expect(extent(wingGeometry(wider), 'z')).toBeCloseTo(1.5, 5);
+  });
+
+  it('keeps the published wing area for the physics, and says the visible one is smaller', () => {
+    // The one divergence the plan's chord accepts: `wingArea` is a published fact the lift model
+    // reads, so the data file is untouched and only the drawn panel shrank (L25).
+    expect(AIRCRAFT.geometry.wingArea).toBe(0.254);
+    expect(AIRCRAFT.geometry.wingspan).toBe(1.22);
+    expect(dimensions.wing.area / AIRCRAFT.geometry.wingArea).toBeCloseTo(0.897, 3);
+    // The section's thickness still reads the published mean chord: a tenth of 0.2082 m over the
+    // visible 0.1867 m chord, which is 11 % of the chord of the panel it is drawn on.
+    expect(dimensions.wing.thickness).toBeCloseTo(
+      (AIRCRAFT.geometry.wingArea / AIRCRAFT.geometry.wingspan) * WING_THICKNESS_TO_CHORD,
+      12,
+    );
+    expect(dimensions.wing.thickness / dimensions.wing.rootChord).toBeGreaterThan(0.11);
   });
 });
 

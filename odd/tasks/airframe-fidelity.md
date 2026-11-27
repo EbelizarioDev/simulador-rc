@@ -152,8 +152,10 @@ substance.
 | T12 | The leading edge moved to the roof's front station, the anchor re-derived from it, and the glazing clipped to the front ramp | S1, S2, S12, S13 | worker | `—` |
 | T13 | A rectangular wing and no pedestal: one constant chord from the published area and span, the saddle deleted, and the cabin's crown set to the wing's highest point | S1, S2, S13, S14 | worker | `—` |
 | T14 | The cabin's flat roof is one wing chord: the roof's front on the leading edge, its rear on the trailing edge, the two slopes re-expressed as fractions of the chord, and the rear ramp ending where it lands | S1, S2, S14, S15 | worker | `—` |
+| T15 | The section family from the builder's plan: the formers' rounded crown, slab sides and wide belly measured off `Reference/Hostettler_Cessna_150_merged.pdf` and applied as two radii (shoulder and belly), with the stripe and the door posts clamped to the slab the plan leaves | S1, S2, S9 | worker | `—` |
+| T16 | The owner's ruling on the plan's three proportions, applied to the visible mesh: the hull 0.111 and its depth 0.101 of the published wingspan, and the visible chord 0.153 of it — with the divergence between the drawn wing and the published `wingArea` flagged in the code, the tests and the log | S1, S2, S7, S9, S14, S15 | worker | `—` |
 
-Dependencies: T1 → T2 → … → T13 → T14. T5 is the owner's, because "looks like my aeroplane" is not a
+Dependencies: T1 → T2 → … → T15 → T16. T5 is the owner's, because "looks like my aeroplane" is not a
 test.
 
 ## Log
@@ -1352,3 +1354,191 @@ attack and 4.3 % at 12°, and takes the hands-off takeoff at 0.8 of throttle wit
 and `tests/scenario/takeoff.test.ts` both go red). Those three files are outside this round's edit
 surfaces, so the amplifier is recorded as a follow-up with its measurement, and the seed it grew on is
 what this round removed.
+
+**L24** (T15: the section family, measured off the builder's plan instead of guessed).
+
+The owner added the plan the Ranger copies: `Reference/Hostettler_Cessna_150_merged.pdf`, the Cessna
+150/152 "AeroBrat" by Wendell Hostettler, two pages. Its **own title block** reads *Span 120"*, *Length
+86.7"*, *Weight 24–26 lbs*, *Wing Area 2208 sq.in.*, *Power 2 to 4 h.p.*, *Scale 30%* — so it is a 3.05 m
+model at 30 % of a Cessna 150, **not** the 1016 mm (40 in) / 1:12 the task body states. Only *ratios*
+transfer, so the brief's arithmetic still holds: a ratio of the span times the Ranger's 1.22 m.
+
+**How it was read.** The sheet is drawn rotated 90° (the title block and every annotation need the page
+turned clockwise) and has no extractable text, so it was rasterised with `mupdf` (5987 × 13914 px per
+page) and both read as images and measured with a pixel trace: for every column of a rotated drawing the
+outer edge of the blue ink gives the half width at that depth, `b − r > 55` on the RGB triple separating
+ink from the sheet's show-through. The formers are annotated **"Section F3 (shown at true length)"**, so
+their own proportions are a measurement rather than an impression; other views say "not to scale" beside
+them, and the plan's plan view draws its tailplane with break marks.
+
+**The formers, as measured** (`W` is the section's **half** width, which is what a half-section about the
+drawn centreline measures; the sheet marks that line `€ = center line`):
+
+| former | depth | half width | depth / halfW | shoulder | belly | flat crown | flat side |
+|---|---|---|---|---|---|---|---|
+| F2A (cabin) | 1548 px | 862 px | 1.80 | 0.69 W | 0.94 W | ≈0.20 W | 20 % of depth |
+| F2 (cabin) | 1464 | 804 | 1.82 | 0.80 W | 0.82 W | ≈0.00 W | 34 % |
+| F1 (firewall/cowl) | 1373 | 788 | 1.74 | 0.75 W | 0.93 W | 0.18 W | 18 % |
+| aft D | 1166 | 672 | 1.74 | 0.88 W | 0.69 W | 0.33 W | — |
+| aft E | 1123 | 667 | 1.68 | 0.94 W | 0.88 W | 0.00 W | — |
+| aft F | 1129 | 555 | 2.03 | 0.94 W | 0.94 W | — | — |
+
+The two radii are least-squares fits to the traced outline over the top and bottom fifths of each section,
+`width(d) = (W − R) + √(R² − (R − d)²)`; the flat runs are where the half width stays within 3 % of its
+maximum. The family is therefore a **rounded crown** (a shoulder of seven to nine tenths of the half
+width, leaving a flat at the top of a fifth to a third of it), a **near-vertical slab side** over 20–35 %
+of the depth, and a **wide belly radius** that turns the section under — not one corner radius.
+
+**What changed in the code.** `FuselageStation` and `FuselageSection` carry `shoulder` and `corner`
+separately, both measured against *the section's own* half width as the plan measures them;
+`fuselageSectionRadii` clamps them once so the ring, the clearance function and the tests cannot disagree
+about the skin; `fuselageRingPoints` builds the crown's short flat, the shoulder arc, the slab and the
+belly arc in the same 23-point order (so every painted band still addresses the same surface); and
+`fuselageClearance` is the exact distance to a rounded rectangle with a different radius at each corner.
+The navy stripe and the two door posts are clamped to the slab each station actually has, because the new
+radii eat into the belt line near the tail.
+
+| the cabin's section (t = 0.5) | before | after | the plan |
+|---|---|---|---|
+| shoulder (crown) radius / half width | 0.35 | **0.75** | 0.69–0.80 (F2A/F2) |
+| belly radius / half width | 0.35 | **0.80** | 0.82–0.94 |
+| flat crown run / half width | 0.65 | **0.25** | 0.18–0.31 |
+| flat belly run / half width | 0.65 | **0.20** | ≈0.06–0.20 |
+| flat side / depth | 0.66 | **0.24** | 0.18–0.34 |
+| depth / half width | 2.04 | 2.04 | 1.68–2.03 |
+
+The greenhouse keeps its **own** rounded rectangle (`CABIN_CORNER_TO_HALF_WIDTH`, 0.35 of its half width —
+that constant was declared and unused until now): its flat roof and roof band are the cabin's, and the
+hull's new radii are the fuselage's. `CabinDimensions.corner` therefore comes from that constant instead
+of the hull's table, and the test that compared it to the hull's corner now states what the round meant.
+
+**What else the plan settles, and what it does not.**
+
+- **The wing's planform** (page 2's panel drawing, one panel with the dihedral fill at its root): a
+  **straight, unswept leading edge**; constant chord over the inboard ≈0.4 of the semi-span, then a mild
+  taper to **0.77 of the root chord** at 0.78 semi-span; a rounded tip corner of roughly a tenth of the
+  chord. It is *not* the pure rectangle the owner asked for, and his instruction wins: the model keeps
+  `WING_TAPER_RATIO = 1` and the 0.09 tip corner. The chord it implies is 0.153 of the span
+  (2208 sq.in. over 120"), i.e. **0.187 m** on the Ranger against the model's published 0.208 m
+  (0.171 of the span) — the published area and span are facts and were not moved.
+- **The tailplane** (its own drawing, two halves with a hinge line): a straight unswept leading edge, a
+  straight trailing edge, **rounded tips**, span over mean chord ≈ **5.0**, and an elevator of ≈0.48 of
+  the local chord. The model's span/mean chord is 4.92 and its elevator is 0.56 of the root chord, so the
+  planform agrees and the surface is a little larger.
+- **The fin**: a swept leading edge with a **vertical rudder hinge** and a small dorsal fillet, which is
+  what the model builds; no dimension on the sheet lets its height be read, so the published vertical tail
+  area still sets it. The side view's fin is drawn at a different scale from the formers (which are marked
+  "at true length") and carries no station grid.
+- **Not readable off the plan**: the wing's leading-edge station against the fuselage (the plan view draws
+  the fuselage and the tailplane but no wing, and the side view only sketches the saddle block); the
+  tailplane's span as a ratio of the wing's (its drawing is a parts pattern with break marks, not a
+  three-view); the fin's height; and the three gear stations (the legs appear only in detail drawings).
+  All four stay on the owner's instructions and the data file — his stations win where the sheet is silent.
+- **The cabin's proportions, with the sheet's own scales.** The plan view gives width/length = 0.154 and
+  the side view depth/length = 0.140, i.e. **width 0.111 and depth 0.101 of the span** → **0.135 m and
+  0.123 m** on the Ranger, against the model's 0.107 m and 0.1145 m. The formers' own depth/half width of
+  1.68–2.03 says the section is about as deep as it is wide (0.85–1.0); the model is 1.07. Both are within
+  the sheet's hand-drawing error of each other, so the width and height ratios of the hull were **not**
+  moved: they are declared ratios of two published dimensions (the propeller's diameter and the wing's
+  chord), and moving them would move the cabin, the canopy, the strut roots and the gear fittings with no
+  instruction from the owner.
+
+**Test-first, observed.** Six new claims were written before the table and, run against the base commit's
+geometry in a scratch tree in `/tmp` (the base file plus a shim returning its single 0.35-of-half-width
+radius through the new helper), they failed as: `expected 0.35 to be greater than 0.65` (the crown's
+shoulder), `expected 0.35 to be greater than 0.6` (the belly's radius), `flat side at t=0.072: expected
+0.6322488038277513 to be less than 0.6` (the slab was 63 % of the depth), `expected 23 to be 24` (the ring's
+sample count), `expected 0.15909090909090917 to be greater than 0.2` (the shoulder did not grow from the
+cowl to the tail), plus the three older claims the new family invalidates — `expected 0.07144478688524591 to
+be less than 0.04351311475409837` (the old flat side), `expected 0.3949771689497717 to be greater than 0.55`
+(the tail's belly radius) and `expected 0.3571428571428571 to be close to 0.35` (the cabin's own corner).
+Green after: `tests/render/airframe.test.ts` **73 passed, 3 skipped**.
+
+**Verified.** `npx vitest run tests/render` → 9 files, **160 passed, 3 skipped**; `npm test` → 32 files,
+**442 passed, 3 skipped**; `npm run sign-off` → **17 passed**; `npm run typecheck` → clean. The uneditable
+`tests/render/geometry.test.ts` passes 18/18, so the published span, tail span, fin height, wheel radius,
+track and overall length are where they were, and both cabin layout tables and the mirrored bands are
+untouched. No `npm run build`, no `dist/`, no commit, no push, and the dev server was never touched.
+
+**L25** (T16: the owner's ruling on the plan's three proportions, and the divergence it accepts).
+
+> "A ver aplica las tres entonces, lo que yo quiero es que se parezca lo más posible..."
+
+Three numbers the builder's plan disagrees with the model on, all applied to the **visible mesh** and
+all declared as shares of the **published wingspan**, never as typed metres:
+
+| proportion | before | now | declared ratio | where the ratio comes from |
+|---|---|---|---|---|
+| the hull's width (the cabin follows it) | 0.1067 m — 0.42 × the published 0.254 m propeller | **0.1354 m** | `FUSELAGE_WIDTH_TO_WINGSPAN` = **0.111 of the span** | the plan view: width/length 0.154 ÷ its own span/length 1.384 |
+| the cabin's depth (the hull's at the cabin) | 0.1145 m — 0.55 × the published 0.2082 m mean chord | **0.1232 m** | `FUSELAGE_HEIGHT_TO_WINGSPAN` = **0.101 of the span** | the side view: depth/length 0.140 ÷ the same 1.384 |
+| the wing's chord | 0.2082 m — published area ÷ published span | **0.1867 m** | `WING_CHORD_TO_SPAN` = **0.153 of the span** | its title block: 2208 sq.in. over 120" |
+
+His metres win over his percentages, and one of them needed the conversion: the hull is **26.9 %**
+wider, not the ~17 % the message reads, because 0.135 m against 0.1067 m is 1.269. The depth is
++7.6 % and the chord −10.3 %, as he said. `FUSELAGE_WIDTH_TO_PROP_DIAMETER` (0.42) and
+`FUSELAGE_HEIGHT_TO_WING_CHORD` (0.55) are gone: no dead ratio is left behind, and the L7 table's
+`cabin depth / overall length` and `fuselage width / depth` rows are superseded by the one above.
+
+**⚠ The divergence, stated as loudly here as it is in the code.** `geometry.wingArea` (0.254 m²) is a
+published fact and the **lift model reads it** — `src/core/forces.ts`, `src/core/aero.ts`, the stall
+speed and every band of §7 — while the drawn panel now carries the plan's chord, i.e.
+1.22 × 0.1867 = **0.228 m²**. The visible wing is **10.3 % smaller** than the wing that flies. That is
+accepted *for now*, for visual fidelity, as his sentence reads. The alternative — re-deriving
+`wingArea` from the visible chord, i.e. 0.228 m² — would move the lift coefficient the model needs at
+a given speed, the 7.3 m/s stall speed, the takeoff run and the whole measured set, and it is **the
+owner's separate decision, not a rendering one**. Nothing in this round touched the data file.
+
+**What else moved as a consequence, with the numbers.**
+
+- **The crown rose 7.6 mm** (0.0996 → 0.1072 m): the deck is a fraction of the hull's depth and the
+  greenhouse above it 0.42 of that depth, so both read the deeper hull. The cabin's own height went
+  0.0481 → 0.0517 m, and the wing's mid-plane follows the crown, as it must — the cabin's highest
+  point is still the wing's highest point, asserted on the mesh at the new proportions.
+- **The section is now about as deep as it is wide** (0.86, where it was 1.07): the plan's formers
+  read 0.84–1.02 (depth 1.68–2.03 half widths), so the hull that was a deep box is the plan's shape.
+  The test that said "the cabin is deeper than it is wide" now states the plan's band, and says so.
+- **The straight side is a tenth of the depth, not a quarter** (24 % → 10.3 % at the cabin, 8 % at
+  the widest stations): the two radii are shares of the *half width* and the section is no longer
+  deeper than wide, so they eat more of the depth. This is arithmetic, not a loosening: the plan's
+  own 3 %-width trace reads 18–34 % because it counts the stretch of each arc that has not yet
+  dropped 3 % of the width — about a fifth of a half width a side — and the test now asserts the
+  straight run **exactly** (`depth − shoulder − belly`) inside a 5–15 % band.
+- **The wing's trailing edge moved forward 21.5 mm, so the "vuelo" over the rear ramp is gone**:
+  his stations did not move (0.25 / 0.30 / 0.41 / 0.50 L, the leading edge on the windshield's end),
+  so with the shorter chord the trailing edge lands at 0.4971 L against the ramp's 0.50 L — the ramp
+  now ends **2.7 mm past** the trailing edge, where the published chord gave 0.019 m of overhang.
+  Recorded, not tuned: bringing it back would move a station he set, and that is his call. The test
+  that measured the sliver now measures its absence and says why.
+- **The spoken roof shortened with the chord it is defined by**: one chord by rule, so 0.5116 →
+  **0.4889 L** (0.1867 m), and `CABIN_LAYOUTS.spoken.roofRear` records the same arithmetic it always
+  did. `roofLength` now reads the *visible* chord; it still read the published mean chord after the
+  first wiring pass, and the spoken-layout run is what caught it (`expected 0.5116487025464366 to be
+  close to 0.4889066525871172`).
+- **The strut roots moved outboard 14.4 mm** with the hull's half width, and their fore-and-aft
+  separation narrowed 0.079 → 0.067 m with the chord (0.18 of the root chord each side); the tip
+  station, 0.3 chords behind the leading edge, moved 10 mm aft. `fuselageClearance` keeps every root
+  inside the 5 mm band the test allows, on the new, more rounded section.
+- **The section's thickness stays a tenth of the published mean chord** (0.0208 m), which is now
+  11 % of the chord of the panel it is drawn on. Left alone deliberately: re-basing it is a visual
+  knob nobody asked to turn, and the one-line note in `WING_THICKNESS_TO_CHORD` says so.
+
+**Test-first, observed.** The three proportions, the divergence and the two invariants were written
+first, with the three ratios declared but not yet wired, and run against the base mesh: the hull's
+width `expected 0.10668 to be close to 0.13542`, the depth `expected 0.11450819672131149 to be close
+to 0.12322000000000001`, the chord `expected 0.20819672131147543 to be close to 0.18666`, and the
+divergence `expected 0.254 to be close to 0.2277252`. Green after the wiring, and two further
+failures it caused were caught and fixed rather than re-banded: the flat side at `t=0.072`
+(`expected 0.09649817613340264 to be greater than 0.1`) and the cabin's slab
+(`expected 0.012108499999999994 to be greater than 0.01755885`), both the consequence in the list
+above.
+
+**Both cabin tables stay coherent.** With the switch flipped to `'spoken'` the render suite fails
+**exactly the two tests HEAD's own geometry already fails there** (`is as long as the published
+overall length…`, `expected 0.946999990885192 to be greater than 0.947`, and the overhang test, whose
+claims are the reference layout's by design) — no new incoherence, and the spoken roof is still
+exactly one chord, now the shorter one, so `tests/render/geometry.test.ts` was updated in the same
+round (`tests/render/airframe.test.ts` 82 tests, `tests/render/geometry.test.ts` 21).
+
+**Verified.** `npx vitest run tests/render` → 9 files, **169 passed, 3 skipped**; `npm test` → 32 files,
+**451 passed, 3 skipped**; `npm run sign-off` → **17 passed**; `npm run typecheck` → clean. No
+`npm run build`, no `dist/`, no commit, no push, and the dev server was never touched.
