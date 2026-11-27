@@ -932,3 +932,244 @@ completo más los alerones", T13) and now applies to the flap as much as to the 
 inboard edge sits on the centreline because that is what `spanwiseFraction` states; the drawing
 fixes neither that margin nor the split, so if the owner's photograph shows a gap between the two
 flaps it is a measurement away, not a shape this file invented.
+
+**L10** (T4's shapes corrected to the owner's photograph; the commits are the parent's, so the row
+stays at `—`).
+
+The owner's words, verbatim:
+
+> "La cola del cub se ve un poco rara, pensé que la forma era diferente. […] Así debería de verse la
+> cola, de hecho así se debería de ver todo el avión, es muy cuadrado y la cabina está rara modelada
+> también"
+
+and the reference he attached: a photograph of a real Super Cub in flight, copied for this unit at
+`/tmp/rc-ref/cub-tail.png` (700 × 474; the original is a Windows screenshot outside the repository
+and was never read). It is a **yellow/blue** airframe, which is **not** this project's FMS scheme:
+the photograph was used for **shape** only, and the paint is still the data file's and the profile's
+(`CUB_LIVERY`, one body colour, no checker block). What it shows that the mesh did not:
+
+1. the fin and rudder are **one curved outline** — a leading edge that rises out of a **dorsal
+   fillet** blending into the spine, a **rounded top**, and a rudder trailing edge that is itself a
+   gentle curve;
+2. the stabiliser is **rounded**: an elliptical-ish planform whose tips close on themselves and
+   whose elevator trailing edge is a curve, not a rectangle with cut corners;
+3. the rear fuselage has **no straight edges**: its top line drops away from the cabin's roof along
+   one continuous curve and its belly rises to meet it, and its sections get **rounder aft**;
+4. the cabin is a **rounded greenhouse** — deep, with glazing whose corners are radii and a section
+   that turns into the deck instead of meeting it at an edge.
+
+**Curves are geometry.** Nothing here subdivides a box or smooths a normal. The two families the
+builders did not have are declared on the profiles and built from sampled points the loft already
+knows how to draw:
+
+| shape | before (`89a69d5`) | after |
+|---|---|---|
+| stabiliser planform | linear taper to a 0.0441 m tip chord plus a 0.12-of-tip-chord corner arc — a squared tip | `chord(z) = rootChord · (1 − u)^0.5` to the tip: the chord **falls to zero over the last few per cent of the span** (`0.0201 m` at 98 %, `0` at the tip) and the trailing edge is a curve |
+| elevator | the same, hinged on a swept line at 42.1 % of each station's chord, stopping where the corner began | the same share at the **root**, on **one straight hinge** out to the tip's own leading edge; it covers **98.2 %** of the tail span and its trailing edge is the planform's curve |
+| fin and rudder | straight swept leading edge, vertical trailing edge, squared top, two corner arcs | a leading edge sampled on `x(v) = leadingEdgeX − (rootChord − tipChord)·v^1.2`, a rounded top, and a trailing edge that bows **15.0 mm** aft at mid height — sampled, not one segment |
+| rear fuselage | five stations from the cabin's rear to the tailpost: four straight panels meeting at four kinks | `cubAftStations` — **twenty-four stations** sampled from explicit formulas, top line `1 − 0.42 s^1.7`, belly `−1 + 0.76 s^1.35`, width, shoulder and belly radii all curving; the sections' radii share goes from 0.82 to **1.81** of the half width toward the tail |
+| cabin section | `cornerToHalfWidth` 0.12 — a box with clipped corners | **0.5**: a 33 mm flat roof, a crown and a belly turning on the same radius, and the glazing's own arcs follow it because they are lofted over the same ring |
+| cabin-fuselage sections | shoulder/belly 0.22/0.30: slab sides and clipped corners | 0.34/0.46 under the greenhouse, rising aft with the ship — still flat enough for the accent band to be painted on it |
+
+**Every one of those numbers is a declared shape, and the areas the file publishes stayed the
+contract.** The curves do move the silhouettes, and here is by how much and why:
+
+| surface | declared (L7) | drawn now | difference | why |
+|---|---|---|---|---|
+| tailplane | 0.0402 m² | **0.040900 m²** | **+1.74 %** | `root·(1−u)^0.5` encloses `2/3` of the root-chord rectangle where the nominal taper encloses `0.655`; the curve is the drawing's outline and the nominal taper is still what `span·(root+tip)/2` equals |
+| fin | 0.031 m² | **0.031781 m²** | **+2.52 %** | the leading edge's arc adds area and the trailing edge's bow and the rounded top take some back; the two exponents were read off the silhouette against the published area rather than tuned to a vertex count |
+
+The tests state those tolerances (3 % and 5 %) and measure the drawn outline by integrating it, not
+by trusting the dimension that produced it. A rounded tip is not licence to shrink a tail: the
+Cub's stabiliser is 0.7 mm² *larger* than declared, and the fin 2.5 %, both inside the boxes.
+
+**Two findings, both closed by building the honest part instead of bending a number.**
+
+- **A rounded planform has no bay, so its elevator cannot be a bay filler.** The Ranger's tailplane
+  is cut at the elevator's hinge inboard and the elevator fills that hole; its vertices *are* the
+  panel's skin. The Cub's panel is the full chord at every station, so an elevator laid on it would
+  z-fight and a deflection would cut into it. The Cub's elevator is therefore built the way the
+  ailerons and the flaps are — thickened 6 % about the mid-plane — and **not** the millimetre past
+  the trailing edge the aileron takes: the root's trailing edge *is* the published tail tip, and a
+  millimetre there made the whole model 1.137 m long instead of FMS's 1.136. The test for that
+  length already existed and caught it on the first GREEN run.
+- **A rudder cannot hinge on a curve.** On the trapezium the drawn 44 % share of each station's
+  chord is a straight raked line, because the taper and the sweep are one relation. On a curved
+  outline that same share is itself a curve, so the hinge is the **straight line** between the
+  root's and the top's hinge points — what a real rudder hangs on — and the fin's aft edge is that
+  same line, so a deflection opens no gap. The 42.1 % and 44.0 % the drawing measures are hence the
+  **root's** shares on the curved tail, and the surfaces grow slightly outboard of them.
+
+**S7, applied to the field this change orphaned.** The Cub's profile carried
+`tailplane.tipCornerToTipChord: 0.12`, which the rounded planform never reads. Rather than leave a
+number no builder uses, `ShapeProfile.tailplane.tipCornerToTipChord` became optional: the Ranger
+declares its 0.09 and the Cub declares no corner at all, and `PanelDimensions.cornerToTipChord` is
+documented as the cornered family's — 0 on a panel that has none. No other airframe's number moved.
+
+**File by file.** `src/render/geometry.ts`: `PanelDimensions.tipCurveExponent` and
+`FinDimensions.outline` (`FinOutline`); `ShapeProfile.tailplane.tipCurveExponent` and
+`ShapeProfile.fin.outline`; `cubAftStations` and the re-cut `CUB_FUSELAGE_STATIONS`;
+`panelPlanformAt`/`panelRoundStart` dispatch on the family (`panelChordAt` follows it, so the
+aileron, the flap and the elevator all read the same planform); `tailplaneGeometry`'s rounded
+station list; `elevatorGeometry`'s straight hinge and proud surface; `finLeadingEdgeAt`,
+`finTrailingEdgeAt`, `finChordAt` and the new `finHingeLine`; `finGeometry` and `rudderGeometry`
+sample their curves (`FIN_LEADING_EDGE_SAMPLES` 8, `FIN_TRAILING_EDGE_SAMPLES` 7); the hinge ribbon
+in `panelLinesGeometry` takes a fraction per station on the rounded tail and the rudder's hinge bar
+reads `finHingeLine`. `CUB_PROFILE`: `tipCurveExponent` 0.5, `fin.outline` {1.2, 0.07},
+`cornerToHalfWidth` 0.5, and prose that no longer calls the cabin a box.
+`src/render/airframe.ts` needed **no change**: it builds the same parts from the same functions.
+
+**The Ranger did not move a single vertex or a single number.** A `git archive 89a69d5` tree and this
+working tree (with `node_modules` symlinked) each built the Ranger's assembled model and dumped every
+mesh's position and colour attributes in traversal order, plus every number in `airframeDimensions`,
+at 17 significant digits: **18,937 lines each — 346 dimension numbers and 26,792 vertex/colour
+scalars across 30 meshes — and 0 differing**. Bit-identical, not "within tolerance": the two new
+fields are absent on every Ranger panel, so the cornered path is the code that ran before.
+
+**What is still not drawn, and is reported rather than fixed.** The fin's plate still starts at the
+**bottom** of the tail cone (`fin.baseY`), so 74 mm of its 221 mm height is buried and the *visible*
+fin is the plate's upper part — the L8 shape, untouched here, and it is the reason the fin's drawn
+area is measured against the 189 × 195 box rather than against the visible silhouette. The tail's
+root-share hinge noted above is the second: a drawing that measures the share at one station and a
+hinge that must be straight cannot both be drawn. Nothing under `src/data/`, `src/core/` or
+`src/app/` was touched, and no data field had to move for any curve.
+
+**The guards are tests, through the public interface** (`tests/render/geometry.test.ts`, 8 new and
+one rewritten): the cabin's corner is **a large share of its half width** (declared and measured on
+the lofted ring, and the belly's arc has points between its keel and its turn-under); the
+stabiliser's chord falls below a quarter of the root at 98 % of the span and to **0** at the tip, its
+trailing edge is **0.15 root chords** aft of the root-to-tip line at mid span, and the drawn planform
+integrates to within **3 %** of 0.0402 m²; the fin's leading edge leaves its straight root-to-tip line
+by more than **3 %** of the root chord (4.48 % drawn) and its trailing edge bows at least 2 mm while
+staying on `tailX`; **six or more** of the built plate's vertices lie exactly on that curve and the
+plate runs forward of the fin's leading edge by more than **0.4 dorsal-fillet runs**; the fin's drawn
+chord integrates to within **5 %** of 0.031 m²; the Cub's elevator reaches more than **95 %** of the
+tail span, is finite vertex by vertex and hinges in the tailplane's mid-plane; the rear fuselage's top
+line drops and its belly rises at every one of 600 samples, the slope changes at **twenty or more**
+stations (the table this replaced had four kinks) and the line departs the straight chord between its
+ends by more than 5 mm; the sections get rounder from the cabin to the tailpost; and the **Ranger
+keeps no such family at all** — no curve exponent, no outline, a squared tailplane tip and a straight
+fin sweep with a vertical trailing edge. The RED run was observed **before** the implementation —
+`npx vitest run tests/render/geometry.test.ts` → **5 failed | 58 passed (63)**, failing on the cabin's
+0.12 corner (`expected 0.11999999999999998 to be greater than 0.4`), the square tailplane tip
+(`expected 0.04391587498378557 to be less than 0.0355038365339777`), the straight fin leading edge
+(`expected 0 to be greater than 0.006432561917267991`) and the four-kink aft body
+(`expected 4 to be greater than or equal to 20`). Green after it: **63 passed**. Two harness errors
+were corrected on the way to green, each reported here rather than hidden: the cabin's ring was
+selected at `1e-9` against a **float32** position attribute (`NaN` ratios until the tolerance became
+`1e-6`), and the stabiliser's departure was asserted with the wrong sign — forward is `+x`, so an
+edge that lies *aft* of the straight line is a **smaller** x, and the assertion now measures
+`straight − drawn`.
+
+Verification, all green: `npx tsc --noEmit` exit 0; `npx vitest run` **623 passed | 3 skipped (626)**
+across 33 files, exit 0; `npm run sign-off` **17 passed**, exit 0, its 8 rows unchanged.
+
+**L11** (L10's reported defect closed: the fin is seated on the airframe it stands on; the commits are
+the parent's, so the row stays at `—`).
+
+L10 closed with the tail's curves and reported one thing it did not fix: the fin's plate started at
+`baseY` = the **bottom** of the tail cone, so a third of it was drawn *inside* the fuselage and the
+model showed only the plate's upper part. The parent read that as the likely cause of the owner's
+"la cola del cub se ve un poco rara" and sent it back, correctly: it was a defect, not a style
+choice. Measured before this entry, the plate's base sat **70.4 mm below the skin at the tailpost and
+95.5 mm below it at the fin's leading edge**, so the fin that was visible was **126–151 mm deep**
+where the drawing measures **221 mm** — between 32 % and 43 % of the drawn fin inside the hull.
+
+**The rule is now declared, not implied: where a fin's plate starts is its profile's `base`.**
+`ShapeProfile.fin.base` is `'tailCone' | 'skin'`, `FinDimensions.base` carries it, and the two
+families are different rules, not different numbers:
+
+| base | what the plate's bottom edge is | who declares it |
+|---|---|---|
+| `tailCone` | the straight line at `baseY`, the tail cone's **bottom**: the lower part of the plate is buried in the hull | the Ranger. Its mesh is what it has always been, and the differential below is the proof |
+| `skin` | `fuselageTopAt` — the fuselage's **own top line** — sampled along it from the rudder's hinge forward to the fillet's forward end | the PA-18, which is the airframe the owner is looking at |
+
+**The Cub's fin now stands on the airframe.** `fin.baseY` is the skin at the fin's leading-edge
+station (**0.07487 m**), the bottom edge follows the spine aft to the hinge, the top edge is that same
+spine plus `fin.height`, and the dorsal fillet is the ridge rising out of it forward of the leading
+edge. Nothing is sectioned away and nothing floats: **every point of the outline is at or above the
+skin at its own station, and the shallowest points are exactly on it** — the outline's minimum depth
+is `0` to twelve decimals.
+
+**The two drawn numbers now both mean the visible fin, and neither moved** (requirement 2):
+
+| number | before | now |
+|---|---|---|
+| the fin's depth above the fuselage | 126–151 mm, because a third was buried | **221.18 mm at every station** — the drawing's 195 units, read where it matters |
+| the visible area | 0.031 was the *nominal* taper's, and the visible silhouette was not measured | **0.031954 m²** for the fin and rudder outlines together, **+3.08 %** over the declared 0.031, the excess being the dorsal fillet the drawing does not separate and the leading edge's arc |
+| the plate's bounding box in `y` | 0.2212 m (the buried plate's extent) | **0.2161 m** — the one number that moved, and it moved because the base is no longer a straight line: the box is shorter than the fin by the 5.3 mm the spine drops between the fin's highest and lowest base points (11.3 mm of drop under the whole base, 1.9 mm across the flat top) |
+
+So the declared `height` and `area` are now the *visible* fin's, which is what L7's drawing measured;
+the bounding box is not the height any more and the test that used to read it now measures the depth
+above the skin instead (`gives the fin the drawn height and root chord, from the side view`).
+
+**The rudder is hinged to the fin it is now seated on.** `finHingeAt` is the one hinge both plates
+and the hinge ribbon read: on a seated fin its root is the skin at its own station, its top is that
+same skin plus the height, and the **straight line** between them is the axis the surface swings
+about — so the fin's aft edge and the rudder's forward edge are one line, the two outlines share their
+first point exactly, and the rudder's own bottom edge is the skin between the hinge and its bowed
+trailing edge. No gap under the rudder, no overlap onto the fin, and no curve in the hinge.
+
+**What the tail now looks like from the side, which is the point** (0.478 m of it, from the cabin's
+rear to the tailpost): the spine drops away from the cabin in one continuous curve to a **small round
+section 37 mm wide and 70 mm deep at the tailpost**; out of that spine a **dorsal fillet** rises
+forward of the fin and runs into the fin's leading edge, which arcs up and **139 mm aft** over the
+fin's height — a raked leading edge, not a strake; the top is a **rounded 15 mm flat** that follows
+the spine it stands on (dropping 1.9 mm over that flat) and sits **221 mm above the skin**; the
+trailing edge is the rudder's hinge, raking 67 mm forward as it descends, with the rudder's own
+trailing edge **bowing 15 mm aft** at mid height so the aft-most point of the whole model is still
+exactly the station the published 1.136 m puts it at. The fin's silhouette is a deep, swept, rounded
+surface standing on the fuselage, not two thirds of one with the rest inside it.
+
+**The joint at the top of the hinge, measured and reported rather than smoothed over.** Both plates
+round their own top corners, and where they meet the silhouette dips by the rudder's corner radius:
+**11.6 mm** on the Cub, against **11.2 mm** on the Ranger — the same construction, drawn that way
+since the fin existed. It is the one thing this entry leaves alone: it is not the burial the parent
+sent back, and changing the rule would move the Ranger's vertices, which the differential forbids.
+
+**The seam the tests measure is public.** The two outlines were pulled out of the builders into
+`finOutline(dimensions)` and `rudderOutline(dimensions)`, and the hinge into `finHingeAt(dimensions,
+v)`, which the plate builders, the hinge ribbon and the tail lens all read. The extraction was done
+first and verified byte for byte (the differential below) so the RED could name the seating defect
+instead of an import error.
+
+**File by file.** `src/render/geometry.ts`: `FinDimensions.base` and `ShapeProfile.fin.base`
+(the Ranger declares `tailCone`); `airframeDimensions` reads `baseY` from the skin on a seated fin,
+from the tail cone on a buried one, and gains the `frame` local the deck, the fin and the tail lens
+all measure the spine through; `seatedFinOutline` and `seatedRudderOutline` (new, above);
+`finOutline`/`rudderOutline`/`finHingeAt` extracted and exported; `finGeometry`/`rudderGeometry` are
+now their outline plus the plate; the rudder's swing axis comes from the two ends of `finHingeAt`;
+the hinge ribbon and the rudder's hinge bar read it too; the tail lens reads the fin's top **at its
+own station** (`fuselageTopAt(x) + height`), which moves it with the top it sits on. No change to
+`src/core/`, `src/data/`, `src/app/` or `src/render/airframe.ts`.
+
+**The Ranger did not move a single vertex — or a single existing number.** A `git archive 89a69d5`
+tree and this working tree (with `node_modules` symlinked) each built the Ranger's assembled model
+and dumped every mesh's position and colour attributes in traversal order: **18,591 lines each —
+0 differing**. The dimension dump differs by exactly the two keys this entry adds — `fin.base` and
+`profile.fin.base`, both `tailCone` — and by **no number at all**.
+
+**The guards are tests, through the public interface** (`tests/render/geometry.test.ts`, 2 new and 2
+re-pointed): the Cub's fin declares `base: 'skin'`; **every point of its outline is at or above the
+skin at its own station and the shallowest are exactly on it**; the **built plate** is checked vertex
+by vertex against the same line, which is where the tolerance is stated — the plate's own bevel,
+`fin.thickness × 0.25` = **2.1 mm**, the only thing the extrusion's bevel band can put below an
+outline, and it reaches it only at the fillet's cusp; the **depth above the skin is the declared
+0.22118 m, to twelve decimals**, and it is that same depth along the whole top edge; the **visible
+area** — the shoelace area of both outlines, fillet included — is within **6 %** of the declared
+0.031 m²; the rudder's outline is above the skin too, and both outlines **start at the same point**,
+the hinge's base, which is on the skin to twelve decimals; the built rudder, back in the airframe's
+axes, is within its own bevel of the skin; and the **Ranger still declares the buried base and its
+outline's lowest point is still `fin.baseY`**. The RED run was observed before the seated
+construction was written — `npx vitest run tests/render/geometry.test.ts` → **3 failed | 63 passed**:
+`expected -0.007064702287522429 to be greater than or equal to -0.0005` (the outline's bottom edge
+7.1 mm below the skin), `expected 0.011345010101424358 to be close to +0` (the rudder's lowest point
+11.3 mm *above* the skin, because the hinge still used the buried base) and `expected 0 to be greater
+than or equal to 6` (no plate vertex on the leading edge's arc while the base was still a straight
+line). Two more corrections were made on the way to green and are named as such: `finHingeAt` was
+first written with the tail-cone `y` (which is what the 11.3 mm was reporting), and one superseded
+assertion — the plate's bounding-box height — was re-pointed at the depth above the skin, because the
+box is no longer the fin's height now that its base follows the spine.
+
+Verification, all green: `npx tsc --noEmit` exit 0; `npx vitest run` **626 passed | 3 skipped (629)**
+across 33 files, exit 0; `npm run sign-off` **17 passed**, exit 0, its 8 rows unchanged.
