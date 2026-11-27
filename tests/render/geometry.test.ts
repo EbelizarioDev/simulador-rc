@@ -17,28 +17,38 @@
 
 import { readFileSync } from 'node:fs';
 
-import { Box3, type BufferGeometry } from 'three';
+import { Box3, Vector3, type BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { validateAircraft, type Aircraft } from '../../src/core/aircraft';
 import { AIRCRAFT } from '../../src/app/flight';
 import {
   airframeDimensions,
+  aileronGeometry,
+  cabinGeometry,
+  canopyFrameGeometry,
   canopyGeometry,
   finGeometry,
   fuselageGeometry,
+  fuselageRingPoints,
   gearLegGeometry,
+  panelChordAt,
+  panelPlanformAt,
   propellerDiscGeometry,
   propellerGeometry,
   tailplaneGeometry,
   wheelGeometry,
   wingGeometry,
+  wingTipCheckersGeometry,
   CABIN_RISE_TO_FUSELAGE_DEPTH,
   CABIN_WIDTH_TO_FUSELAGE_WIDTH,
+  CANOPY_MEMBER_HALF_WIDTH_M,
+  CHECKER_SPAN_TO_TIP_CHORD,
   FUSELAGE_HEIGHT_TO_WINGSPAN,
   FUSELAGE_WIDTH_TO_WINGSPAN,
   WHEEL_SEGMENTS,
   WING_CHORD_TO_SPAN,
+  WING_DIHEDRAL_RAD,
   WING_THICKNESS_TO_CHORD,
 } from '../../src/render/geometry';
 
@@ -76,6 +86,47 @@ function bounds(geometry: BufferGeometry): Box3 {
 function extent(geometry: BufferGeometry, axis: 'x' | 'y' | 'z'): number {
   const box = bounds(geometry);
   return box.max[axis] - box.min[axis];
+}
+
+/** Every vertex of a geometry, as points a test can measure. */
+function pointsOf(geometry: BufferGeometry): Vector3[] {
+  const attribute = geometry.getAttribute('position');
+  const points: Vector3[] = [];
+  for (let index = 0; index < attribute.count; index += 1) {
+    points.push(new Vector3(attribute.getX(index), attribute.getY(index), attribute.getZ(index)));
+  }
+  return points;
+}
+
+/** Is a point of a section's own plane inside the ring that outlines it? */
+function insideRing(ring: readonly { y: number; z: number }[], y: number, z: number): boolean {
+  let inside = false;
+  for (let index = 0, previous = ring.length - 1; index < ring.length; previous = index, index += 1) {
+    const a = ring[index] as { y: number; z: number };
+    const b = ring[previous] as { y: number; z: number };
+    if (a.y > y !== b.y > y && z < ((b.z - a.z) * (y - a.y)) / (b.y - a.y) + a.z) {
+      inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** How far a point of a section's own plane is from the ring's outline. */
+function distanceToRing(ring: readonly { y: number; z: number }[], y: number, z: number): number {
+  let nearest = Number.POSITIVE_INFINITY;
+  for (let index = 0; index < ring.length; index += 1) {
+    const a = ring[index] as { y: number; z: number };
+    const b = ring[(index + 1) % ring.length] as { y: number; z: number };
+    const dy = b.y - a.y;
+    const dz = b.z - a.z;
+    const lengthSquared = dy * dy + dz * dz;
+    const blend =
+      lengthSquared > 0
+        ? Math.min(Math.max(((y - a.y) * dy + (z - a.z) * dz) / lengthSquared, 0), 1)
+        : 0;
+    nearest = Math.min(nearest, Math.hypot(y - (a.y + dy * blend), z - (a.z + dz * blend)));
+  }
+  return nearest;
 }
 
 describe('the airframe dimensions come from the data file', () => {
@@ -209,6 +260,300 @@ describe('the meshes measure what the dimensions say', () => {
     expect(box.max.y).toBeGreaterThan(dimensions.fuselageHeight / 2);
     expect(box.min.y).toBeLessThan(dimensions.fuselageHeight / 2);
     expect(box.min.x).toBeGreaterThan(dimensions.wing.leadingEdgeX);
+  });
+});
+
+/**
+ * The windshield is the greenhouse's whole front face.
+ *
+ * The owner, flying the free camera round the model: the windshield read as "a small
+ * rectangle" because it was one flat quad in the middle of the front ramp — from the
+ * ramp's base up to the roof, inside ±zInset — so the ramp's chamfered corners and the
+ * tops of its flanks stayed body red. The fix is a pane lofted over the greenhouse's own
+ * sections, so the glass is the whole sloped face, and these measure that reading as
+ * numbers: the pane runs the ramp's whole run, reaches the ramp's base's own crown and
+ * the glazing's sill, spans the section's full width at every station, and stands a
+ * paint's proudness outside the skin without climbing out of the crown.
+ */
+describe('the windshield is the greenhouse\'s whole front face', () => {
+  const dimensions = airframeDimensions(AIRCRAFT);
+  const { cabin } = dimensions;
+  const points = pointsOf(canopyGeometry(dimensions));
+
+  /** The crown of the cabin's own front ring, measured off the greenhouse's mesh. */
+  const frontRingTop = ((): number => {
+    const attribute = cabinGeometry(dimensions).getAttribute('position');
+    let top = Number.NEGATIVE_INFINITY;
+    for (let index = 0; index < attribute.count; index += 1) {
+      if (Math.abs(attribute.getX(index) - cabin.frontX) < 1e-6) {
+        top = Math.max(top, attribute.getY(index));
+      }
+    }
+    return top;
+  })();
+
+  /** The greenhouse's top line on the ramp: the cabin's front ring's crown up to the roof. */
+  const rampTopAt = (x: number): number => {
+    const run = cabin.frontX - cabin.roofFrontX;
+    const along = Math.min(Math.max((cabin.frontX - x) / run, 0), 1);
+    return frontRingTop + (cabin.roofY - frontRingTop) * along;
+  };
+
+  it('runs the ramp from the hood\'s edge to the roof\'s front, at the section\'s full height', () => {
+    const xs = points.map((point) => point.x);
+    const forward = Math.max(...xs);
+    const aft = Math.min(...xs);
+    // The pane covers the ramp's whole run and stays on it: it starts at the hood's top
+    // edge and ends at the roof's front, a frame member's width inside each.
+    expect(forward).toBeLessThan(cabin.frontX);
+    expect(forward).toBeGreaterThan(cabin.frontX - 0.01);
+    expect(aft).toBeGreaterThan(cabin.roofFrontX);
+    expect(aft).toBeLessThan(cabin.roofFrontX + 0.01);
+    expect(forward - aft).toBeCloseTo(cabin.frontRun - 2 * CANOPY_MEMBER_HALF_WIDTH_M, 6);
+    // Its lower edge is the glazing's own sill — the band runs down the flanks — and its
+    // crown at the forward station is the ramp's base ring's crown, not a band mid-ramp.
+    const lowest = Math.min(...points.map((point) => point.y));
+    expect(lowest).toBeLessThanOrEqual(cabin.sillY + 1e-6);
+    expect(lowest).toBeGreaterThan(cabin.deckY);
+    const atBase = points.filter((point) => point.x > forward - 1e-6);
+    // The pane's own forward station is the frame's half-width inside the hood's edge, so its
+    // crown is that station's own top line — the base ring's, 4 mm up the ramp.
+    expect(Math.max(...atBase.map((point) => point.y))).toBeCloseTo(rampTopAt(forward), 3);
+  });
+
+  it('spans the section\'s full width at every station, chamfers and flanks included', () => {
+    // The old pane stopped at ±zInset, i.e. a corner and a half inboard of the widest
+    // point: every station of the new pane reaches the section's slab.
+    const stations = new Map<string, number>();
+    for (const point of points) {
+      const key = point.x.toFixed(9);
+      stations.set(key, Math.max(stations.get(key) ?? 0, Math.abs(point.z)));
+    }
+    expect(stations.size).toBeGreaterThanOrEqual(3);
+    const narrowest = Math.min(...stations.values());
+    expect(narrowest).toBeGreaterThan(cabin.halfWidth - 0.002);
+    // And the widest vertex of the whole pane is on the section's skin, proud of it.
+    expect(Math.max(...points.map((point) => Math.abs(point.z)))).toBeGreaterThan(
+      cabin.halfWidth,
+    );
+    expect(Math.max(...points.map((point) => Math.abs(point.z)))).toBeLessThan(
+      cabin.halfWidth + 0.002,
+    );
+  });
+
+  it('stands proud of the section it follows and never leaves the greenhouse', () => {
+    let buried = 0;
+    let adrift = 0;
+    let outOfCrown = 0;
+    for (const point of points) {
+      const section = {
+        halfWidth: cabin.halfWidth,
+        top: rampTopAt(point.x),
+        bottom: cabin.deckY,
+        shoulder: cabin.corner,
+        corner: cabin.corner,
+      };
+      const ring = fuselageRingPoints(section);
+      if (insideRing(ring, point.y, point.z)) {
+        buried += 1;
+      }
+      if (distanceToRing(ring, point.y, point.z) > 0.002) {
+        adrift += 1;
+      }
+      if (point.y <= cabin.deckY || point.y >= cabin.roofY) {
+        outOfCrown += 1;
+      }
+    }
+    // Outside the cabin's skin, hugging it, and between the deck and the crown.
+    expect(buried).toBe(0);
+    expect(adrift).toBe(0);
+    expect(outOfCrown).toBe(0);
+  });
+
+  it('frames the pane with members that follow it instead of standing off it', () => {
+    const frame = pointsOf(canopyFrameGeometry(dimensions));
+    // No member is buried inside the glass or left hanging outboard of it: every frame vertex
+    // is on the pane's own section, a paint's prouder still. Three millimetres covers the two
+    // millimetres the sill trim deliberately drops below the sill plus the section's own
+    // proudness — a flat strip in the old code stood off the shoulder by 25 mm.
+    let adrift = 0;
+    for (const point of frame) {
+      if (point.x > cabin.frontX || point.x < cabin.roofFrontX - 0.005) {
+        continue;
+      }
+      const section = {
+        halfWidth: cabin.halfWidth,
+        top: rampTopAt(point.x),
+        bottom: cabin.deckY,
+        shoulder: cabin.corner,
+        corner: cabin.corner,
+      };
+      const ring = fuselageRingPoints(section);
+      if (distanceToRing(ring, point.y, point.z) > 0.003) {
+        adrift += 1;
+      }
+    }
+    expect(adrift).toBe(0);
+  });
+});
+
+/**
+ * The wingtip checkers run to the leading edge and stop at the ailerons.
+ *
+ * The owner: the stickers "run to the front of the wing … and not over the ailerons".
+ * The block used to be the aft 60 % of the chord — exactly the aileron's bay — so these
+ * measure the new block off the aircraft's own data: its forward row is the leading edge
+ * itself, its aft row is the hinge line the aileron swings from (`fixedChord` over the
+ * local chord), both tips and both surfaces, and the cells stay square over the longer
+ * block instead of turning into slivers.
+ */
+describe('the wingtip checkers run to the leading edge and stop at the ailerons', () => {
+  const dimensions = airframeDimensions(AIRCRAFT);
+  const { wing, aileron } = dimensions;
+  const checkers = wingTipCheckersGeometry(dimensions);
+  const points = pointsOf(checkers);
+  const semi = wing.span / 2;
+
+  /** Where the wing's mid-plane is at a station: the checker block straddles it. */
+  const midPlane = (absZ: number): number =>
+    wing.midPlaneY + Math.tan(WING_DIHEDRAL_RAD) * absZ;
+
+  /** The chordwise fraction a vertex sits at, from the leading edge. */
+  const fractionOf = (point: Vector3): number => {
+    const planform = panelPlanformAt(wing, Math.abs(point.z));
+    return (planform.leadingX - point.x) / planform.chord;
+  };
+
+  /** The aileron's hinge, as a fraction of the chord at a station: the block's own limit. */
+  const hingeFractionAt = (absZ: number): number => aileron.fixedChord / panelChordAt(wing, absZ);
+
+  /** One tip's surface: the upper or the lower skin of one wing. */
+  const face = (side: 1 | -1, surface: 1 | -1): Vector3[] =>
+    points.filter(
+      (point) =>
+        Math.sign(point.z) === side &&
+        (point.y - midPlane(Math.abs(point.z))) * surface > 0,
+    );
+
+  it('keeps the tip spanwise block on both surfaces of both tips', () => {
+    const blockSpan = wing.tipChord * CHECKER_SPAN_TO_TIP_CHORD;
+    expect(bounds(checkers).max.z).toBeCloseTo(semi, 5);
+    expect(bounds(checkers).min.z).toBeCloseTo(-semi, 5);
+    expect(bounds(checkers).max.z - (semi - blockSpan)).toBeCloseTo(blockSpan, 5);
+    for (const side of [1, -1] as const) {
+      const tip = points.filter((point) => Math.sign(point.z) === side);
+      expect(Math.min(...tip.map((point) => Math.abs(point.z)))).toBeCloseTo(
+        semi - blockSpan,
+        5,
+      );
+      for (const surface of [1, -1] as const) {
+        const painted = face(side, surface);
+        expect(painted.length).toBeGreaterThan(0);
+        // Both surfaces say the same thing about the chord: the block is one sticker on
+        // each skin, not one surface with a mirror-image defect. The forward-most row is the
+        // leading edge to within a millionth of the chord, the plate's own float precision.
+        expect(Math.abs(Math.min(...painted.map(fractionOf)))).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it('starts on the leading edge and ends on the aileron hinge, never past it', () => {
+    for (const side of [1, -1] as const) {
+      for (const surface of [1, -1] as const) {
+        const painted = face(side, surface);
+        // The forward-most row is the leading edge itself.
+        expect(Math.abs(Math.min(...painted.map(fractionOf)))).toBeLessThan(1e-6);
+        // The aft-most row is the hinge line, derived from the data's own aileron chord.
+        let beyond = 0;
+        for (const point of painted) {
+          if (fractionOf(point) > hingeFractionAt(Math.abs(point.z)) + 1e-9) {
+            beyond += 1;
+          }
+        }
+        expect(beyond).toBe(0);
+        expect(
+          Math.max(
+            ...painted.map(
+              (point) => fractionOf(point) - hingeFractionAt(Math.abs(point.z)),
+            ),
+          ),
+        ).toBeCloseTo(0, 6);
+      }
+    }
+  });
+
+  it('never crosses onto the moving surface\'s own footprint', () => {
+    for (const side of [1, -1] as const) {
+      const part = aileronGeometry(dimensions, side);
+      const attribute = part.geometry.getAttribute('position');
+      let forward = Number.NEGATIVE_INFINITY;
+      for (let index = 0; index < attribute.count; index += 1) {
+        const point = new Vector3(
+          attribute.getX(index),
+          attribute.getY(index),
+          attribute.getZ(index),
+        )
+          .applyQuaternion(part.orientation)
+          .add(part.origin);
+        forward = Math.max(forward, point.x);
+      }
+      // The aileron's own bay: outboard of it the tip's corner rounds the leading edge aft
+      // and there is no moving surface left to cross.
+      const aft = Math.min(
+        ...points
+          .filter(
+            (point) =>
+              Math.sign(point.z) === side && Math.abs(point.z) <= aileron.outerZ + 1e-9,
+          )
+          .map((point) => point.x),
+      );
+      // The aileron's leading edge *is* the hinge line, and the checkers stop on it.
+      expect(aft).toBeGreaterThanOrEqual(forward - 1e-6);
+      expect(aft - forward).toBeCloseTo(0, 6);
+    }
+  });
+
+  it('keeps the cells squarish over the longer block', () => {
+    // The grid, measured on the mesh: the spanwise boundaries are the distinct |z|
+    // values, and a chordwise boundary where the colour changes is a row boundary (a
+    // cell's own chordwise strips share its colour, so they do not read as rows).
+    const painted = face(1, 1);
+    const inner = Math.min(...painted.map((point) => Math.abs(point.z)));
+    const attribute = checkers.getAttribute('color');
+    const boundaries = new Map<string, Set<string>>();
+    const positions = checkers.getAttribute('position');
+    for (let index = 0; index < positions.count; index += 1) {
+      const point = new Vector3(
+        positions.getX(index),
+        positions.getY(index),
+        positions.getZ(index),
+      );
+      if (
+        Math.sign(point.z) !== 1 ||
+        point.y - midPlane(Math.abs(point.z)) <= 0 ||
+        Math.abs(Math.abs(point.z) - inner) > 1e-6
+      ) {
+        continue;
+      }
+      const colour = `${attribute.getX(index).toFixed(3)},${attribute.getY(index).toFixed(3)},${attribute.getZ(index).toFixed(3)}`;
+      const key = fractionOf(point).toFixed(9);
+      const seen = boundaries.get(key) ?? new Set<string>();
+      seen.add(colour);
+      boundaries.set(key, seen);
+    }
+    const fractions = [...boundaries.keys()].map(Number).sort((a, b) => a - b);
+    // The forward-most and the aft-most boundaries are the block's own edges, not rows.
+    const rows =
+      fractions.filter((u) => (boundaries.get(u.toFixed(9)) as Set<string>).size > 1).length + 1;
+    const columns = new Set(painted.map((point) => Math.abs(point.z).toFixed(6))).size - 1;
+    expect(rows).toBeGreaterThanOrEqual(3);
+    expect(columns).toBeGreaterThanOrEqual(3);
+    // Roughly square cells: the block's real depth over its rows against its span over
+    // its columns, rather than long slivers in either direction.
+    const cellChord = aileron.fixedChord / rows;
+    const cellSpan = (wing.tipChord * CHECKER_SPAN_TO_TIP_CHORD) / columns;
+    expect(cellChord / cellSpan).toBeGreaterThan(0.75);
+    expect(cellChord / cellSpan).toBeLessThan(1.33);
   });
 });
 

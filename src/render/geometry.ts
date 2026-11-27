@@ -396,6 +396,24 @@ export const CANOPY_SILL_FRACTION = 0.62;
 export const WINDSCREEN_RAKE = 0.45;
 
 /**
+ * Half the width of a dark member of the greenhouse's frame, metres.
+ *
+ * One number for two jobs, so they cannot drift apart: a frame member is eight millimetres
+ * wide, and the glazing stops this far short of the ramp's base and of the roof's front, so
+ * the header and the front pillar cap the pane's edges instead of the glass ending in the air.
+ */
+export const CANOPY_MEMBER_HALF_WIDTH_M = 0.004;
+
+/**
+ * How many bands the windshield is lofted in, between the hood's edge and the roof's front.
+ *
+ * The ramp is one ruled surface, so a single band would already be exact. It is cut into a
+ * few stations anyway, the way the hull is: a reader can follow the ramp station by station,
+ * and any wobble in the section it is lofted over shows up as one band instead of the pane.
+ */
+export const WINDSHIELD_BANDS = 3;
+
+/**
  * How proud of the fuselage the glazing stands.
  *
  * The owner: "la cabina queda al mismo nivel del fuselaje" — the canopy is flush in
@@ -418,15 +436,29 @@ export const CANOPY_PROUD_FACTOR = 1.005;
  * The wingtip checker block, which is this aircraft's most identifiable marking.
  * Geometry, never a texture: `Tres cuartos - superior.jpg` and the underside shot
  * both show it on the upper and the lower surface of both tips.
+ *
+ * Its chordwise extent is not a ratio any more. The owner's reading of the stickers is
+ * "run to the front of the wing … and not over the ailerons", so the block runs from the
+ * leading edge aft to the aileron's hinge line — which the data file already places, as
+ * `controlSurfaceChordM.aileron` over the local chord. `wingTipCheckerGrid` derives it.
  */
 export const CHECKER_SPAN_TO_TIP_CHORD = 0.55;
 
-/** The checker block's chordwise share, from the trailing edge forward. */
-export const CHECKER_CHORD_FRACTION = 0.6;
-
-/** The checker grid: two chordwise rows by four spanwise columns, as photographed. */
-export const CHECKER_ROWS = 2;
+/**
+ * The checker block's spanwise cells: four, which is the count the photographs show, and
+ * the unit the chordwise rows are derived from.
+ */
 export const CHECKER_COLUMNS = 4;
+
+/**
+ * How many chordwise strips each checker cell is cut into, in the cell's own colour.
+ *
+ * The wing's skin is a loft through the `CHORDWISE` samples, so it is faceted, and the
+ * cell that reaches the leading edge would otherwise be one flat quad chording across the
+ * nose's bend — floating a couple of millimetres off the foam at its aft edge. Two strips
+ * put the paint back on the facets without changing a single cell's outline or colour.
+ */
+export const CHECKER_CELL_STRIPS = 2;
 
 /** How far a painted band stands off the surface it is painted on, metres. */
 export const PAINT_PROUD_M = 0.0004;
@@ -555,6 +587,15 @@ export const SECTION_BELLY_CENTRE = 11;
 
 /** The factor a painted band stands off the skin by, so it cannot z-fight. */
 export const SECTION_PROUD_FACTOR = 1.012;
+
+/**
+ * How much prouder than the glazing the frame's members stand, as a factor of the section.
+ *
+ * The glazing stands `SECTION_PROUD_FACTOR` off the skin, and half a millimetre beyond that
+ * is a member laid on the glass — enough to be seen, little enough not to float: on the
+ * flanks half a millimetre, at the crown a fifth of one.
+ */
+const CANOPY_FRAME_PROUD_FACTOR = SECTION_PROUD_FACTOR + 0.008;
 
 /* -------------------------------------------------------------------------- */
 /* Dimensions                                                                  */
@@ -1565,6 +1606,31 @@ function airfoilHalfThickness(u: number, thickness: number): number {
 }
 
 /**
+ * Half thickness of a section at a chordwise fraction, **as the loft draws it**.
+ *
+ * The panel's skin is not the analytic section: it is a loft through the `CHORDWISE`
+ * samples, so between two of them the surface is the straight facet joining them, and it
+ * lies inside the analytic curve wherever the curve bends. Anything painted on the skin has
+ * to read this, not the curve — a sticker at the leading edge drawn from the curve would
+ * chord across the nose's bend and float a couple of millimetres off the foam.
+ */
+function airfoilHalfThicknessOnSkin(u: number, thickness: number): number {
+  const clamped = Math.min(Math.max(u, 0), 1);
+  for (let index = 0; index < CHORDWISE.length - 1; index += 1) {
+    const from = CHORDWISE[index] as number;
+    const to = CHORDWISE[index + 1] as number;
+    if (clamped <= to) {
+      const blend = (clamped - from) / (to - from);
+      return (
+        airfoilHalfThickness(from, thickness) +
+        (airfoilHalfThickness(to, thickness) - airfoilHalfThickness(from, thickness)) * blend
+      );
+    }
+  }
+  return airfoilHalfThickness(1, thickness);
+}
+
+/**
  * The lowest point of a lofted section's skin, which is the largest half thickness
  * over the chordwise samples the loft actually draws — not half the nominal
  * thickness, which the NACA polynomial never quite reaches at a sampled station.
@@ -2069,16 +2135,6 @@ export function fuselageGeometry(dimensions: AirframeDimensions): BufferGeometry
   );
 }
 
-/**
- * The cabin glazing: the wraparound greenhouse of a Cessna-shaped trainer, built as
- * a lofted band over the fuselage's own section so it cannot float off it.
- *
- * It is a *shell* rather than a bubble: the windshield, the side windows and the
- * skylight are one transparent surface whose lower edge sits on the fuselage side,
- * which is what the real cabin looks like from outside. No frame and no glass
- * texture — the repository is text-only, so the shape and the dark smoke tint do
- * the work.
- */
 /** One greenhouse section: a rounded rectangle from the deck up to a local top. */
 function cabinSectionAt(cabin: CabinDimensions, top: number): FuselageSection {
   // The greenhouse is the cabin's own rounded rectangle: one radius at both the roof and the
@@ -2168,60 +2224,127 @@ export function cabinGeometry(dimensions: AirframeDimensions): BufferGeometry {
 }
 
 /**
- * The glazing: the panes *in* the greenhouse's sides.
+ * The greenhouse's own right half-section at a station, from the crown's apex down to
+ * `floor` and standing `scale` times the section's own radii proud of it.
  *
- * A windshield on the front slope, two side windows a side (split by the mullion) on
- * the flat sides, and a rear window on the aft slope. They are thin panes a fraction
- * of a millimetre proud of the cabin's own skin, which is what makes them read as
- * glass set into the greenhouse rather than as a sticker on the fuselage.
+ * This is what makes the glazing *the section* rather than a rectangle laid over it: the
+ * run comes from `fuselageRingPoints`, the function the greenhouse's volume is lofted
+ * from, so the pane bends over the crown's shoulder — the chamfer the owner saw in body
+ * red — and its flank edge lands on the sill the side windows' lower edge is declared at.
+ * Scaling a point about the section's own centre is the same offset `fuselageStripeGeometry`
+ * paints its band with, and it is affine in the station, so a pane lofted between two
+ * stations is exactly the surface those stations stand on: proud of the skin at every x.
+ */
+function glazingHalfArc(
+  cabin: CabinDimensions,
+  x: number,
+  scale: number,
+  floor: number = cabin.sillY,
+): { y: number; z: number }[] {
+  const section = cabinSectionAt(cabin, cabinTopAt(cabin, x));
+  return glazingProfileHalf(section, floor).map((point) => scaledPoint(section, point, scale));
+}
+
+/** How many samples the belly's arc gets between the flank's turn-under and the sill. */
+const GLAZING_BELLY_SAMPLES = 3;
+
+/**
+ * A section's right half from the crown's apex down to `floor`, sampled the same number of
+ * times at every station.
+ *
+ * The crown, the shoulder and the flat flank are the section's **own** ring points, so the
+ * pane passes exactly through the shape the greenhouse's volume is drawn with and cannot
+ * chord across a corner of it. Only the belly below the flank is resampled: the sill is a
+ * height, not a ring vertex, and it falls between two of them — and the number of ring
+ * vertices above it changes from station to station. A loft between two arcs of different
+ * lengths would twist, pairing a point on one side of the crown with one on the other, so
+ * the belly is cut analytically: an arc point at the sill, and two between it and the
+ * flank's turn-under. The analytic arc stands outside the loft's own chords, never inside
+ * them, so the extra proudness always clears the skin.
+ */
+function glazingProfileHalf(
+  section: FuselageSection,
+  floor: number,
+): { y: number; z: number }[] {
+  const ring = fuselageRingPoints(section);
+  const run = ring.slice(0, SECTION_RIGHT_SLAB_BOTTOM + 1);
+  const { belly } = fuselageSectionRadii(section);
+  const slabBottom = section.bottom + belly;
+  const cut = Math.min(Math.max(floor, section.bottom), slabBottom);
+  const reach =
+    belly > 1e-12 ? Math.asin(Math.min(Math.max((slabBottom - cut) / belly, 0), 1)) : 0;
+  for (let sample = 1; sample <= GLAZING_BELLY_SAMPLES; sample += 1) {
+    const angle = (reach * sample) / GLAZING_BELLY_SAMPLES;
+    run.push({
+      y: slabBottom - belly * Math.sin(angle),
+      z: section.halfWidth - belly + belly * Math.cos(angle),
+    });
+  }
+  return run;
+}
+
+/**
+ * The windshield's stations, front to rear: the ramp's own run, from the hood's top edge up
+ * to the roof's front, inset by half a frame member at each end so the header and the front
+ * pillar cap the pane's edges.
+ */
+function windshieldStations(cabin: CabinDimensions): number[] {
+  const front = cabin.frontX - CANOPY_MEMBER_HALF_WIDTH_M;
+  const rear = cabin.roofFrontX + CANOPY_MEMBER_HALF_WIDTH_M;
+  const stations: number[] = [];
+  for (let band = 0; band <= WINDSHIELD_BANDS; band += 1) {
+    stations.push(front + ((rear - front) * band) / WINDSHIELD_BANDS);
+  }
+  return stations;
+}
+
+/**
+ * The glazing: the greenhouse's **whole front face**, wrapped round its own section.
+ *
+ * The owner, with the free camera in his hand, saw the windshield as "a small rectangle".
+ * It was one flat quad in the middle of the front ramp — from the ramp's base up to the
+ * roof, inside ±`zInset` — so the ramp's chamfered corners and the tops of its flanks were
+ * painted body red, and the glass read as a sticker on the nose of the cabin.
+ *
+ * The pane is now a grid lofted over the cabin's own sections (`cabinSectionAt` and
+ * `fuselageRingPoints`, the functions the greenhouse's volume is built from): at every
+ * station it runs from the sill on one flank, over the crown, down to the sill on the other.
+ * That is the owner's requirement in his own terms — the *whole* front face, the full width
+ * at every height including the corner chamfers, and onto part of each flank so the corner
+ * reads as glass. One wraparound pane, divided into the windshield and the two side windows
+ * by the frame's mullion, instead of a rectangle with red corners.
+ *
+ * Its lower edge is the cabin's declared `sillY` — the glazing's lower edge, which the side
+ * window's flat pane used to draw — and its head is the greenhouse's own top line
+ * (`cabinTopAt`), so no pane can climb out of the crown the way the round of L21's ramp
+ * extension did.
  */
 export function canopyGeometry(dimensions: AirframeDimensions): BufferGeometry {
-  const { cabin, wing } = dimensions;
-  const stations = cabinStations(cabin);
-  const windshieldBase = stations[0] as { x: number; top: number };
-  const roofFront = stations[1] as { x: number; top: number };
-  const zPane = cabin.halfWidth + 0.0006;
-  const zInset = cabin.halfWidth - cabin.corner * 0.5;
-  const sill = cabin.sillY;
-  // With the wing's leading edge at the roof's front station the glass lives on the front
-  // ramp, ahead of the wing: the windshield on the slope and two panes a side on its flanks.
-  const paneFront = cabin.frontX - 0.005;
-  const paneRear = Math.max(wing.leadingEdgeX + 0.004, cabin.rearX);
-  const mullionX = (paneFront + paneRear) / 2;
-  /**
-   * The pane's head at a station: the greenhouse's own top line, 4 mm inside its skin — the ramp
-   * on the windshield's slope, the flat roof over the panes' aft run. Never above the crown.
-   */
-  const paneTop = (x: number): number => cabinTopAt(cabin, x) - 0.004;
+  const { cabin } = dimensions;
+  const inside = new Vector3(cabin.stationX, cabin.deckY + cabin.height / 2, 0);
   const positions: number[] = [];
-  const quad = (a: Vector3, b: Vector3, c: Vector3, d: Vector3): void => {
-    pushQuad(positions, a, b, c, d, new Vector3(cabin.stationX, cabin.deckY + cabin.height / 2, 0));
-  };
-
-  // The windshield: the front ramp's slope, inside its frame.
-  quad(
-    new Vector3(windshieldBase.x - 0.004, windshieldBase.top + 0.004, zInset),
-    new Vector3(roofFront.x + 0.004, cabin.roofY - 0.005, zInset),
-    new Vector3(roofFront.x + 0.004, cabin.roofY - 0.005, -zInset),
-    new Vector3(windshieldBase.x - 0.004, windshieldBase.top + 0.004, -zInset),
-  );
-  // The side panes: two a side on the ramp's flanks, split by the mullion, their heads on the
-  // ramp's slope so they read as windows in the cabin's side.
-  for (const side of [1, -1] as const) {
-    const z = side * zPane;
-    const runs: [number, number][] = [
-      [paneRear, mullionX - 0.004],
-      [mullionX + 0.004, paneFront],
-    ];
-    for (const [x0, x1] of runs) {
-      if (x1 - x0 < 0.004) {
-        continue;
-      }
-      quad(
-        new Vector3(x0, sill, z),
-        new Vector3(x1, sill, z),
-        new Vector3(x1, paneTop(x1), z),
-        new Vector3(x0, paneTop(x0), z),
+  const stations = windshieldStations(cabin);
+  // One arc per station, left flank to right flank: the right half's mirror, then the right
+  // half itself, so the two sides are symmetric to the last bit.
+  const arcs = stations.map((x) => {
+    const half = glazingHalfArc(cabin, x, SECTION_PROUD_FACTOR);
+    const left = half
+      .slice(1)
+      .reverse()
+      .map((point) => ({ y: point.y, z: -point.z }));
+    return [...left, ...half].map((point) => new Vector3(x, point.y, point.z));
+  });
+  for (let index = 0; index < arcs.length - 1; index += 1) {
+    const current = arcs[index] as Vector3[];
+    const next = arcs[index + 1] as Vector3[];
+    for (let point = 0; point < current.length - 1; point += 1) {
+      pushQuad(
+        positions,
+        current[point] as Vector3,
+        next[point] as Vector3,
+        next[point + 1] as Vector3,
+        current[point + 1] as Vector3,
+        inside,
       );
     }
   }
@@ -2229,56 +2352,102 @@ export function canopyGeometry(dimensions: AirframeDimensions): BufferGeometry {
 }
 
 /**
- * The greenhouse's dark frame: a sill trim along each side, the mullion between the
- * side windows, the windshield's header and the rear post, and a drip rail across the
- * flat roof. Thin raised quads on the cabin's own skin, so nothing reads as paint on
- * the fuselage.
+ * The greenhouse's dark frame: the pillars between the panes, the sill trim and the header.
+ *
+ * Every member used to be a flat vertical strip at z = ±(halfWidth + 1.2 mm) reaching from
+ * the sill up to the crown's own height, which worked only while the panes were flat planes
+ * at the same z. Now that the glazing follows the greenhouse's section, a flat strip would
+ * stand off it by up to a centimetre at the sill and 25 mm at its head — a blade in the air
+ * beside the shoulder. So a member is a **stave of the pane's own arc**: the same section,
+ * standing `CANOPY_FRAME_PROUD_FACTOR` instead of `SECTION_PROUD_FACTOR`, from the sill up to
+ * the crown's edge. That is what an A-pillar is on the real cabin, and the sill trim runs
+ * along the glazing's lower edge for the same reason.
  */
 export function canopyFrameGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const { cabin, wing } = dimensions;
-  const stations = cabinStations(cabin);
-  const roofFront = stations[1] as { x: number; top: number };
-  const zFrame = cabin.halfWidth + 0.0012;
-  const sill = cabin.sillY;
+  const inside = new Vector3(cabin.stationX, cabin.deckY + cabin.height / 2, 0);
+  const positions: number[] = [];
+  const quad = (a: Vector3, b: Vector3, c: Vector3, d: Vector3): void => {
+    pushQuad(positions, a, b, c, d, inside);
+  };
+  const halfMember = CANOPY_MEMBER_HALF_WIDTH_M;
   const paneFront = cabin.frontX - 0.005;
   const paneRear = Math.max(wing.leadingEdgeX + 0.004, cabin.rearX);
   const mullionX = (paneFront + paneRear) / 2;
-  const positions: number[] = [];
-  const quad = (a: Vector3, b: Vector3, c: Vector3, d: Vector3): void => {
-    pushQuad(positions, a, b, c, d, new Vector3(cabin.stationX, cabin.deckY + cabin.height / 2, 0));
-  };
-  /** A member across the cabin: its two ends take the greenhouse's own top line. */
-  const post = (x: number): void => {
+
+  /**
+   * A member across the glass: the pane's own arc, from the crown's edge down the flank to
+   * the sill, as a narrow band in x. Both ends of every member land on the pane, so nothing
+   * is buried in it and nothing hangs off it.
+   */
+  const pillar = (x: number): void => {
     for (const side of [1, -1] as const) {
-      const z = side * zFrame;
-      quad(
-        new Vector3(x - 0.004, sill - 0.004, z),
-        new Vector3(x + 0.004, sill - 0.004, z),
-        new Vector3(x + 0.004, cabinTopAt(cabin, x) + 0.002, z),
-        new Vector3(x - 0.004, cabinTopAt(cabin, x) + 0.002, z),
+      const forward = glazingHalfArc(cabin, x + halfMember, CANOPY_FRAME_PROUD_FACTOR).slice(
+        SECTION_ROOF_RIGHT,
       );
+      const aft = glazingHalfArc(cabin, x - halfMember, CANOPY_FRAME_PROUD_FACTOR).slice(
+        SECTION_ROOF_RIGHT,
+      );
+      const points = Math.min(forward.length, aft.length);
+      for (let index = 0; index < points - 1; index += 1) {
+        const a = forward[index] as { y: number; z: number };
+        const b = forward[index + 1] as { y: number; z: number };
+        const c = aft[index + 1] as { y: number; z: number };
+        const d = aft[index] as { y: number; z: number };
+        quad(
+          new Vector3(x + halfMember, a.y, side * a.z),
+          new Vector3(x + halfMember, b.y, side * b.z),
+          new Vector3(x - halfMember, c.y, side * c.z),
+          new Vector3(x - halfMember, d.y, side * d.z),
+        );
+      }
     }
   };
-  /** The sill trim, following the ramp's slope so it cannot sink into the cabin. */
+
+  // The A-pillar at the front of the side window, the mullion between the two, and the rear
+  // post — the same three stations the windows have always been divided at.
+  pillar(paneRear - halfMember);
+  pillar(mullionX);
+  pillar(paneFront);
+
+  // The sill trim: a two-millimetre band along the glazing's own lower edge, on each side,
+  // from the rear post to the front one. It follows the section because the glass does.
+  const stations = windshieldStations(cabin);
+  const sillEdge = (x: number, drop: number): { y: number; z: number } => {
+    const arc = glazingHalfArc(cabin, x, CANOPY_FRAME_PROUD_FACTOR, cabin.sillY - drop);
+    return arc[arc.length - 1] as { y: number; z: number };
+  };
   for (const side of [1, -1] as const) {
-    const z = side * zFrame;
-    quad(
-      new Vector3(paneRear - 0.004, sill - 0.005, z),
-      new Vector3(paneFront, sill - 0.005, z),
-      new Vector3(paneFront, sill - 0.001, z),
-      new Vector3(paneRear - 0.004, sill - 0.001, z),
-    );
+    for (let index = 0; index < stations.length - 1; index += 1) {
+      const front = stations[index] as number;
+      const rear = stations[index + 1] as number;
+      const a = sillEdge(front, 0);
+      const b = sillEdge(front, 0.002);
+      const c = sillEdge(rear, 0.002);
+      const d = sillEdge(rear, 0);
+      quad(
+        new Vector3(front, a.y, side * a.z),
+        new Vector3(front, b.y, side * b.z),
+        new Vector3(rear, c.y, side * c.z),
+        new Vector3(rear, d.y, side * d.z),
+      );
+    }
   }
-  post(paneRear - 0.004);
-  post(mullionX);
-  post(paneFront);
-  // The drip rail along the roof's front edge, where the windshield meets the roof.
+
+  // The header along the roof's front edge, where the windshield meets the roof: from the
+  // pane's own crown up onto the roof's skin, so it caps the glass instead of hovering over it.
   const zRail = cabin.roofHalfWidth + 0.0012;
+  const railFront = stations[stations.length - 1] as number;
+  const railRear = cabin.roofFrontX - halfMember;
+  const crown = glazingHalfArc(cabin, railFront, SECTION_PROUD_FACTOR)[0] as {
+    y: number;
+    z: number;
+  };
   quad(
-    new Vector3(roofFront.x + 0.004, cabin.roofY + 0.0012, zRail),
-    new Vector3(roofFront.x - 0.004, cabin.roofY + 0.0012, zRail),
-    new Vector3(roofFront.x - 0.004, cabin.roofY + 0.0012, -zRail),
-    new Vector3(roofFront.x + 0.004, cabin.roofY + 0.0012, -zRail),
+    new Vector3(railFront, crown.y, zRail),
+    new Vector3(railRear, cabin.roofY + 0.0012, zRail),
+    new Vector3(railRear, cabin.roofY + 0.0012, -zRail),
+    new Vector3(railFront, crown.y, -zRail),
   );
   return finish(positions);
 }
@@ -2687,7 +2856,7 @@ function panelSurfacePoint(
   const midPlane = dihedral ? wingMidPlaneY(station, panel.midPlaneY) : panel.midPlaneY;
   return new Vector3(
     planform.leadingX - u * planform.chord,
-    midPlane + surface * (airfoilHalfThickness(u, thickness) + proud),
+    midPlane + surface * (airfoilHalfThicknessOnSkin(u, thickness) + proud),
     z,
   );
 }
@@ -2719,19 +2888,64 @@ function roundedRectangle(
 }
 
 /**
+ * The wingtip checker block's grid at one tip: where it starts, how wide it is, and how it is
+ * cut into cells.
+ *
+ * The owner's two statements are the rule: the stickers "run to the front of the wing … and
+ * not over the ailerons". So the block's chordwise extent is **the wing's own fixed chord**,
+ * from the leading edge (u = 0) aft to the aileron's hinge — `controlSurfaceChordM.aileron`,
+ * the data file's own chord, over the local panel chord (`panelChordAt`), which is the hinge
+ * fraction the aileron geometry itself is built from. Nothing is hand-tuned: move the
+ * aileron's chord in the data file and the stickers stop where the hinge does.
+ *
+ * The cells then follow the block's **real proportions**, which is what the counts are for:
+ * the block is `fixedChord` deep and `CHECKER_SPAN_TO_TIP_CHORD × tipChord` wide, so the four
+ * spanwise columns the photographs show need `round(columns × depth / width)` chordwise rows
+ * — five on the Ranger's 0.132 m over 0.103 m, i.e. 26 × 26 mm cells — instead of the two
+ * rows of 56 × 26 mm slivers that the old aft-of-the-aileron block was cut into.
+ */
+export interface CheckerGrid {
+  /** The inboard end of the spanwise block, metres from the centreline. */
+  readonly innerZ: number;
+  /** The block's span, tipwards of `innerZ`. */
+  readonly span: number;
+  readonly rows: number;
+  readonly columns: number;
+  /** The chord fraction the block covers at a station, measured from the leading edge. */
+  readonly chordFractionAt: (absZ: number) => number;
+}
+
+/** The wingtip checker block's grid, derived from the aileron's own chord. */
+export function wingTipCheckerGrid(dimensions: AirframeDimensions): CheckerGrid {
+  const wing = dimensions.wing;
+  const span = wing.tipChord * CHECKER_SPAN_TO_TIP_CHORD;
+  const innerZ = wing.span / 2 - span;
+  const depth = dimensions.aileron.fixedChord;
+  return {
+    innerZ,
+    span,
+    // At least two rows, so a shorter aileron cannot turn the block into one band.
+    rows: Math.max(2, Math.round((CHECKER_COLUMNS * depth) / span)),
+    columns: CHECKER_COLUMNS,
+    chordFractionAt: (absZ: number): number =>
+      Math.min(1, depth / panelChordAt(wing, absZ)),
+  };
+}
+
+/**
  * The wingtip checker block, in geometry.
  *
  * This is the most identifiable marking the Ranger carries: a black-and-white
  * checkerboard on both tips, upper and lower surface (`Tres cuartos - superior.jpg`,
  * `Tren de aterrizaje-Vista inferior.jpg`). It is cut into a grid of small quads laid
  * on the wing's own skin, each cell a flat colour, so it is geometry and not a
- * texture — the repository stays text-only.
+ * texture — the repository stays text-only. The grid's chordwise limits are the
+ * aileron's hinge, derived in `wingTipCheckerGrid`, so no sticker reaches the moving
+ * surface.
  */
 export function wingTipCheckersGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const wing = dimensions.wing;
-  const semi = wing.span / 2;
-  const blockSpan = wing.tipChord * CHECKER_SPAN_TO_TIP_CHORD;
-  const innerZ = semi - blockSpan;
+  const grid = wingTipCheckerGrid(dimensions);
   const dark = new Color(LIVERY.checkerDark);
   const light = new Color(LIVERY.checkerLight);
   const positions: number[] = [];
@@ -2739,35 +2953,38 @@ export function wingTipCheckersGeometry(dimensions: AirframeDimensions): BufferG
 
   for (const side of [1, -1] as const) {
     for (const surface of [1, -1] as const) {
-      for (let row = 0; row < CHECKER_ROWS; row += 1) {
-        for (let column = 0; column < CHECKER_COLUMNS; column += 1) {
-          const u0 = 1 - CHECKER_CHORD_FRACTION + (CHECKER_CHORD_FRACTION * row) / CHECKER_ROWS;
-          const u1 = 1 - CHECKER_CHORD_FRACTION + (CHECKER_CHORD_FRACTION * (row + 1)) / CHECKER_ROWS;
-          const z0 = side * (innerZ + (blockSpan * column) / CHECKER_COLUMNS);
-          const z1 = side * (innerZ + (blockSpan * (column + 1)) / CHECKER_COLUMNS);
+      for (let row = 0; row < grid.rows; row += 1) {
+        for (let column = 0; column < grid.columns; column += 1) {
+          const z0 = side * (grid.innerZ + (grid.span * column) / grid.columns);
+          const z1 = side * (grid.innerZ + (grid.span * (column + 1)) / grid.columns);
+          // The hinge fraction is read at each edge of the cell, so the block's aft boundary is
+          // the hinge line even where the tip's corner rounds the chord — and never past it.
+          const inner = grid.chordFractionAt(Math.abs(z0));
+          const outer = grid.chordFractionAt(Math.abs(z1));
           const colour = (row + column) % 2 === 0 ? dark : light;
-          const cells = [
-            [u0, z0],
-            [u1, z0],
-            [u1, z1],
-            [u0, z1],
-          ] as const;
-          const corners = cells.map(([u, z]) =>
-            panelSurfacePoint(wing, z, u, surface, true, PAINT_PROUD_M),
-          ) as Vector3[];
-          // A cell is a quad on the skin: wound from the cell's own normal against
-          // the side of the wing it is painted on, so neither the mirrored wing nor
-          // the underside ends up inside out.
-          const first = corners[0] as Vector3;
-          const along = new Vector3().subVectors(corners[1] as Vector3, first);
-          const across = new Vector3().subVectors(corners[2] as Vector3, first);
-          const normal = new Vector3().crossVectors(along, across);
-          const order =
-            normal.y * surface < 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3];
-          for (const index of order) {
-            const corner = corners[index] as Vector3;
-            positions.push(corner.x, corner.y, corner.z);
-            colours.push(colour.r, colour.g, colour.b);
+          for (let strip = 0; strip < CHECKER_CELL_STRIPS; strip += 1) {
+            const from = (row + strip / CHECKER_CELL_STRIPS) / grid.rows;
+            const to = (row + (strip + 1) / CHECKER_CELL_STRIPS) / grid.rows;
+            const corners = [
+              panelSurfacePoint(wing, z0, from * inner, surface, true, PAINT_PROUD_M),
+              panelSurfacePoint(wing, z0, to * inner, surface, true, PAINT_PROUD_M),
+              panelSurfacePoint(wing, z1, to * outer, surface, true, PAINT_PROUD_M),
+              panelSurfacePoint(wing, z1, from * outer, surface, true, PAINT_PROUD_M),
+            ];
+            // A cell is a quad on the skin: wound from the cell's own normal against
+            // the side of the wing it is painted on, so neither the mirrored wing nor
+            // the underside ends up inside out.
+            const first = corners[0] as Vector3;
+            const along = new Vector3().subVectors(corners[1] as Vector3, first);
+            const across = new Vector3().subVectors(corners[2] as Vector3, first);
+            const normal = new Vector3().crossVectors(along, across);
+            const order =
+              normal.y * surface < 0 ? [0, 2, 1, 0, 3, 2] : [0, 1, 2, 0, 2, 3];
+            for (const index of order) {
+              const corner = corners[index] as Vector3;
+              positions.push(corner.x, corner.y, corner.z);
+              colours.push(colour.r, colour.g, colour.b);
+            }
           }
         }
       }

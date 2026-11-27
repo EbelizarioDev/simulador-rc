@@ -59,8 +59,30 @@ Consequence: the five files in `Reference/` (untracked, never committed, never b
 `.gitignore`) settle the planform, the tip and fin shapes, the strut arrangement, the gear rake and the
 livery. Where a photograph and the marketing description disagree, the photograph wins. Where a
 photograph and a *published dimension* disagree, the published dimension still wins, and the
-disagreement is written down (see L2 and L6). The "RANGER" lettering, the checkered markings and the
-fin's flag are images, so they are absent by rule.
+disagreement is written down (see L2 and L6). The "RANGER" lettering and the fin's flag are images, so
+they are absent by rule; the checkered tip markings are cut into geometry (S17), not carried as an image.
+
+**S17 — The wingtip checker block runs from the leading edge to the aileron's hinge.**
+Consequence: the block is not a chordwise fraction of the wing's chord. `wingTipCheckerGrid` puts its aft
+boundary at `aileron.fixedChord / panelChordAt(wing, absZ)` — the hinge fraction the aileron's own
+geometry is built from, so the stickers reach the hinge line and never cross onto the moving surface — and
+runs it forward from `u = 0`, the leading edge itself. Its spanwise block stays `CHECKER_SPAN_TO_TIP_CHORD`
+of the tip chord in `CHECKER_COLUMNS` columns, and the chordwise rows are derived from the block's real
+proportions (`round(CHECKER_COLUMNS × fixedChord / span)`, never fewer than two) so the cells stay roughly
+square instead of becoming slivers. Each cell is emitted as `CHECKER_CELL_STRIPS` chordwise quads in its
+own colour, so the paint lies on the facets the loft actually draws at the nose instead of chording across
+them.
+
+**S16 — The glazing is the greenhouse's whole front face, and its frame rides that arc.**
+Consequence: `canopyGeometry` lofts one pane over the greenhouse's own sections — `cabinSectionAt` over
+`fuselageRingPoints`, the functions the cabin's volume is drawn from — at the stations
+`windshieldStations` gives (`WINDSHIELD_BANDS + 1` of them, half a frame member inside the hood's edge and
+the roof's front). At every station the arc runs from the sill (`cabin.sillY`) on one flank, over the crown
+and both shoulder chamfers, to the sill on the other, standing `SECTION_PROUD_FACTOR` off the skin: the
+whole sloped face is glass, the section's full width at every height, wrapping onto part of each flank. No
+member of the frame is a flat strip at the half width: the A-pillar, the mullion, the rear post and the
+sill trim are bands of that same arc standing `CANOPY_FRAME_PROUD_FACTOR`, and the header runs from the
+pane's crown onto the roof's skin.
 
 **S15 — The cabin's flat roof is one wing chord long.**
 > "la cabina (sin rampas, cortando el trapecio para que sea un cuadrado) tiene como largo el tamaño del ala, o sea el ancho de la misma, no el largo. El ancho de las alas, es el largo que tiene la cabina sin contar las rampas."
@@ -436,8 +458,9 @@ of the cabin's depth, **25.2 mm** of visible step — that grows out of the roof
 planform and carries the wing clear of the fuselage. The struts, their fittings and the wingtip lights
 follow the new height because they are derived from `panelUndersideY`. A test measures the step and
 requires it to be more than a tenth of the cabin's depth. The cabin, meanwhile, is **flush**: the glazing
-is 0.005 proud instead of 0.02, so it neither humps the roof nor z-fights with it, and the wing's saddle
-is the only step left in the profile.
+stands `SECTION_PROUD_FACTOR` off the greenhouse's own section — scaled about that section's centre, so it
+neither humps the roof nor z-fights with it (S16) — and the wing's saddle is the only step left in the
+profile.
 
 **The proportions, as measured — stated so the next round has numbers.** Measured with no image tooling
 on this host (no PIL, no ImageMagick, no ffmpeg): the photographs were read by eye at the sizes
@@ -463,12 +486,15 @@ is slightly larger than the eye reads, both because the wing's area and the leng
 **What was added, and against which photograph.**
 
 - **Wing saddle fairing** (`wingPylon`) — the step. `Tres cuartos lateral.jpg`, front and side views.
-- **Flush cabin and its frame** — the glazing at 0.005 proud, plus the windshield header, the mullion
-  between the side windows and the rear post, on top of the roof band and lower edges. `Morro.jpg`,
+- **Flush cabin and its frame** — the glazing stands `SECTION_PROUD_FACTOR` proud of the greenhouse's own
+  section, and the windshield header, the mullion between the side windows, the front and rear posts and
+  the sill trim ride that same arc at `CANOPY_FRAME_PROUD_FACTOR`: S16 restates what the pane and its frame
+  became once the free camera showed the glass reading as a small rectangle. `Morro.jpg`,
   `Tres cuartos lateral.jpg`.
-- **Wingtip checkers** (`wingTipCheckers`) — two rows by four columns on both surfaces of both tips,
-  as flat cells laid on the wing's own skin, black and white by *vertex colour*: geometry, never a
-  texture. `Tres cuartos - superior.jpg`, `Tren de aterrizaje-Vista inferior.jpg`.
+- **Wingtip checkers** (`wingTipCheckers`) — flat cells on both surfaces of both tips, black and white by
+  *vertex colour*: geometry, never a texture. Where the block stops is S17: from the leading edge to the
+  aileron's hinge, derived, in the rows the block's own proportions give.
+  `Tres cuartos - superior.jpg`, `Tren de aterrizaje-Vista inferior.jpg`.
 - **Panel lines and joints** (`panelLines`) — the two-section fuselage's seam and the cowl's panel line
   as collars round the hull, a door post fore and aft on each side, the aileron's and the elevator's
   hinge ribbons on both faces, and the rudder's hinge bar down the fin's trailing edge.
@@ -499,13 +525,15 @@ are one mesh for four blocks; the panel lines are one mesh for ten bands.
 **Where I had to choose.** Three, again in the order they matter:
 1. **How big the step is.** The photograph reads as a fifth to a quarter of the cabin's depth; I took
    the smaller end (0.22, 25 mm) so the wing reads as carried, not as a biplane's upper surface.
-2. **"Flush" against z-fighting.** Exactly flush would make the glazing coplanar with the fuselage's
-   skin; I keep half a millimetre of skin (0.5 %), which is sub-millimetre at any viewing distance and
-   therefore flush to the eye, and the test bounds it at 1 % of the cabin's depth.
+2. **"Flush" against z-fighting.** Exactly flush would make the glazing coplanar with the cabin's skin,
+   so it stands `SECTION_PROUD_FACTOR` off the greenhouse's own section instead — sub-millimetre at the
+   crown and under a millimetre on the flanks, and therefore flush to the eye (S16), with the assembly
+   test keeping the pane's head below the crown.
 3. **Where the checker block stops.** The underside shot suggests it runs to the tip's edge and wraps
-   the leading edge; I stop it at the tip's corner and at 60 % of the chord, because the tip's rounded
-   corner would otherwise fold a cell over the edge. One constant
-   (`CHECKER_SPAN_TO_TIP_CHORD`/`CHECKER_CHORD_FRACTION`) moves it if the owner reads it differently.
+   the leading edge, and that is where it runs now: from the leading edge aft to the aileron's hinge,
+   which the data file's own aileron chord places (`wingTipCheckerGrid`, S17).
+   `CHECKER_SPAN_TO_TIP_CHORD` still keeps the spanwise block short of the tip's rounded corner, so no
+   cell folds over the edge.
 
 **Measured, this round.** Test-first: seven new assembly and detail tests were written before the
 geometry and failed with, among others,
@@ -657,9 +685,10 @@ windshield is a slope from a front edge at 32 % of the greenhouse's height up to
 its length; the roof is flat with the dark band; the rear window slopes down over the last 22 %; the
 glazing's lower edge sits 6 % above the deck. Its corners are the same foamy rounded-rectangle family as
 the hull's, its base sits on the deck's own section, and it is a **closed solid** (`loftClosed` with caps),
-not a shell. The glazing is now five panes *in* its sides (windshield, two side windows a side, rear
-window), a fraction of a millimetre proud, with the frame — sill trim, A- and C-pillars, the mullion, and
-the drip rail across the roof — raised on the cabin's own skin.
+not a shell. The glazing is one pane lofted over the greenhouse's own sections (S16): the windshield on
+the front ramp — the whole sloped face, over the crown and both shoulder chamfers and onto both flanks,
+its lower edge at the sill — divided into the windshield and two side windows a side by the frame, whose
+pillars and sill trim are staves of that same arc rather than flat strips raised on the skin.
 
 **Defect 2 — the misplaced band.** It was the **wingtip checker block on the left wing**, and the cause is
 in one line: `panelSurfacePoint` was handed a *signed* z and used that value as the spanwise station in
