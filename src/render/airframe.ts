@@ -9,7 +9,8 @@
  * shows it rotating late and flat, and there is no place here to add a nose-up
  * flourish that would hide it. The owner then rejected the *shape* (S1 of
  * `odd/tasks/airframe-fidelity.md`), and this slice answers that with geometry, not
- * with animation: `geometry.ts` builds a Ranger, and this file mounts it.
+ * with animation: `geometry.ts` builds each airframe from its own shape profile, and
+ * this file mounts it.
  *
  * **There are exactly three moving paths**, and all of them are the pilot's:
  *
@@ -34,10 +35,11 @@
  *
  * Materials are plain, untextured colours: the shapes carry the model, and a
  * texture would be a binary asset in a repository that stays text-only. The
- * livery is the red original of the owner's photographs — red over the belt line,
- * white beneath it, a navy stripe, a black propeller with white tips — and the
- * markings that are images (the "RANGER" lettering, the fin's flag) are absent by
- * the repository's own rule.
+ * palette is the airframe's own, from its shape profile — the Ranger's red
+ * original (red over the belt line, white beneath it, a navy stripe, a black
+ * propeller with white tips) or the Cub's single colour with its own trim — and
+ * the markings that are images (the "RANGER" lettering, the fin's flag) are absent
+ * by the repository's own rule.
  */
 
 import {
@@ -80,13 +82,13 @@ import {
   thirdWheelHubGeometry,
   wheelGeometry,
   wheelHubGeometry,
-  LIVERY,
   wingGeometry,
   wingStrutGeometry,
   wingTipCheckersGeometry,
   type AirframeDimensions,
   type HingedGeometry,
   type NavLightDimensions,
+  type ShapeProfile,
   type ThirdStationId,
 } from './geometry';
 import { nedToThree } from './frame';
@@ -149,16 +151,18 @@ export interface AirframeModel {
 }
 
 /**
- * The trainer's livery: the **red original**, from the owner's photographs.
+ * An airframe's materials, built from the palette its shape profile declares.
  *
+ * The Ranger's is the **red original** from the owner's photographs:
  * `Reference/Lateral.jpg` and `Reference/Morro.jpg` settle it — a red upper cowl,
  * upper fuselage and fin; white beneath the belt line and under the wings; a dark
  * blue accent stripe along the fuselage side; a dark canopy frame with a roof band;
- * a black propeller with white tips; a light spinner and light hubs. The two-tone
- * surfaces carry their boundary as *vertex colours* (`geometry.ts` tints them), so
- * those materials are white with `vertexColors`, because three multiplies the two.
- * The "RANGER" lettering, the checkered markings and the fin's flag are images, so
- * they are absent by the repository's own rule.
+ * a black propeller with white tips; a light spinner and light hubs. A Super Cub's is
+ * one colour over the whole airframe, so the same table gives one tone. The
+ * two-tone surfaces carry their boundary as *vertex colours* (`geometry.ts` tints
+ * them), so those materials are white with `vertexColors`, because three multiplies
+ * the two. The "RANGER" lettering, the checkered markings and the fin's flag are
+ * images, so they are absent by the repository's own rule.
  */
 interface Livery {
   /** Two-tone by vertex colour: white here, red-over-white in the geometry. */
@@ -190,7 +194,8 @@ interface Livery {
   readonly navLightTail: Material;
 }
 
-function livery(): Livery {
+function livery(profile: ShapeProfile): Livery {
+  const palette = profile.livery;
   const matte = (color: number, roughness: number, metalness = 0): Material =>
     new MeshStandardMaterial({ color, roughness, metalness });
   /** A surface whose colours come from its own vertices: white, so they show as tinted. */
@@ -208,13 +213,13 @@ function livery(): Livery {
     fuselage: tinted(0.55),
     wing: tinted(0.5),
     tailplane: tinted(0.5),
-    fin: matte(LIVERY.red, 0.5),
+    fin: matte(palette.body, 0.5),
     trim: tinted(0.5),
     // The glazing is the black of the real model's windshield: dark, and nearly opaque, so no
     // body colour shows through it. `opacity` stays below 1 only so the tinted material is drawn
     // in the transparent pass, where its double side sorts against the cabin's roof.
     canopy: new MeshStandardMaterial({
-      color: 0x0b0f13,
+      color: palette.glass,
       roughness: 0.12,
       metalness: 0.1,
       transparent: true,
@@ -223,10 +228,10 @@ function livery(): Livery {
     }),
     // The cabin's pillars, sill and roof rail carry the body colour: the dark belongs to
     // the panes and to the canopy's own frame edge, not to the greenhouse's volume.
-    canopyFrame: matte(LIVERY.red, 0.5),
-    stripe: matte(LIVERY.blue, 0.5),
-    propeller: matte(LIVERY.propeller, 0.6),
-    propellerTip: matte(LIVERY.propellerTip, 0.55),
+    canopyFrame: matte(palette.body, 0.5),
+    stripe: matte(palette.accent, 0.5),
+    propeller: matte(palette.propeller, 0.6),
+    propellerTip: matte(palette.propellerTip, 0.55),
     disc: new MeshStandardMaterial({
       color: 0xdfe6ea,
       roughness: 1,
@@ -236,7 +241,7 @@ function livery(): Livery {
       side: DoubleSide,
     }),
     tyre: matte(0x191919, 0.95),
-    hub: matte(LIVERY.hub, 0.45, 0.05),
+    hub: matte(palette.hub, 0.45, 0.05),
     leg: matte(0xb8bec4, 0.35, 0.65),
     strut: matte(0x23252a, 0.6),
     detail: new MeshStandardMaterial({
@@ -314,10 +319,10 @@ function angle(value: number): number {
   return value + 0;
 }
 
-/** Build the whole airframe from the airframe's own data file. */
+/** Build the whole airframe from its own data file and its own shape profile. */
 export function buildAirframe(aircraft: Aircraft): AirframeModel {
   const dimensions = airframeDimensions(aircraft);
-  const materials = livery();
+  const materials = livery(dimensions.profile);
   const group = new Group();
   group.name = 'airframe';
 

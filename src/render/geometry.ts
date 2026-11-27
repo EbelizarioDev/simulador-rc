@@ -34,11 +34,34 @@
  * taildragger. Shape and proportion carry that reading; the repository is text-only, so
  * there is no image anywhere and the livery is flat colour.
  *
+ * **Two airframes, one set of builders, and one seam between them.** The registry
+ * flies two models (S6 of `odd/tasks/pa18-super-cub.md`), and the second one is not
+ * a Ranger: a Super Cub is a tube-and-fabric taildragger with a boxy cabin under a
+ * 41.2° windshield, a round cowling, a high wing seated on the cabin's roof, its
+ * own drawn tail and a single-colour livery. So the shapes the data file cannot
+ * carry — the fuselage's station table, the cabin's layout and section radii, the
+ * planform's tip rounding, the nose treatment, the palette and the marking set —
+ * are declared per airframe as a `ShapeProfile`, and every builder reads the
+ * profile of the aircraft whose dimensions it was handed. The Ranger's profile is
+ * its previous values, constant for constant, so its mesh did not move a vertex;
+ * the Cub's profile is the owner's drawing (`Reference/Super_Cub.dwg`, L7 of the
+ * task document) carried onto FMS's published figures. A third airframe is a third
+ * profile, not a second copy of this file and not an `if` in a builder.
+ *
+ * **The profile is selected by the airframe's own name, and an unknown name is an
+ * error.** The schema has no field for shapes — `validateAircraft` refuses an
+ * unknown top-level key (S7) — so the lookup is by the `name` the data file
+ * already carries, and an airframe nobody registered throws with the profiles it
+ * does know instead of quietly being drawn as a Ranger. That gap (F4) is recorded
+ * in the task document rather than smuggled in as an extra key nobody reads.
+ *
  * **The visible wing is smaller than the wing that flies — on purpose, for now.** The
  * builder's plan (`Reference/Hostettler_Cessna_150_merged.pdf`) reads the chord as 0.153 of the
- * span, so the drawn panel carries 0.187 m and 0.228 m². `geometry.wingArea` is a published fact
+ * span, so the drawn panel carries 0.187 m and 0.228 m². That is the **Ranger's** profile: the
  * (0.254 m²) and the lift model, the stall speed and every measured band read it, so the two are
- * 10.3 % apart: the mesh is the smaller wing. That divergence is the owner's ruling for visual
+ * 10.3 % apart: the mesh is the smaller wing. (The Cub's profile draws its published mean chord,
+ * so its panel's area is the published 0.420 m²: the divergence below is the Ranger's, stated and
+ * not repeated.) That divergence is the owner's ruling for visual
  * fidelity ("lo que yo quiero es que se parezca lo más posible") and his open decision to close or
  * not — `WING_CHORD_TO_SPAN` carries the flag, the tests assert it, and L25 of
  * `odd/tasks/airframe-fidelity.md` states it beside the alternative.
@@ -283,17 +306,24 @@ export const CABIN_LAYOUT: CabinLayout = 'reference';
  * the owner's and the chord is his later ruling (L25). The cabin is still the smaller of the two, and
  * its roof still the longest of its three parts.
  */
-export const CABIN_LAYOUTS: Record<
-  CabinLayout,
-  {
-    readonly frontRamp: number;
-    readonly roofFront: number;
-    readonly roofRear: number;
-    readonly rearRamp: number;
-    readonly wingLeadingEdge: number;
-    readonly roofIsChord: boolean;
-  }
-> = {
+/**
+ * One cabin layout, in fractions of the visible length behind the spinner.
+ *
+ * A layout is a shape, not a dimension: it says where the windshield's base, the
+ * roof's two ends, the rear ramp's foot and the wing's leading edge sit, and nothing
+ * about how long the aircraft is. Both aircraft declare one — the Ranger's two tables
+ * are below, the Cub's is its own, measured off the owner's drawing.
+ */
+export interface CabinLayoutStations {
+  readonly frontRamp: number;
+  readonly roofFront: number;
+  readonly roofRear: number;
+  readonly rearRamp: number;
+  readonly wingLeadingEdge: number;
+  readonly roofIsChord: boolean;
+}
+
+export const CABIN_LAYOUTS: Record<CabinLayout, CabinLayoutStations> = {
   // The factory lateral reference, measured off the PNG, with the wing's leading edge moved onto the
   // roof's front station as the owner asked: the roof 0.30–0.41 (0.104 m, still the longest part),
   // the gentler rear ramp 0.41–0.50 ending level with the wing's trailing edge to within 3 mm.
@@ -547,26 +577,50 @@ export const AXLE_STUB_OVERSHOOT_TO_WHEEL_WIDTH = 0.15;
 export const NAV_LIGHT_RADIUS_TO_WHEEL_RADIUS = 0.12;
 
 /**
- * The red original's palette, as the owner's photographs show it.
+ * An airframe's paint, in hexes three can read.
+ *
+ * The palette lives here rather than in `airframe.ts` because the fuselage and the lifting
+ * surfaces are tinted *per vertex* in this file while `airframe.ts` builds its materials
+ * from the same table, so there is one colour per part and not two that can drift. Which
+ * palette an airframe gets is its shape profile's: the Ranger's is the red original of the
+ * owner's photographs, the Cub's is the single colour the second requirement of T4 asks for.
+ */
+export interface LiveryPalette {
+  /** The airframe's own colour: upper fuselage, wing and tailplane above the mid-plane, the fin, the cabin frame. */
+  readonly body: number;
+  /** Beneath the belt line and under the wings. Equal to `body` on a single-colour airframe. */
+  readonly underside: number;
+  /** The accent band along the fuselage side. */
+  readonly accent: number;
+  /** The glazing: dark and nearly opaque. */
+  readonly glass: number;
+  readonly spinner: number;
+  readonly hub: number;
+  readonly propeller: number;
+  readonly propellerTip: number;
+  readonly checkerDark: number;
+  readonly checkerLight: number;
+  readonly hardwareDark: number;
+  readonly hardwareMetal: number;
+  readonly hardwareLight: number;
+}
+
+/**
+ * The Ranger's palette: the red original, as the owner's photographs show it.
  *
  * `Lateral.jpg` and `Morro.jpg`: a red upper cowl, upper fuselage and fin; white
  * beneath the belt line and under the wings; a dark blue accent stripe along the
  * fuselage side; a dark canopy frame with a roof band; a black propeller with white
  * tips; a light spinner and light wheel hubs. `Tres cuartos - superior.jpg` shows
  * the wing's *upper* surface red and the underside white, which is what the vertex
- * tints below carry. The "RANGER" lettering, the checkered markings and the fin's
- * flag are images, so they are absent by rule.
- *
- * The hexes live here rather than in `airframe.ts` because the fuselage and the
- * lifting surfaces are tinted *per vertex* in this file; `airframe.ts` builds its
- * materials from the same table, so there is one red, not two.
+ * tints carry. The "RANGER" lettering, the checkered markings and the fin's flag are
+ * images, so they are absent by rule.
  */
-export const LIVERY = {
-  red: 0xb3261c,
-  white: 0xf7f6f0,
-  blue: 0x1c3f7a,
-  canopy: 0x1e2a33,
-  frame: 0x14161a,
+export const LIVERY: LiveryPalette = {
+  body: 0xb3261c,
+  underside: 0xf7f6f0,
+  accent: 0x1c3f7a,
+  glass: 0x0b0f13,
   spinner: 0xdcdcd8,
   hub: 0xe8e8e4,
   propeller: 0x141416,
@@ -576,7 +630,34 @@ export const LIVERY = {
   hardwareDark: 0x2a2c30,
   hardwareMetal: 0x8c9298,
   hardwareLight: 0xdcdcd8,
-} as const;
+};
+
+/**
+ * The Super Cub's palette: a single-colour airframe with its own trim.
+ *
+ * The owner's second model is painted one colour — the classic Cub yellow over the
+ * whole airframe, fuselage, wings, tailplane and fin — with a near-black band along
+ * the fuselage side. So `body` and `underside` are **the same colour**: the
+ * two-tone rule the builders apply then paints one colour, instead of the Ranger's
+ * red-over-white, and no separate code path has to exist for a single-colour
+ * airframe. The checkers live in the palette because they are the Ranger's paint,
+ * not because the Cub has any: `markings.wingTipCheckers` is what decides that.
+ */
+export const CUB_LIVERY: LiveryPalette = {
+  body: 0xe8b21a,
+  underside: 0xe8b21a,
+  accent: 0x1a1c1f,
+  glass: 0x0b0f13,
+  spinner: 0xdcdcd8,
+  hub: 0xe8e8e4,
+  propeller: 0x141416,
+  propellerTip: 0xf4f4f0,
+  checkerDark: 0x17171a,
+  checkerLight: 0xf2f1ea,
+  hardwareDark: 0x2a2c30,
+  hardwareMetal: 0x8c9298,
+  hardwareLight: 0xdcdcd8,
+};
 
 /**
  * Points a fuselage section's ring is sampled with: twenty-three, three on each flat run
@@ -613,11 +694,20 @@ const CANOPY_FRAME_PROUD_FACTOR = SECTION_PROUD_FACTOR + 0.008;
 /* Dimensions                                                                  */
 /* -------------------------------------------------------------------------- */
 
-/** A lifting surface laid out flat (wing or tailplane), in local three axes. */
+/**
+ * A lifting surface laid out flat (wing or tailplane), in local three axes.
+ *
+ * `cornerToTipChord` is the planform's own tip rounding: the Ranger's wing and tailplane
+ * are squared with a small corner, a Super Cub's wing is rounded over 13 % of its half
+ * span. It lives on the panel because it is what `panelPlanformAt` draws, and it is a
+ * profile value because the two aircraft round their tips differently.
+ */
 export interface PanelDimensions {
   readonly span: number;
   readonly rootChord: number;
   readonly tipChord: number;
+  /** The tip corner's radius over the tip chord. */
+  readonly cornerToTipChord: number;
   /** Planform area of the panel, `span * (root + tip) / 2`. */
   readonly area: number;
   readonly thickness: number;
@@ -815,6 +905,10 @@ export interface AirframeDimensions {
   readonly struts: readonly StrutDimensions[];
   /** The cabin greenhouse: the volume the wing fairings out of. */
   readonly cabin: CabinDimensions;
+  /** The airframe's shape profile: the stations, sections, palette and markings it was built from. */
+  readonly profile: ShapeProfile;
+  /** The profile's fuselage station table, which every section is read from. */
+  readonly stations: readonly FuselageStation[];
   /** CG height above the strip with all three wheels on it, metres. */
   readonly restHeight: number;
 }
@@ -848,7 +942,7 @@ export interface AirframeDimensions {
  * half width* the way the plan measures them, so a section that narrows toward the tail
  * keeps the family's shape and the family still scales with the data file.
  */
-interface FuselageStation {
+export interface FuselageStation {
   /** Fraction of the published length from the spinner tip. */
   readonly t: number;
   /** Half width, over the fuselage's half width. */
@@ -900,6 +994,340 @@ const FUSELAGE_STATIONS: readonly FuselageStation[] = [
   { t: 1.0, halfWidth: 0.26, top: 0.66, bottom: -0.24, shoulder: 0.94, corner: 0.84 },
 ];
 
+/**
+ * The Super Cub's station table: a round cowling over a boxy fabric fuselage.
+ *
+ * The owner's drawing is a structure and parts layout, not a three-view, and it draws no
+ * dimension text at all (L7 of `odd/tasks/pa18-super-cub.md`): what it does draw is the
+ * fuselage's side view at its own scale — spinner apex at x 1152.69, cowl and spinner at
+ * 1152, windshield base at 982.9, roof's front corner at 919.73, roof's rear at 617.4
+ * (handle `4DB`), rudder's trailing edge at 151.27 — and its plan view, 118 units wide.
+ * Everything below is those stations carried onto the published length at the drawing's
+ * own 1.1344 mm per unit, plus the two section judgements it draws and the values `L7`
+ * records: the **round cowling** (a section as deep as it is wide, so the engine sits
+ * inside it) and the **boxy cabin** (flat slab sides, a flat crown, a short belly radius).
+ *
+ * Two stations are the drawing's own arithmetic rather than a choice: the cowl's front
+ * face stands one step out of the spinner's base at 0.065 (the face the spinner sits in
+ * the middle of), and the firewall at 0.170 is where the windshield's base is — the deck
+ * the glazing rises from. The rear ramp ends 0.09 L aft of the roof's rear, which is the
+ * run the Ranger's own layout declares for a rear window; the drawing measures the roof's
+ * rear and stops there, so the run below it is a declared shape, not a measurement.
+ *
+ * The rule the table is held to: **the span is the published 1.700 m and everything
+ * lengthwise is the drawing's.** The drawing would span 2.087 m at its own scale — 22.7 %
+ * longer than FMS publishes — while its chord and its length agree with the published
+ * figures (0.2469 m against 0.2471 m, 0.1 %), so only the span is compressed, and only
+ * the spanwise surfaces ride that second factor (L7). The fuselage's width is a section
+ * dimension the side view and the plan draw at the drawing's own scale, so it stays on
+ * it: 118 units is the 0.1339 m L7 records, 7.9 % of the published span, against the
+ * Ranger's 11.1 %. (Riding the spanwise factor instead would give a 0.109 m hull, and
+ * nothing in the drawing says the fuselage is what FMS's span disagrees with: the hull's
+ * width and the tail's chord are both measured across the view that gives the length.)
+ */
+const CUB_FUSELAGE_STATIONS: readonly FuselageStation[] = [
+  { t: 0.0, halfWidth: 0.03, top: 0.03, bottom: -0.03, shoulder: 0.35, corner: 0.35 },
+  { t: 0.015, halfWidth: 0.22, top: 0.2, bottom: -0.2, shoulder: 0.45, corner: 0.45 },
+  // The spinner's base, where the propeller disc stands: half a spinner cone behind the tip,
+  // the same station the Ranger's spinner ends on.
+  { t: 0.067, halfWidth: 0.34, top: 0.3, bottom: -0.3, shoulder: 0.6, corner: 0.6 },
+  // The cowl's front face, one step out — the propeller disc a few millimetres ahead of it and
+  // the engine behind it, so the blade roots cannot sink into the cowling.
+  { t: 0.0715, halfWidth: 0.95, top: 0.74, bottom: -0.74, shoulder: 0.98, corner: 0.98 },
+  { t: 0.1, halfWidth: 1.0, top: 0.78, bottom: -0.78, shoulder: 1.0, corner: 1.0 },
+  { t: 0.15, halfWidth: 1.0, top: 0.78, bottom: -0.78, shoulder: 1.0, corner: 1.0 },
+  // The firewall: the tube-and-fabric body begins, flat-crowned and flat-sided.
+  { t: 0.17, halfWidth: 1.0, top: 1.0, bottom: -1.0, shoulder: 0.25, corner: 0.32 },
+  { t: 0.24, halfWidth: 1.0, top: 1.0, bottom: -1.0, shoulder: 0.22, corner: 0.3 },
+  { t: 0.5, halfWidth: 1.0, top: 1.0, bottom: -1.0, shoulder: 0.22, corner: 0.3 },
+  { t: 0.625, halfWidth: 1.0, top: 1.0, bottom: -1.0, shoulder: 0.22, corner: 0.3 },
+  { t: 0.7, halfWidth: 0.96, top: 0.98, bottom: -0.92, shoulder: 0.3, corner: 0.35 },
+  { t: 0.8, halfWidth: 0.82, top: 0.92, bottom: -0.72, shoulder: 0.45, corner: 0.45 },
+  { t: 0.88, halfWidth: 0.62, top: 0.82, bottom: -0.5, shoulder: 0.6, corner: 0.6 },
+  { t: 0.95, halfWidth: 0.42, top: 0.72, bottom: -0.32, shoulder: 0.75, corner: 0.75 },
+  { t: 1.0, halfWidth: 0.28, top: 0.62, bottom: -0.24, shoulder: 0.85, corner: 0.85 },
+];
+
+/**
+ * One airframe's shapes: everything the data file cannot carry, declared once.
+ *
+ * This is the seam between the two aircraft. A builder reads a profile and nothing
+ * else about *shape*; the data file keeps the dimensions (spans, areas, length, gear
+ * stations, propeller) and the profile keeps the proportions, the stations, the nose
+ * treatment, the palette and the marking set. Adding an airframe is adding a profile
+ * here, which is what keeps `if (aircraft === …)` out of the builders.
+ *
+ * Every ratio below is a share of a published dimension of the airframe it belongs to,
+ * never a typed metre the aircraft's own data could contradict, so moving a published
+ * span or length still moves the mesh that is built from it.
+ */
+export interface ShapeProfile {
+  /** The prefix of the data file's own `name` that selects this profile. */
+  readonly aircraftNamePrefix: string;
+  /** How the HUD names the model whose shapes are drawn. */
+  readonly label: string;
+  readonly fuselage: {
+    /** Fuselage width as a share of the published wingspan. */
+    readonly widthToWingspan: number;
+    /** Fuselage (cabin) depth as a share of the published wingspan. */
+    readonly heightToWingspan: number;
+    /** The section family, station by station, in fractions of the visible length. */
+    readonly stations: readonly FuselageStation[];
+  };
+  readonly wing: {
+    /** The visible panel's chord as a share of the published wingspan. */
+    readonly chordToSpan: number;
+    /** Tip chord over root chord. */
+    readonly taperRatio: number;
+    /** The tip corner's radius over the tip chord. */
+    readonly tipCornerToTipChord: number;
+    /**
+     * How the wing is mounted on the cabin.
+     *
+     * `flushCrown` — the wing fairings out of the cabin's roof, so the roof and the
+     * wing's top surface are one level (the Ranger: the owner's "la altura máxima de la
+     * cabina debe de ser la altura máxima del ala también").
+     *
+     * `onRoof` — the wing stands **on** the roof, its underside level with the crown and
+     * its whole section above it (a Super Cub: you sit under the wing, not in it).
+     */
+    readonly mount: 'flushCrown' | 'onRoof';
+  };
+  readonly tailplane: {
+    readonly taperRatio: number;
+    readonly tipCornerToTipChord: number;
+  };
+  readonly fin: {
+    /** Fin height as a share of the tailplane's span. */
+    readonly heightToTailplaneSpan: number;
+    /** Tip chord over root chord. */
+    readonly taperRatio: number;
+  };
+  readonly elevator: {
+    /**
+     * Where the elevator's hinge is: a straight line a fixed chord behind the leading
+     * edge, or a constant share of each station's own chord (a swept hinge).
+     *
+     * The Ranger keeps the first, which is the mesh it has always drawn. The Cub's
+     * tailplane tapers to less than the data file's estimated elevator chord at the tip,
+     * so a straight hinge would leave the outer half of the surface with no elevator at
+     * all; the owner's drawing measures the elevator at 42.1 % of the tail chord at every
+     * station, which is the second, and that is what the Cub declares.
+     */
+    readonly hinge: 'constantChord' | 'chordFraction';
+    /** The largest share of the local panel chord the elevator may take. 1 is no clamp. */
+    readonly chordToLocalChordMax: number;
+  };
+  readonly cabin: {
+    readonly layout: CabinLayoutStations;
+    /** The greenhouse's rise above the deck, over the fuselage's depth. */
+    readonly riseToFuselageDepth: number;
+    /** The cabin's width over the fuselage's width. */
+    readonly widthToFuselageWidth: number;
+    /** The greenhouse's corner radius over its half width. */
+    readonly cornerToHalfWidth: number;
+    /** The glazing's lower edge above the deck, over the greenhouse's height. */
+    readonly sillToHeight: number;
+  };
+  readonly nose: {
+    /** How far the spinner's nose reaches ahead of the propeller disc, over its radius. */
+    readonly spinnerLengthToPropRadius: number;
+    /**
+     * The cowling: `blunt` is a tapered nose with the spinner on its face (the Ranger);
+     * `round` is a circular cowl with the engine inside it, its mouth behind the spinner
+     * (the Super Cub).
+     */
+    readonly cowling: 'blunt' | 'round';
+  };
+  readonly livery: LiveryPalette;
+  /**
+   * The navigation lights' lens radius, over the main wheel's radius.
+   *
+   * The Ranger's lamps are a share of its 0.028 m wheel. The Cub stands on 0.0794 m balloon
+   * tyres, and that same share would give a 19 mm lens whose fairing pushes the assembled
+   * model past FMS's published 1.700 m span — so its profile scales the lamp down to a lens
+   * of a size the span carries. A declared shape ratio, not a measurement: FMS publishes
+   * neither lamp.
+   */
+  readonly navLightRadiusToWheelRadius: number;
+  readonly markings: {
+    /** Whether the wings carry the checker block. The Cub is single-colour: it does not. */
+    readonly wingTipCheckers: boolean;
+  };
+}
+
+/**
+ * The Ranger's profile: the values this file had before the second aircraft existed.
+ *
+ * Every field is the module constant it replaces — the same double, not a rounder one —
+ * so the Ranger's mesh is the mesh it always was. The differential the task asks for
+ * pins that vertex for vertex; the constants stay exported because they are the
+ * profile's provenance and the tests that argue with them.
+ */
+export const RANGER_PROFILE: ShapeProfile = {
+  aircraftNamePrefix: 'FMS Ranger V2 1220',
+  label: 'Ranger V2 1220',
+  fuselage: {
+    widthToWingspan: FUSELAGE_WIDTH_TO_WINGSPAN,
+    heightToWingspan: FUSELAGE_HEIGHT_TO_WINGSPAN,
+    stations: FUSELAGE_STATIONS,
+  },
+  wing: {
+    chordToSpan: WING_CHORD_TO_SPAN,
+    taperRatio: WING_TAPER_RATIO,
+    tipCornerToTipChord: TIP_CORNER_TO_TIP_CHORD,
+    mount: 'flushCrown',
+  },
+  tailplane: {
+    taperRatio: TAILPLANE_TAPER_RATIO,
+    tipCornerToTipChord: TIP_CORNER_TO_TIP_CHORD,
+  },
+  fin: {
+    heightToTailplaneSpan: FIN_HEIGHT_TO_TAILPLANE_SPAN,
+    taperRatio: FIN_TAPER_RATIO,
+  },
+  elevator: { hinge: 'constantChord', chordToLocalChordMax: 1 },
+  cabin: {
+    layout: CABIN_LAYOUTS[CABIN_LAYOUT],
+    riseToFuselageDepth: CABIN_RISE_TO_FUSELAGE_DEPTH,
+    widthToFuselageWidth: CABIN_WIDTH_TO_FUSELAGE_WIDTH,
+    cornerToHalfWidth: CABIN_CORNER_TO_HALF_WIDTH,
+    sillToHeight: CABIN_SILL_TO_HEIGHT,
+  },
+  nose: { spinnerLengthToPropRadius: SPINNER_LENGTH_TO_PROP_RADIUS, cowling: 'blunt' },
+  livery: LIVERY,
+  navLightRadiusToWheelRadius: NAV_LIGHT_RADIUS_TO_WHEEL_RADIUS,
+  markings: { wingTipCheckers: true },
+};
+
+/**
+ * The Super Cub's profile: the owner's drawing, carried onto FMS's published figures.
+ *
+ * The stations in the layout are the drawing's own, divided by its 1001.43-unit length:
+ * windshield base 169.79 units behind the spinner (0.1926 m), the windshield's top at
+ * 914.8 (0.2699 m — 68.1 units of run over 59.6 of rise, the **41.2°** rake), the roof's
+ * rear at handle `4DB` (535.29 units, 0.6073 m), and the wing's leading edge on the roof's
+ * front corner at 919.73 (232.97 units, 0.2643 m). The greenhouse that spans from the
+ * windshield's base to the roof's rear is 365.5 units — **36.5 % of the length**, 0.4147 m.
+ *
+ * The cabin's rise is the one number the drawing does not dimension (it draws no front
+ * view and labels no floor line; the 184-unit depth it does show is only a bound), so the
+ * rise ratio below is derived rather than read: the drawn 59.6-unit windshield rise over
+ * the cabin model's own 0.16 front-edge fraction, over the fuselage's depth. That puts
+ * the model's rake on the drawn 41.2° and the cabin's depth at 0.0805 m — 47 % of the
+ * fuselage's depth, against the Ranger's 42 %, and inside the drawing's 0.209 m bound.
+ *
+ * The tail is the drawing's outlines and not its detached part `D8E`, which is not the
+ * installed fin shape (L7): the tailplane spans 467.47 units (0.432 m at the spanwise
+ * factor) over a 125.19-unit root chord (0.1420 m at the drawing's own scale), and the
+ * fin stands 195 units (0.2212 m) with a 189-unit root chord (0.2144 m). The taper ratios
+ * below are what the file's published *areas* need to land on those chords, so the
+ * planform and the area the physics reads cannot drift apart.
+ *
+ * The wing is the drawing's rectangle over the published span, at the **published mean
+ * chord**: the drawing's 223.96-unit rectangle is 0.2541 m, but its *mean* chord — the
+ * rectangle plus the rounded tip, 217.61 units — is 0.2469 m, and FMS's 0.420 m² over the
+ * published 1.700 m is 0.2471 m. Those two agree to 0.1 %, which is L7's own cross-check
+ * that the drawing is this airframe's except in the span. So the panel is drawn at the
+ * published chord and its tip rounded by the drawn 13.2 % of the half span: the wing that
+ * flies and the wing that is drawn are one number here (the Ranger's documented 10 %
+ * divergence is not repeated), and the planform's own corner is what rounds the tip. The
+ * wing's leading edge sits at the drawing's station — 0.2643 m behind the spinner, which is
+ * the roof's front corner, and 0.2643 m is 23.26 % of the length.
+ */
+export const CUB_PROFILE: ShapeProfile = {
+  aircraftNamePrefix: 'FMS PA-18 Super Cub 1700',
+  label: 'PA-18 Super Cub 1700',
+  fuselage: {
+    // 118 units of plan-view width at the drawing's own scale: 0.1339 m, 7.87 % of the span.
+    widthToWingspan: 0.07874,
+    // NOT DRAWN: the existing estimate (a tenth of the span), and the drawing's 184-unit
+    // cabin depth (0.209 m) is the bound it respects. Settled by the FMS three-view.
+    heightToWingspan: 0.101,
+    stations: CUB_FUSELAGE_STATIONS,
+  },
+  wing: {
+    // The published mean chord over the published span, which the drawing's own mean agrees
+    // with to 0.1 %: 0.420 / 1.700. The drawn rectangle is 2.8 % wider than this.
+    chordToSpan: 0.1453287197231834,
+    taperRatio: 1,
+    // The drawn tip cap is 121.58 units spanwise (13.2 % of the half span), which is a
+    // corner of 0.442 of the tip chord at the spanwise factor.
+    tipCornerToTipChord: 0.4423,
+    // A Super Cub's wing stands on the cabin's roof: its underside is the ceiling.
+    mount: 'onRoof',
+  },
+  tailplane: {
+    // The published 0.0402 m2 over the drawn 0.1420 m root chord: tip/root 0.3105.
+    taperRatio: 0.3105,
+    // The drawn tailplane is a pointed ellipse; a linear taper plus a small corner of the tip
+    // chord is the planform in this file, and the corner keeps the tip from ending in a point.
+    tipCornerToTipChord: 0.12,
+  },
+  fin: {
+    // The drawn 195-unit fin over the published 0.432 m tailplane span: 0.5120.
+    heightToTailplaneSpan: 0.512,
+    // The published 0.031 m2 over the drawn 0.2144 m root chord: tip/root 0.3073.
+    taperRatio: 0.3073,
+  },
+  elevator: {
+    // The drawing measures the elevator at 52.70 of its 125.19-unit chord: 42.1 %.
+    hinge: 'chordFraction',
+    chordToLocalChordMax: 0.421,
+  },
+  cabin: {
+    layout: {
+      frontRamp: 0.169548,
+      roofFront: 0.23755,
+      roofRear: 0.534526,
+      // The Ranger's rear-window run (0.09 L) below a roof the drawing does measure.
+      rearRamp: 0.624526,
+      wingLeadingEdge: 0.232637,
+      roofIsChord: false,
+    },
+    // Derived, not drawn: see the docblock. 0.0805 m of cabin over a 0.1717 m hull.
+    riseToFuselageDepth: 0.468764,
+    widthToFuselageWidth: 0.98,
+    // A boxy cabin: a nearly rectangular glazing on flat sides, not a rounded greenhouse.
+    cornerToHalfWidth: 0.12,
+    sillToHeight: 0.06,
+  },
+  nose: { spinnerLengthToPropRadius: SPINNER_LENGTH_TO_PROP_RADIUS, cowling: 'round' },
+  livery: CUB_LIVERY,
+  // A 4 mm lens on the 0.0794 m balloon tyre: the Ranger's 0.12 would give 9.5 mm and a
+  // fairing 4 mm wider than the published span.
+  navLightRadiusToWheelRadius: 0.0504,
+  markings: { wingTipCheckers: false },
+};
+
+/** Every airframe whose shapes this file can draw. A third aircraft is a third row. */
+export const SHAPE_PROFILES: readonly ShapeProfile[] = [RANGER_PROFILE, CUB_PROFILE];
+
+/**
+ * The shape profile of an aircraft, by the `name` its data file carries.
+ *
+ * Loud on purpose: the schema has no field for shapes, so the name is the only
+ * declaration an airframe makes, and one that names no profile would otherwise be drawn
+ * as whichever profile a fallback happened to be — a Cub-proportioned Ranger, which is
+ * the lie this seam exists to remove. The error names the aircraft and every prefix the
+ * file does know.
+ */
+export function shapeProfileFor(aircraft: Aircraft): ShapeProfile {
+  const profile = SHAPE_PROFILES.find((candidate) =>
+    aircraft.name.startsWith(candidate.aircraftNamePrefix),
+  );
+  if (profile === undefined) {
+    const known = SHAPE_PROFILES.map((candidate) => `"${candidate.aircraftNamePrefix}"`).join(
+      ', ',
+    );
+    throw new Error(
+      `airframeDimensions: no shape profile for aircraft "${aircraft.name}"; ` +
+        `the profiles this file can draw are ${known}`,
+    );
+  }
+  return profile;
+}
+
 /** A fuselage section in metres: the plan's rounded-top family at one station. */
 export interface FuselageSection {
   readonly halfWidth: number;
@@ -939,11 +1367,14 @@ export function fuselageSectionRadii(section: FuselageSection): {
 }
 
 /** The station table's entry at a fraction of the length, interpolated. */
-function stationAt(t: number): FuselageStation {
+function stationAt(
+  stations: readonly FuselageStation[],
+  t: number,
+): FuselageStation {
   const clamped = Math.min(Math.max(t, 0), 1);
-  for (let index = 0; index < FUSELAGE_STATIONS.length - 1; index += 1) {
-    const current = FUSELAGE_STATIONS[index] as FuselageStation;
-    const next = FUSELAGE_STATIONS[index + 1] as FuselageStation;
+  for (let index = 0; index < stations.length - 1; index += 1) {
+    const current = stations[index] as FuselageStation;
+    const next = stations[index + 1] as FuselageStation;
     if (clamped <= next.t) {
       const span = next.t - current.t;
       const blend = span > 0 ? (clamped - current.t) / span : 0;
@@ -957,28 +1388,31 @@ function stationAt(t: number): FuselageStation {
       };
     }
   }
-  const last = FUSELAGE_STATIONS[FUSELAGE_STATIONS.length - 1] as FuselageStation;
+  const last = stations[stations.length - 1] as FuselageStation;
   return { ...last, t: 1 };
 }
 
 /**
  * What the section family needs from the airframe.
  *
- * A published width and height, the spinner's station and the length: the rest of
- * `AirframeDimensions` is assignable to this, so every builder can hand the whole
- * object in, and a test can hand in a moved dimension without building a whole
- * airframe.
+ * A published width and height, the spinner's station, the length and the **station
+ * table** of the airframe the section belongs to: the rest of `AirframeDimensions` is
+ * assignable to this, so every builder can hand the whole object in, and a test can hand
+ * in a moved dimension without building a whole airframe. The table is what makes the
+ * family the airframe's own — a Cub's round cowling and boxy cabin are the Cub's stations,
+ * not a second fuselage builder.
  */
 export interface FuselageFrame {
   readonly fuselageWidth: number;
   readonly fuselageHeight: number;
   readonly noseX: number;
   readonly length: number;
+  readonly stations: readonly FuselageStation[];
 }
 
 /** The fuselage's section at a fraction of the length from the spinner. */
 export function fuselageShapeAt(frame: FuselageFrame, t: number): FuselageSection {
-  const station = stationAt(t);
+  const station = stationAt(frame.stations, t);
   // The plan measures every corner *against the section's own half width*, so the two radii
   // are that share of the local width: a section that narrows toward the tail keeps the same
   // family shape instead of growing a radius wider than itself.
@@ -1151,7 +1585,7 @@ function panelThicknessAt(panel: PanelDimensions, absZ: number): number {
 
 /** Where a panel's tip corner begins, in metres from the centreline. */
 function panelRoundStart(panel: PanelDimensions): number {
-  return panel.span / 2 - panel.tipChord * TIP_CORNER_TO_TIP_CHORD;
+  return panel.span / 2 - panel.tipChord * panel.cornerToTipChord;
 }
 
 /** Every gear number that is a placeable length or radius: the station id is a name, not one. */
@@ -1234,24 +1668,30 @@ function gearDimensions(aircraft: Aircraft): GearDimensions {
  */
 export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   const { geometry, prop, mass, control, derivatives } = aircraft;
+  // The airframe's own shapes: the station table, the cabin's layout, the planform's tip
+  // rounding, the wing's mount, the nose treatment, the palette and the markings. An
+  // airframe with no profile throws here instead of being drawn as another aircraft.
+  const profile = shapeProfileFor(aircraft);
+  const stations = profile.fuselage.stations;
   // The published mean chord — `area / span` — is what the section's **thickness** still reads (see
   // `WING_THICKNESS_TO_CHORD`). It is no longer the chord the panel is drawn with.
   const chord = meanChord(aircraft);
 
-  // The three proportions the owner ruled on, each a share of the **published wingspan** so a span
-  // moved in the data file still moves the hull and the wing with it: the builder's plan reads the
-  // hull's width as 0.111 of the span, its depth as 0.101, and the wing's chord as 0.153.
-  const fuselageWidth = geometry.wingspan * FUSELAGE_WIDTH_TO_WINGSPAN;
-  const fuselageHeight = geometry.wingspan * FUSELAGE_HEIGHT_TO_WINGSPAN;
+  // The three proportions the owner ruled on for his Ranger, each a share of the **published
+  // wingspan** so a span moved in the data file still moves the hull and the wing with it: the
+  // profile's width, depth and chord shares — 0.111, 0.101 and 0.153 on the Ranger, and the Cub's
+  // own on the Cub (7.9 % of the span for the drawn hull, and the drawing's 0.2541 m chord).
+  const fuselageWidth = geometry.wingspan * profile.fuselage.widthToWingspan;
+  const fuselageHeight = geometry.wingspan * profile.fuselage.heightToWingspan;
 
   // ⚠ The visible panel takes the plan's chord (`WING_CHORD_TO_SPAN`), so `wing.area` below is the
   // area the mesh draws — 0.228 m² — and **not** the published `wingArea` (0.254 m²) the lift model
   // reads. That 10.3 % divergence is accepted for visual fidelity; re-deriving `wingArea` from this
   // chord would move the lift model, the stall speed and every measured band, and is the owner's
   // separate decision. Nothing here reads back into the physics.
-  const visibleChord = geometry.wingspan * WING_CHORD_TO_SPAN;
-  const wingRootChord = (2 * visibleChord) / (1 + WING_TAPER_RATIO);
-  const wingTipChord = wingRootChord * WING_TAPER_RATIO;
+  const visibleChord = geometry.wingspan * profile.wing.chordToSpan;
+  const wingRootChord = (2 * visibleChord) / (1 + profile.wing.taperRatio);
+  const wingTipChord = wingRootChord * profile.wing.taperRatio;
   const wingThickness = chord * WING_THICKNESS_TO_CHORD;
   const propellerRadius = prop.diameter / 2;
   const wingLeadingEdgeX = mass.cgFromLeadingEdge.nominal;
@@ -1262,7 +1702,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   // (The other reading — a CG 0.400 m behind the spinner — *adds* the 0.055 m instead of
   // subtracting it, and would put the CG ahead of the wing's leading edge: a 0 %-MAC CG.)
   // The layout in use: the wing's leading edge at its own fraction, and the cabin's stations round it.
-  const layout = CABIN_LAYOUTS[CABIN_LAYOUT];
+  const layout = profile.cabin.layout;
   const noseX = wingLeadingEdgeX + layout.wingLeadingEdge * geometry.overallLength;
   // The spoken table's roof is one **visible** chord — the plan's 0.1867 m, not the published
   // 0.2082 m `chord` above — because the roof has to match the panel drawn over it: with the
@@ -1272,7 +1712,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     : (layout.roofRear - layout.roofFront) * geometry.overallLength;
   const tailX = noseX - geometry.overallLength;
   // The propeller disc sits one spinner cone behind the spinner's tip.
-  const propellerStationX = noseX - propellerRadius * SPINNER_LENGTH_TO_PROP_RADIUS;
+  const propellerStationX = noseX - propellerRadius * profile.nose.spinnerLengthToPropRadius;
 
   // The cabin greenhouse on the deck, and the wing standing behind its rear ramp: the stack
   // is fuselage deck -> raised cabin -> wing, one continuous structure.
@@ -1281,16 +1721,16 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   const cabinLength = cabinFrontX - cabinRearX;
   const cabinStationX = cabinFrontX - cabinLength / 2;
   const deckSection = fuselageShapeAt(
-    { fuselageWidth, fuselageHeight, noseX, length: geometry.overallLength },
+    { fuselageWidth, fuselageHeight, noseX, length: geometry.overallLength, stations },
     (noseX - cabinStationX) / geometry.overallLength,
   );
-  const cabinHeight = fuselageHeight * CABIN_RISE_TO_FUSELAGE_DEPTH;
+  const cabinHeight = fuselageHeight * profile.cabin.riseToFuselageDepth;
   // The cabin's wall is the fuselage's wall: the same half width, a millimetre inboard so the
   // two surfaces cannot z-fight. Its corners are the greenhouse's own — a rounded rectangle of
   // `CABIN_CORNER_TO_HALF_WIDTH`, the family it always had — and not the hull's new shoulder and
   // belly radii, which belong to the fuselage the cabin stands on.
-  const cabinHalfWidth = deckSection.halfWidth * CABIN_WIDTH_TO_FUSELAGE_WIDTH;
-  const cabinCorner = cabinHalfWidth * CABIN_CORNER_TO_HALF_WIDTH;
+  const cabinHalfWidth = deckSection.halfWidth * profile.cabin.widthToFuselageWidth;
+  const cabinCorner = cabinHalfWidth * profile.cabin.cornerToHalfWidth;
   const frontX = cabinFrontX;
   const rearX = cabinRearX;
   const roofFrontX = noseX - layout.roofFront * geometry.overallLength;
@@ -1306,7 +1746,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     halfWidth: cabinHalfWidth,
     roofHalfWidth: cabinHalfWidth - cabinCorner,
     corner: cabinCorner,
-    sillY: deckSection.top + cabinHeight * CABIN_SILL_TO_HEIGHT,
+    sillY: deckSection.top + cabinHeight * profile.cabin.sillToHeight,
     frontX,
     rearX,
     roofRearX,
@@ -1316,9 +1756,13 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     rearRun,
   };
 
-  // The cabin's roof *is* the wing's top surface: the wing fairings out of the cabin, so its
-  // highest point and the cabin's highest point are one level and there is no pedestal. The
-  // wing's mid-plane therefore sits its own half thickness below that roof.
+  // The cabin's roof and the wing's mount.
+  //
+  // `flushCrown` (the Ranger): the wing fairings out of the cabin, so its highest point and the
+  // cabin's highest point are one level and there is no pedestal — the wing's mid-plane sits its
+  // own half thickness below that roof. `onRoof` (the Cub): the wing stands on the crown and the
+  // whole section is above it. Either way the cabin's highest point is the wing's own reference,
+  // so the two are one structure and not two parts placed near each other.
   const wingRootThickness = wingThickness * (wingRootChord / ((wingRootChord + wingTipChord) / 2));
   // The cabin's highest point is the wing's highest point, and with dihedral the wing's highest
   // point is at its *tip*: so the cabin's roof is set to the tip's top skin and the wing's
@@ -1327,25 +1771,35 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   const wingTopAboveMidPlane =
     Math.tan(WING_DIHEDRAL_RAD) * (geometry.wingspan / 2) +
     airfoilLowestHalfThickness(wingRootThickness);
+  // `onRoof` is a Super Cub's mount: the wing stands on the crown, so its lowest skin is the
+  // cabin's roof and the whole section is above it — you sit under the wing, not in it. The
+  // flush crown keeps the Ranger's own arithmetic, unchanged to the last bit.
+  const wingMidPlaneY =
+    profile.wing.mount === 'onRoof'
+      ? cabin.roofY + airfoilLowestHalfThickness(wingRootThickness)
+      : cabin.roofY - wingTopAboveMidPlane;
   const wing: PanelDimensions = {
     span: geometry.wingspan,
     rootChord: wingRootChord,
     tipChord: wingTipChord,
+    cornerToTipChord: profile.wing.tipCornerToTipChord,
     // The area the panel actually draws (0.228 m²). The published `wingArea` stays published and is
     // what the lift model reads: see `WING_CHORD_TO_SPAN` for the accepted divergence.
     area: (geometry.wingspan * (wingRootChord + wingTipChord)) / 2,
     thickness: wingThickness,
     leadingEdgeX: wingLeadingEdgeX,
-    midPlaneY: cabin.roofY - wingTopAboveMidPlane,
+    midPlaneY: wingMidPlaneY,
   };
 
   const tailplaneMeanChord = geometry.horizontalTailArea / geometry.horizontalTailSpan;
-  const tailplaneRootChord = (2 * tailplaneMeanChord) / (1 + TAILPLANE_TAPER_RATIO);
-  const tailplaneTipChord = tailplaneRootChord * TAILPLANE_TAPER_RATIO;
+  const tailplaneRootChord =
+    (2 * tailplaneMeanChord) / (1 + profile.tailplane.taperRatio);
+  const tailplaneTipChord = tailplaneRootChord * profile.tailplane.taperRatio;
   const tailplane: PanelDimensions = {
     span: geometry.horizontalTailSpan,
     rootChord: tailplaneRootChord,
     tipChord: tailplaneTipChord,
+    cornerToTipChord: profile.tailplane.tipCornerToTipChord,
     area: (geometry.horizontalTailSpan * (tailplaneRootChord + tailplaneTipChord)) / 2,
     thickness: tailplaneMeanChord * TAILPLANE_THICKNESS_TO_CHORD,
     // The trailing edge at the root is the tail tip; the fuselage ends there.
@@ -1353,20 +1807,20 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     midPlaneY: 0,
   };
 
-  const finHeight = geometry.horizontalTailSpan * FIN_HEIGHT_TO_TAILPLANE_SPAN;
+  const finHeight = geometry.horizontalTailSpan * profile.fin.heightToTailplaneSpan;
   const finMeanChord = geometry.verticalTailArea / finHeight;
-  const finRootChord = (2 * finMeanChord) / (1 + FIN_TAPER_RATIO);
+  const finRootChord = (2 * finMeanChord) / (1 + profile.fin.taperRatio);
   const fin: FinDimensions = {
     height: finHeight,
     rootChord: finRootChord,
-    tipChord: finRootChord * FIN_TAPER_RATIO,
-    area: (finHeight * (finRootChord + finRootChord * FIN_TAPER_RATIO)) / 2,
+    tipChord: finRootChord * profile.fin.taperRatio,
+    area: (finHeight * (finRootChord + finRootChord * profile.fin.taperRatio)) / 2,
     thickness: finMeanChord * FIN_THICKNESS_TO_CHORD,
     leadingEdgeX: tailX + finRootChord,
     // The fin's plate starts at the *bottom* of the tail section, so its root is
     // buried in the tail cone instead of hanging in the air, and its visible height
     // is the whole published fin height.
-    baseY: (fuselageHeight / 2) * (FUSELAGE_STATIONS[FUSELAGE_STATIONS.length - 1] as FuselageStation).bottom,
+    baseY: (fuselageHeight / 2) * (stations[stations.length - 1] as FuselageStation).bottom,
   };
 
   const propeller: PropellerDimensions = {
@@ -1425,12 +1879,24 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   // The elevator is one part across both halves of the tailplane, so its hinge is a
   // straight line too, and the chord it takes is the data's chord at the root.
   const elevatorChord = control.controlSurfaceChordM.elevator;
-  const elevatorFixedChord = tailplane.rootChord - elevatorChord;
+  // Where that hinge sits is the profile's call. The Ranger's is a straight line a fixed
+  // chord behind the leading edge — the mesh it has always drawn. The Cub's tailplane tapers
+  // below the data file's estimated elevator chord at its tip, so a line placed that way would
+  // leave the outer half of the tail with no elevator at all; its profile puts the hinge at the
+  // constant share of each station's own chord that the drawing measures (42.1 %).
+  const elevatorChordFraction =
+    profile.elevator.hinge === 'chordFraction'
+      ? Math.min(profile.elevator.chordToLocalChordMax, elevatorChord / tailplane.rootChord)
+      : elevatorChord / tailplane.rootChord;
+  const elevatorFixedChord =
+    profile.elevator.hinge === 'chordFraction'
+      ? tailplane.rootChord * (1 - elevatorChordFraction)
+      : tailplane.rootChord - elevatorChord;
   const elevator: SurfaceDimensions = {
     chord: elevatorChord,
     hingeX: tailplane.leadingEdgeX - elevatorFixedChord,
     fixedChord: elevatorFixedChord,
-    chordFraction: elevatorChord / tailplane.rootChord,
+    chordFraction: elevatorChordFraction,
   };
 
   // The rudder hinges on a raked line (a vertically hinged tapered surface cannot
@@ -1470,7 +1936,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     }
   }
 
-  const lightRadius = gear.wheelRadius * NAV_LIGHT_RADIUS_TO_WHEEL_RADIUS;
+  const lightRadius = gear.wheelRadius * profile.navLightRadiusToWheelRadius;
   const tipZ = geometry.wingspan / 2 - lightRadius;
   const tipY = wing.midPlaneY + Math.tan(WING_DIHEDRAL_RAD) * tipZ;
   const tipX = wing.leadingEdgeX - panelChordAt(wing, tipZ) * 0.4;
@@ -1501,6 +1967,8 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     navLights,
     struts,
     cabin,
+    profile,
+    stations,
     restHeight: restHeight(aircraft),
   };
 }
@@ -1654,10 +2122,26 @@ function hullGeometry(corners: readonly Vector3[]): BufferGeometry {
   return finish(positions);
 }
 
-/** The palette's colours in three's working space, allocated once. */
-const TINT_RED = new Color(LIVERY.red);
-const TINT_WHITE = new Color(LIVERY.white);
-const TINT_SPINNER = new Color(LIVERY.spinner);
+/**
+ * An airframe's palette in three's working space: the two tones and the spinner.
+ *
+ * Allocated once per build from the profile, never per vertex. On a single-colour airframe
+ * (`CUB_LIVERY`) the two tones are the same colour, so the builders' two-tone rule paints one
+ * colour without a second code path — the paint differs, the rule does not.
+ */
+interface LiveryTints {
+  readonly body: Color;
+  readonly underside: Color;
+  readonly spinner: Color;
+}
+
+function liveryTints(livery: LiveryPalette): LiveryTints {
+  return {
+    body: new Color(livery.body),
+    underside: new Color(livery.underside),
+    spinner: new Color(livery.spinner),
+  };
+}
 
 /**
  * Give a geometry per-vertex colours.
@@ -1681,12 +2165,21 @@ function tinted(
   return geometry;
 }
 
-/** Red above a surface's mid-plane, white below: the photographs' two-tone. */
+/**
+ * The body colour above a surface's mid-plane, the underside colour below it.
+ *
+ * The photographs' two-tone on the Ranger (red over white); one colour on the Cub, because
+ * its profile declares the same colour for both tones. A vertical surface passes a mid-plane
+ * far below itself and is painted entirely in the body colour, which is what a fin is.
+ */
 function tintLiftingSurface(
   geometry: BufferGeometry,
   midAt: (x: number, z: number) => number,
+  tints: LiveryTints,
 ): BufferGeometry {
-  return tinted(geometry, (x, y, z) => (y >= midAt(x, z) - 1e-9 ? TINT_RED : TINT_WHITE));
+  return tinted(geometry, (x, y, z) =>
+    y >= midAt(x, z) - 1e-9 ? tints.body : tints.underside,
+  );
 }
 
 /** Concatenate position-only geometries; the normals are recomputed after. */
@@ -1873,10 +2366,12 @@ export function wingGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const halves = [1, -1].map((side) =>
     finish(loftClosed(panelLoops(dimensions.wing, wingStations(dimensions, side as 1 | -1), true), true)),
   );
-  // Red on top, white underneath (`Tres cuartos - superior.jpg` shows the red upper
-  // surface; the underside view shows the pale one).
-  return tintLiftingSurface(mergePositions(halves), (x, z) =>
-    wingMidPlaneY(Math.abs(z), dimensions.wing.midPlaneY),
+  // The body colour on top, the underside colour underneath: the owner's photographs show a red
+  // upper surface over a pale one on the Ranger, and one colour on the Cub.
+  return tintLiftingSurface(
+    mergePositions(halves),
+    (x, z) => wingMidPlaneY(Math.abs(z), dimensions.wing.midPlaneY),
+    liveryTints(dimensions.profile.livery),
   );
 }
 
@@ -1909,6 +2404,7 @@ export function tailplaneGeometry(dimensions: AirframeDimensions): BufferGeometr
       finish(loftClosed(panelLoops(panel, left, false), true)),
     ]),
     () => panel.midPlaneY,
+    liveryTints(dimensions.profile.livery),
   );
 }
 
@@ -1991,20 +2487,28 @@ export function aileronGeometry(
   const axis = hingeAt(outerZ).sub(origin);
   const framed = hingeFrame(loops, origin, axis, 'z');
   return {
-    // In the hinge frame the section's mid-plane *is* the hinge line, so the tint is
-    // the same red-over-white as the wing it belongs to.
-    geometry: tintLiftingSurface(finish(loftClosed(framed.loops, true)), () => 0),
+    // In the hinge frame the section's mid-plane *is* the hinge line, so the tint is the same
+    // two tones as the wing it belongs to — one colour on a single-colour airframe.
+    geometry: tintLiftingSurface(
+      finish(loftClosed(framed.loops, true)),
+      () => 0,
+      liveryTints(dimensions.profile.livery),
+    ),
     origin,
     orientation: framed.orientation,
   };
 }
 
-/** The elevator: one part across the tail, hinged on a straight line. */
+/** The elevator: one part across the tail, hinged where its profile puts the hinge. */
 export function elevatorGeometry(dimensions: AirframeDimensions): HingedGeometry {
   const panel = dimensions.tailplane;
   const semi = panel.span / 2;
   const outer = panelRoundStart(panel);
   const fixedChord = dimensions.elevator.fixedChord;
+  // The two hinges a profile can declare. `constantChord` is a straight line `fixedChord` behind
+  // the leading edge (the Ranger); `chordFraction` is a constant share of each station's own chord,
+  // which is the swept hinge the drawing measures on the Cub and the one its tapered tail needs.
+  const chordFractionHinge = dimensions.profile.elevator.hinge === 'chordFraction';
 
   // The elevator stops where the tip starts to round off, like the aileron, so
   // every one of its stations has a chord left to give it.
@@ -2012,14 +2516,31 @@ export function elevatorGeometry(dimensions: AirframeDimensions): HingedGeometry
   for (const fraction of [0, 0.25, 0.5, 0.75, 1, -0.25, -0.5, -0.75, -1]) {
     const absZ = outer * fraction;
     const chord = panelChordAt(panel, Math.abs(absZ));
-    stations.push({ z: absZ, u0: Math.min(1, fixedChord / chord), u1: 1 });
+    const hingeFraction = chordFractionHinge
+      ? 1 - dimensions.elevator.chordFraction
+      : Math.min(1, fixedChord / chord);
+    stations.push({ z: absZ, u0: hingeFraction, u1: 1 });
   }
   stations.sort((a, b) => a.z - b.z);
   const loops = panelLoops(panel, stations, false);
   const origin = new Vector3(dimensions.elevator.hingeX, panel.midPlaneY, 0);
-  const framed = hingeFrame(loops, origin, new Vector3(0, 0, 1), 'z');
+  // A swept hinge is the line through the hinge point at each end of the bay, so the part swings
+  // about the hinge it is drawn with rather than about a vertical through its root.
+  const hingeAxis = chordFractionHinge
+    ? new Vector3(
+        panelChordAt(panel, 0) * (1 - dimensions.elevator.chordFraction) -
+          panelChordAt(panel, outer) * (1 - dimensions.elevator.chordFraction),
+        0,
+        2 * outer,
+      )
+    : new Vector3(0, 0, 1);
+  const framed = hingeFrame(loops, origin, hingeAxis, 'z');
   return {
-    geometry: tintLiftingSurface(finish(loftClosed(framed.loops, true)), () => 0),
+    geometry: tintLiftingSurface(
+      finish(loftClosed(framed.loops, true)),
+      () => 0,
+      liveryTints(dimensions.profile.livery),
+    ),
     origin,
     orientation: framed.orientation,
   };
@@ -2221,33 +2742,35 @@ export function rudderGeometry(dimensions: AirframeDimensions): HingedGeometry {
 /* -------------------------------------------------------------------------- */
 
 /**
- * The fuselage: a lofted, rounded EPO body from the spinner to the rudder.
+ * The fuselage: a lofted body from the spinner to the rudder, in the airframe's own section family.
  *
  * The nose is a point at `noseX` (the spinner cone) and the tail is a flat cap at
  * `tailX`, so the model's own length is exactly the published `overallLength` —
- * the test measures that on the assembled group. The section is a superellipse, so
- * the cabin has shoulders instead of being a tube.
+ * the test measures that on the assembled group. The stations are the profile's: a rounded
+ * EPO hull with slab sides and a blunt cowl face for the Ranger, a round cowling over a boxy
+ * tube-and-fabric body for the Cub. One loft either way — the family differs, the builder does not.
  */
 export function fuselageGeometry(dimensions: AirframeDimensions): BufferGeometry {
-  const rings = FUSELAGE_STATIONS.map((station) => {
+  const rings = dimensions.stations.map((station) => {
     const section = fuselageShapeAt(dimensions, station.t);
     const x = dimensions.noseX - station.t * dimensions.length;
     return fuselageRingPoints(section).map((point) => new Vector3(x, point.y, point.z));
   });
 
   // One loft through the whole family, closed at the spinner's rounded tip and at the
-  // tail. The step from the spinner's base ring (t = 0.067) to the cowl's face
-  // (t = 0.072) is the blunt forward face the spinner sits in the middle of.
+  // tail. The step from the spinner's base ring to the cowl's face is the forward face the
+  // spinner sits in the middle of — blunt on the Ranger, round on the Cub.
   const positions = loftClosed(rings, true);
 
-  // Red above the belt line, white below it, and a light spinner ahead of the
-  // propeller disc: `Lateral.jpg` and `Morro.jpg`.
+  // The body colour above the belt line, the underside colour below it, and a light spinner
+  // ahead of the propeller disc. On a single-colour airframe the two tones are one colour.
+  const tints = liveryTints(dimensions.profile.livery);
   return tinted(finish(positions), (x, y) =>
     x > dimensions.propeller.stationX - 0.001
-      ? TINT_SPINNER
+      ? tints.spinner
       : y > 1e-9
-        ? TINT_RED
-        : TINT_WHITE,
+        ? tints.body
+        : tints.underside,
   );
 }
 
@@ -2334,9 +2857,10 @@ export function cabinGeometry(dimensions: AirframeDimensions): BufferGeometry {
     const section = cabinSectionAt(cabin, top);
     return fuselageRingPoints(section).map((point) => new Vector3(x, point.y, point.z));
   });
-  // The whole greenhouse is the body: "los pilares, el alero y el techo llevan el color
+  // The whole greenhouse is the body colour: "los pilares, el alero y el techo llevan el color
   // del fuselaje" — the dark belongs to the panes, not to the volume.
-  return tinted(finish(loftClosed(rings, true)), () => TINT_RED);
+  const tints = liveryTints(dimensions.profile.livery);
+  return tinted(finish(loftClosed(rings, true)), () => tints.body);
 }
 
 /**
@@ -3173,10 +3697,16 @@ export function wingTipCheckerGrid(dimensions: AirframeDimensions): CheckerGrid 
  * surface.
  */
 export function wingTipCheckersGeometry(dimensions: AirframeDimensions): BufferGeometry {
+  // The marking set is the profile's. A single-colour airframe carries no checker block, and the
+  // honest way to say that is to emit no geometry at all rather than a block painted body-colour:
+  // the part exists for every airframe, and on one that declares no checkers it is empty.
+  if (!dimensions.profile.markings.wingTipCheckers) {
+    return finish([]);
+  }
   const wing = dimensions.wing;
   const grid = wingTipCheckerGrid(dimensions);
-  const dark = new Color(LIVERY.checkerDark);
-  const light = new Color(LIVERY.checkerLight);
+  const dark = new Color(dimensions.profile.livery.checkerDark);
+  const light = new Color(dimensions.profile.livery.checkerLight);
   const positions: number[] = [];
   const colours: number[] = [];
 
@@ -3385,9 +3915,9 @@ export function panelLinesGeometry(dimensions: AirframeDimensions): BufferGeomet
  */
 export function externalHardwareGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const { wing, fuselageWidth, fuselageHeight, propeller } = dimensions;
-  const dark = new Color(LIVERY.hardwareDark);
-  const metal = new Color(LIVERY.hardwareMetal);
-  const light = new Color(LIVERY.hardwareLight);
+  const dark = new Color(dimensions.profile.livery.hardwareDark);
+  const metal = new Color(dimensions.profile.livery.hardwareMetal);
+  const light = new Color(dimensions.profile.livery.hardwareLight);
   const pieces: { geometry: BufferGeometry; colour: Color }[] = [];
 
   // The spinner's backplate: the plate the propeller bolts to, just behind the disc.
@@ -3396,12 +3926,31 @@ export function externalHardwareGeometry(dimensions: AirframeDimensions): Buffer
   backplate.translate(propeller.stationX + 0.003, 0, 0);
   pieces.push({ geometry: backplate, colour: light });
 
-  // The cowl's cooling intake, sunk into the underside of the cowl.
-  const intake = new CylinderGeometry(0.013, 0.011, 0.012, 12);
-  intake.rotateZ(Math.PI / 2);
-  intake.scale(1, 0.6, 1);
-  intake.translate(propeller.stationX + 0.03, -fuselageHeight * 0.28, 0);
-  pieces.push({ geometry: intake, colour: dark });
+  // The engine's air. A `blunt` cowl (the Ranger) takes its cooling air through a scoop sunk into
+  // the underside; a `round` one (the Cub) has its mouth on the front face, inside the spinner's
+  // ring — the whole reason the cowling is a circle. The profile decides, and the difference is
+  // geometry: the cowl section and this mouth are the same shape seen from two sides.
+  if (dimensions.profile.nose.cowling === 'round') {
+    // A round cowl's mouth: the dark opening behind the propeller disc, inside the spinner's
+    // ring, which is the whole reason a round cowling is a circle. It reaches 1 mm short of the
+    // disc so no blade can cut into it.
+    const mouth = new CylinderGeometry(
+      propeller.hubRadius * 2.1,
+      propeller.hubRadius * 1.7,
+      0.012,
+      14,
+    );
+    mouth.rotateZ(Math.PI / 2);
+    mouth.translate(propeller.stationX - 0.007, 0, 0);
+    pieces.push({ geometry: mouth, colour: dark });
+  } else {
+    // The cowl's cooling intake, sunk into the underside of the cowl.
+    const intake = new CylinderGeometry(0.013, 0.011, 0.012, 12);
+    intake.rotateZ(Math.PI / 2);
+    intake.scale(1, 0.6, 1);
+    intake.translate(propeller.stationX + 0.03, -fuselageHeight * 0.28, 0);
+    pieces.push({ geometry: intake, colour: dark });
+  }
 
   // The exhaust stub, out of the cowl's lower right side.
   const exhaust = new CylinderGeometry(0.0035, 0.0045, 0.03, 8);

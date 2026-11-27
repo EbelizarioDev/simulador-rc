@@ -32,12 +32,15 @@ import {
   finGeometry,
   fuselageGeometry,
   fuselageRingPoints,
+  fuselageShapeAt,
   gearLegGeometry,
   mainGearGeometry,
   panelChordAt,
   panelPlanformAt,
   propellerDiscGeometry,
   propellerGeometry,
+  propellerTipsGeometry,
+  shapeProfileFor,
   tailplaneGeometry,
   thirdLegGeometry,
   thirdWheelGeometry,
@@ -769,5 +772,353 @@ describe('a published dimension moved in the data file moves the mesh', () => {
     const dimensions = airframeDimensions(bigger);
     expect(extent(tailplaneGeometry(dimensions), 'z')).toBeCloseTo(0.5, 5);
     expect(dimensions.fin.area).toBeCloseTo(0.03, 12);
+  });
+});
+
+/**
+ * Two airframes, one set of builders, one seam: the shape profile.
+ *
+ * The owner's second model is not a Ranger (S5 of `odd/tasks/pa18-super-cub.md`): a Super
+ * Cub is a tube-and-fabric taildragger with a boxy cabin under a 41.2° windshield, a round
+ * cowling, a high wing seated on the cabin's roof, its own drawn tail and a single-colour
+ * livery. These tests pin that seam where it can be measured: each airframe reads its own
+ * profile, the profiles really differ, and the two shapes that must not be copied across —
+ * the Ranger's flush-crown wing and its checker block — stay where they belong.
+ */
+describe('each airframe is drawn from its own shape profile', () => {
+  const ranger = shapeProfileFor(AIRCRAFT);
+  const cub = shapeProfileFor(PA18);
+  const cubDimensions = airframeDimensions(PA18);
+
+  it('gives each aircraft a profile of its own, and refuses one it does not know', () => {
+    expect(ranger).not.toBe(cub);
+    expect(ranger.label).toBe('Ranger V2 1220');
+    expect(cub.label).toBe('PA-18 Super Cub 1700');
+    // The schema has no field for shapes, so the airframe's own name is what selects one.
+    // An airframe no profile claims is an error naming the aircraft and not a quiet fallback
+    // to the Ranger's shapes.
+    const stranger = { ...AIRCRAFT, name: 'hand-built test airframe' };
+    expect(() => shapeProfileFor(stranger)).toThrow(/no shape profile for aircraft/);
+    expect(() => shapeProfileFor(stranger)).toThrow('hand-built test airframe');
+    expect(() => shapeProfileFor(stranger)).toThrow(/Ranger V2 1220/);
+    expect(() => shapeProfileFor(stranger)).toThrow(/PA-18 Super Cub 1700/);
+  });
+
+  it('reads every shape it draws from the profile that airframe declares', () => {
+    expect(cubDimensions.profile).toBe(cub);
+    expect(cubDimensions.stations).toBe(cub.fuselage.stations);
+    expect(airframeDimensions(AIRCRAFT).profile).toBe(ranger);
+    // The hull, the panel's chord and its tip rounding, the cabin's corner: each one is the
+    // Cub's own declaration, and the same expressions on the two aircraft give different
+    // shapes because the profiles differ.
+    expect(cubDimensions.fuselageWidth).toBe(
+      PA18.geometry.wingspan * cub.fuselage.widthToWingspan,
+    );
+    expect(cubDimensions.wing.rootChord).toBe(
+      PA18.geometry.wingspan * cub.wing.chordToSpan,
+    );
+    expect(cubDimensions.wing.cornerToTipChord).toBe(cub.wing.tipCornerToTipChord);
+    expect(cubDimensions.cabin.corner).toBeCloseTo(
+      cubDimensions.cabin.halfWidth * cub.cabin.cornerToHalfWidth,
+      12,
+    );
+    // The sections are the profile's table, station by station, not the Ranger's.
+    const cubCabin = fuselageShapeAt(cubDimensions, 0.5);
+    expect(cubCabin.halfWidth).toBeCloseTo(cubDimensions.fuselageWidth / 2, 12);
+    const rangerCabin = fuselageShapeAt(airframeDimensions(AIRCRAFT), 0.5);
+    expect(cub.fuselage.stations).not.toBe(ranger.fuselage.stations);
+    // The Cub's hull is narrower in proportion than the Ranger's, and the Ranger's is
+    // unchanged: 7.9 % of its span against 11.1 %.
+    expect(cubDimensions.fuselageWidth / PA18.geometry.wingspan).toBeCloseTo(0.0788, 3);
+    const rangerDimensions = airframeDimensions(AIRCRAFT);
+    expect(rangerDimensions.fuselageWidth / AIRCRAFT.geometry.wingspan).toBeCloseTo(
+      FUSELAGE_WIDTH_TO_WINGSPAN,
+      12,
+    );
+    expect(rangerCabin.halfWidth).toBeGreaterThan(cubCabin.halfWidth);
+  });
+
+  it('builds the Cub\'s cabin at the stations the owner\'s drawing draws', () => {
+    const { cabin } = cubDimensions;
+    const length = cubDimensions.length;
+    // The greenhouse — the windshield's base to the roof's rear (handle `4DB`) — is 36.5 %
+    // of the length, which is 365.5 of the drawing's 1001.43 units, 0.4147 m.
+    expect((cabin.frontX - cabin.roofRearX) / length).toBeCloseTo(0.365, 3);
+    expect(cabin.frontX - cabin.roofRearX).toBeCloseTo(0.4147, 3);
+    // The windshield's base is 169.79 units behind the spinner, the roof's front corner
+    // 232.96, and the wing's leading edge is that same corner (232.97).
+    expect((cubDimensions.noseX - cabin.frontX) / length).toBeCloseTo(0.16955, 4);
+    expect((cubDimensions.noseX - cabin.roofFrontX) / length).toBeCloseTo(0.2375, 3);
+    expect((cubDimensions.noseX - cubDimensions.wing.leadingEdgeX) / length).toBeCloseTo(
+      0.23266,
+      4,
+    );
+    // The Ranger keeps its own table, unchanged: its roof starts at 0.30 L.
+    const rangerDimensions = airframeDimensions(AIRCRAFT);
+    expect(
+      (rangerDimensions.noseX - rangerDimensions.cabin.roofFrontX) / rangerDimensions.length,
+    ).toBeCloseTo(0.3, 9);
+    expect(rangerDimensions.cabin.frontX).not.toBeCloseTo(cubDimensions.cabin.frontX, 2);
+  });
+
+  it('puts the Cub\'s main gear at the station the drawing draws, as the data means it', () => {
+    // The drawing's wheel circles `443`-`447` sit 228.17 units (0.25883 m) behind the
+    // spinner; the data file estimates the mains 0.09 m ahead of the CG. The published CG
+    // is 0.0825 m behind the leading edge, so the two independent statements of the same
+    // station agree to 2 mm — the check L7 recorded.
+    const drawn = 0.25883;
+    expect(cubDimensions.noseX - cubDimensions.gear.mainStationX).toBeCloseTo(drawn, 2);
+    expect(Math.abs(cubDimensions.noseX - cubDimensions.gear.mainStationX - drawn)).toBeLessThan(
+      0.003,
+    );
+  });
+});
+
+/**
+ * The windshield's rake, measured off the greenhouse the model draws.
+ *
+ * The drawing's windshield runs 68.1 units along the fuselage and rises 59.6: **41.2° above
+ * the horizontal**, 48.8° from the vertical (L7). The greenhouse's front ramp *is* that
+ * plane, so the rake is measured where it can be argued with: the crown of the cabin's own
+ * front station and the crown of the roof's front station, and the run between them.
+ */
+describe('the windshield rake is the profile\'s, measured on the cabin', () => {
+  /** The rake of a greenhouse's front ramp, in degrees above the horizontal. */
+  function rampRakeOf(geometry: BufferGeometry, roofFrontX: number): number {
+    const points = pointsOf(geometry);
+    const stations = [...new Set(points.map((point) => point.x.toFixed(9)))].map(Number);
+    const forward = Math.max(...stations);
+    const aft = stations.reduce((nearest, x) =>
+      Math.abs(x - roofFrontX) < Math.abs(nearest - roofFrontX) ? x : nearest,
+    );
+    const crown = (x: number): number =>
+      Math.max(
+        ...points.filter((point) => Math.abs(point.x - x) < 1e-9).map((point) => point.y),
+      );
+    return (Math.atan2(crown(aft) - crown(forward), forward - aft) * 180) / Math.PI;
+  }
+
+  it('is the drawn 41.2° above the horizontal on the Cub', () => {
+    const cub = airframeDimensions(PA18);
+    const rake = rampRakeOf(cabinGeometry(cub), cub.cabin.roofFrontX);
+    expect(rake).toBeCloseTo(41.2, 1);
+    // ...and the glazing sits on that plane rather than tilting off it: the pane stands proud
+    // of the section it follows, which flattens its own measured rise by a whisker.
+    const paneStations = [
+      ...new Set(pointsOf(canopyGeometry(cub)).map((point) => point.x.toFixed(9))),
+    ].map(Number);
+    const panePoints = pointsOf(canopyGeometry(cub));
+    const paneCrown = (x: number): number =>
+      Math.max(
+        ...panePoints.filter((point) => Math.abs(point.x - x) < 1e-9).map((point) => point.y),
+      );
+    const forward = Math.max(...paneStations);
+    const aft = Math.min(...paneStations);
+    const paneRake =
+      (Math.atan2(paneCrown(aft) - paneCrown(forward), forward - aft) * 180) / Math.PI;
+    expect(Math.abs(paneRake - 41.2)).toBeLessThan(0.3);
+  });
+
+  it('is not the Cub\'s rake on the Ranger, whose ramp is its own', () => {
+    const ranger = airframeDimensions(AIRCRAFT);
+    const cub = airframeDimensions(PA18);
+    const rangerRake = rampRakeOf(cabinGeometry(ranger), ranger.cabin.roofFrontX);
+    const cubRake = rampRakeOf(cabinGeometry(cub), cub.cabin.roofFrontX);
+    // The Ranger's own table gives a 0.05 L run and a 0.42 cabin step: 42.6°, not the Cub's
+    // 41.2°, and the two profiles do not share a station table.
+    expect(rangerRake).toBeCloseTo(42.6, 1);
+    expect(Math.abs(rangerRake - cubRake)).toBeGreaterThan(1);
+  });
+
+  it('draws the Cub\'s cabin as a box, not as the Ranger\'s rounded greenhouse', () => {
+    const cub = airframeDimensions(PA18);
+    const ranger = airframeDimensions(AIRCRAFT);
+    // The corner radius against the half width: the Ranger's foamy 0.35 of it, the Cub's
+    // 0.12 — flat panes on flat sides, which is what a tube-and-fabric cabin is.
+    expect(cub.cabin.corner / cub.cabin.halfWidth).toBeCloseTo(0.12, 9);
+    expect(ranger.cabin.corner / ranger.cabin.halfWidth).toBeCloseTo(0.35, 9);
+  });
+});
+
+/**
+ * The wing's mount: on the cabin's roof, or flush with it.
+ *
+ * The Ranger's owner: "la altura máxima de la cabina debe de ser la altura máxima del ala
+ * también" — the roof and the wing's top surface are one level. A Super Cub's wing stands on
+ * the cabin instead: its underside is the ceiling, and the whole section is above the crown.
+ * So the two aircraft are pinned on opposite sides of the same line, and the Ranger's own
+ * relationship is asserted to be exactly what it was.
+ */
+describe('the wing is mounted where its profile says', () => {
+  const cub = airframeDimensions(PA18);
+  const ranger = airframeDimensions(AIRCRAFT);
+
+  it('seats the Cub\'s wing on the cabin\'s roof, above its roofline', () => {
+    expect(cub.wing.midPlaneY).toBeGreaterThan(cub.cabin.roofY);
+    // The wing's lowest skin *is* the roof: one surface, no gap and no pedestal.
+    expect(bounds(wingGeometry(cub)).min.y).toBeCloseTo(cub.cabin.roofY, 6);
+    // And the strut tips meet that same underside, because the airframe is braced.
+    for (const strut of cub.struts) {
+      expect(strut.tip.y).toBeCloseTo(cub.cabin.roofY, 6);
+    }
+  });
+
+  it('keeps the Ranger\'s wing flush with its own crown', () => {
+    expect(ranger.wing.midPlaneY).toBeLessThan(ranger.cabin.roofY);
+    // The cabin's highest point is the wing's highest point: its top skin is the roof.
+    expect(bounds(wingGeometry(ranger)).max.y).toBeCloseTo(ranger.cabin.roofY, 6);
+    expect(ranger.cabin.roofY - ranger.wing.midPlaneY).toBeCloseTo(0.0099545, 6);
+  });
+
+  it('holds the Cub\'s drawn wing, and the area the physics flies', () => {
+    // The published mean chord (0.420 / 1.700) is the visible chord, so the panel's span
+    // times its chord is the published area — the one divergence the Ranger records is not
+    // repeated here.
+    expect(cub.wing.area).toBeCloseTo(PA18.geometry.wingArea, 12);
+    expect(cub.wing.rootChord).toBeCloseTo(0.24706, 5);
+    // The drawing's rounded tip: 13.2 % of the half span, as a corner of 0.442 of the chord.
+    expect(cub.wing.tipChord * cub.wing.cornerToTipChord).toBeCloseTo(0.1093, 3);
+    expect(extent(wingGeometry(cub), 'z')).toBeCloseTo(PA18.geometry.wingspan, 5);
+  });
+});
+
+/**
+ * The Cub's tail is the drawing's outlines, and not its detached part `D8E`.
+ *
+ * L7 records the tailplane's two halves (`8C1`, `C69`) as 467.47 units of span and 125.19 of
+ * root chord, and the fin as the side view's 189 × 195-unit outline, with 0.031 m² of area.
+ * The detached part `D8E` is *not* the installed fin shape, so the fin is read from the side
+ * view and the areas the data file publishes are what the planforms are solved to.
+ */
+describe('the Cub\'s tail is the drawing\'s outlines', () => {
+  const cub = airframeDimensions(PA18);
+
+  it('gives the stabiliser the drawn span and root chord, at the published area', () => {
+    expect(cub.tailplane.span).toBe(PA18.geometry.horizontalTailSpan);
+    expect(extent(tailplaneGeometry(cub), 'z')).toBeCloseTo(0.432, 5);
+    // 125.19 units of root chord at the drawing's own 1.1344 mm per unit.
+    expect(cub.tailplane.rootChord).toBeCloseTo(0.1420, 4);
+    expect(cub.tailplane.area).toBeCloseTo(PA18.geometry.horizontalTailArea, 12);
+    // The drawing's proportions, read off the two aircraft: the tailplane is a quarter of the
+    // span, which is what L7 measured (467.47 / 1839.34).
+    expect(cub.tailplane.span / cub.wing.span).toBeCloseTo(467.47 / 1839.34, 4);
+  });
+
+  it('gives the fin the drawn height and root chord, from the side view', () => {
+    expect(cub.fin.height).toBeCloseTo(0.2212, 4);
+    expect(cub.fin.rootChord).toBeCloseTo(0.2144, 4);
+    expect(cub.fin.area).toBeCloseTo(PA18.geometry.verticalTailArea, 12);
+    expect(extent(finGeometry(cub), 'y')).toBeCloseTo(0.2212, 4);
+  });
+
+  it('hinges the elevator on the drawn share of the local chord', () => {
+    // 52.70 of the drawing's 125.19-unit chord is 42.1 %. The data file's own elevator chord
+    // (0.070 m) is longer than the Cub's tailplane tip chord, so a straight hinge placed that
+    // way would leave the outer half of the tail with no elevator; the profile therefore puts
+    // the hinge at the drawn share and the whole surface stays covered.
+    expect(cub.elevator.chordFraction).toBeCloseTo(0.421, 9);
+    // A straight hinge at that absolute chord would run past the tailplane's own trailing edge
+    // at the tip — 0.082 m of chord on a 0.044 m tip — which is exactly why the Cub's hinge
+    // follows the drawn *share* of each station's chord instead.
+    expect(cub.elevator.fixedChord).toBeGreaterThan(cub.tailplane.tipChord);
+    // The Ranger's straight hinge is not clamped, and fits inside its own tip chord.
+    const ranger = airframeDimensions(AIRCRAFT);
+    expect(ranger.elevator.fixedChord).toBeLessThan(ranger.tailplane.tipChord);
+    expect(ranger.elevator.chordFraction).toBeCloseTo(
+      AIRCRAFT.control.controlSurfaceChordM.elevator / ranger.tailplane.rootChord,
+      12,
+    );
+  });
+});
+
+/**
+ * The marking set, and the livery, are the profile's.
+ *
+ * The Cub is a **single-colour** airframe with its own trim, not the Ranger's red-and-white
+ * with a checker block on each tip (S5, requirement 5 of T4). So the checker part emits no
+ * geometry at all on the Cub — not a block painted body-colour — and the two tones its
+ * profile declares are the same colour.
+ */
+describe('the marking set and the livery are the profile\'s', () => {
+  const cub = airframeDimensions(PA18);
+  const ranger = airframeDimensions(AIRCRAFT);
+
+  it('gives the Cub no checker geometry, and leaves the Ranger its own', () => {
+    expect(wingTipCheckersGeometry(ranger).getAttribute('position').count).toBeGreaterThan(100);
+    expect(wingTipCheckersGeometry(cub).getAttribute('position').count).toBe(0);
+    expect(cub.profile.markings.wingTipCheckers).toBe(false);
+    expect(ranger.profile.markings.wingTipCheckers).toBe(true);
+  });
+
+  it('paints the Cub one colour, and the Ranger its red over white', () => {
+    expect(cub.profile.livery.body).toBe(cub.profile.livery.underside);
+    expect(ranger.profile.livery.body).not.toBe(ranger.profile.livery.underside);
+    // The fuselage's own vertex colours say it, not only the palette: one colour on the skin,
+    // with the light spinner ahead of the propeller disc as the only other tone.
+    const geometry = fuselageGeometry(cub);
+    const colours = geometry.getAttribute('color');
+    const positions = geometry.getAttribute('position');
+    const skin = new Set<string>();
+    for (let index = 0; index < colours.count; index += 1) {
+      if (positions.getX(index) > cub.propeller.stationX) {
+        expect(
+          Math.min(colours.getX(index), colours.getY(index), colours.getZ(index)),
+        ).toBeGreaterThan(0.5);
+        continue;
+      }
+      skin.add(
+        `${colours.getX(index).toFixed(6)},${colours.getY(index).toFixed(6)},${colours.getZ(index).toFixed(6)}`,
+      );
+    }
+    expect(skin.size).toBe(1);
+    // The Ranger's own fuselage is still two tones, so this is the profile at work and not a
+    // test that could not fail.
+    const rangerColours = fuselageGeometry(ranger).getAttribute('color');
+    const rangerSkin = new Set<string>();
+    const rangerPositions = fuselageGeometry(ranger).getAttribute('position');
+    for (let index = 0; index < rangerColours.count; index += 1) {
+      if (rangerPositions.getX(index) > ranger.propeller.stationX) {
+        continue;
+      }
+      rangerSkin.add(
+        `${rangerColours.getX(index).toFixed(6)},${rangerColours.getY(index).toFixed(6)},${rangerColours.getZ(index).toFixed(6)}`,
+      );
+    }
+    expect(rangerSkin.size).toBe(2);
+  });
+});
+
+/**
+ * The propeller stands in front of the cowling, on both aircraft.
+ *
+ * Requirement 3 of T4 is "a round cowling with the engine inside it, and the spinner and
+ * propeller in front of it": a cowl whose front face stood ahead of the disc would bury the
+ * blade roots in the cowling. So the relation is measured on the two meshes — the front-most
+ * station where the hull is at nearly its full width is the cowl's face, and the disc and the
+ * outer blade have to be ahead of it. The *hub* reaching aft into the cowl is not a defect but
+ * what a spinner's backplate does, so the hub is deliberately not part of the claim.
+ */
+describe('the propeller stands in front of the cowling', () => {
+  /** The front-most station where the hull is at nearly its full width: the cowl's face. */
+  function cowlFaceX(dimensions: ReturnType<typeof airframeDimensions>): number {
+    const points = pointsOf(fuselageGeometry(dimensions));
+    const widest = Math.max(...points.map((point) => Math.abs(point.z)));
+    let frontMost = Number.NEGATIVE_INFINITY;
+    for (const point of points) {
+      if (Math.abs(point.z) >= widest * 0.8) {
+        frontMost = Math.max(frontMost, point.x);
+      }
+    }
+    return frontMost;
+  }
+
+  it('keeps the disc and the outer blades clear of the cowl face, on both aircraft', () => {
+    for (const aircraft of [AIRCRAFT, PA18]) {
+      const dimensions = airframeDimensions(aircraft);
+      const face = cowlFaceX(dimensions);
+      expect(dimensions.propeller.stationX, aircraft.name).toBeGreaterThan(face);
+      const bladeAft = bounds(propellerTipsGeometry(dimensions.propeller)).min.x;
+      expect(dimensions.propeller.stationX + bladeAft, aircraft.name).toBeGreaterThan(face);
+    }
   });
 });

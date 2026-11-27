@@ -698,3 +698,128 @@ fuselage 0.1339 m wide, a tailplane of 0.432 m span over a 0.1420 m root chord w
 in the DWG itself, but the **shapes the data cannot carry** — the rounded tip, the elliptical tailplan, the
 cabin's curvature — are the drawing's and are not modelled yet: they are what T4's mesh is for. The
 measurement table above is here so that unit does not have to convert the drawing again.
+
+**L8** (T4's mesh done; the commits are the parent's, so the row stays at `—`).
+
+The owner's words, verbatim:
+
+> "Subí un archivo de un PA18, no es el de FMS directamente pero te puedes basar en el y ajustar las
+> proporciones, haz eso primero"
+
+and the file is L7's: `Reference/Super_Cub.dwg`. L7 measured it and wrote the numbers down; this
+entry is the **mesh** those numbers were for. The 3D viewer no longer draws the PA-18 as a
+Cub-proportioned Ranger: selecting it builds a Super Cub — a tube-and-fabric fuselage with a boxy
+cabin under a 41.2° windshield, a round cowling, a high wing seated on the cabin's roof, the drawn
+tail and a single-colour livery with no checker block — and the HUD's `Mesh` row stopped
+apologising because there is nothing left to apologise for. The Ranger is unchanged, vertex for
+vertex, and the differential below is the proof rather than the promise.
+
+**The seam is one shape profile per airframe, and no builder knows an aircraft's name.**
+`src/render/geometry.ts` declares `ShapeProfile` — the fuselage's station table, the hull's width
+and depth shares, the wing's chord share, taper and tip rounding, how the wing is mounted on the
+cabin, the tailplane and fin planforms, where the elevator hinges, the cabin's layout and section
+radii, the nose treatment, the palette and the marking set — with `RANGER_PROFILE` holding exactly
+the values the file already had (the same constants, not rounder ones) and `CUB_PROFILE` holding
+the drawing's. `airframeDimensions` resolves the profile once and puts it on the dimensions, so
+every builder reads `dimensions.profile` and nothing else about shape: no `if (aircraft === …)`, no
+second copy of the file, and a third airframe is a third profile row. A builder that needed a
+different *rule* rather than a different *number* declares it in the profile too — the elevator's
+hinge kind and the cowling's kind are the two that did (below).
+
+**The profile is selected by the airframe's own name, and an unknown one is an error.** The schema
+has no field for shapes (`validateAircraft` refuses an unknown top-level key), so `shapeProfileFor`
+matches the `name` the data file already carries and throws
+`airframeDimensions: no shape profile for aircraft "<name>"; the profiles this file can draw are …`
+for one nobody registered — a Cub-proportioned Ranger was the lie this seam removes, and a silent
+fallback would have reinstated it. That gap is **F4**: a `shapes` group in the schema is the proper
+home and is not in this slice's surfaces.
+
+**What came from the drawing, and what did not.** The Cub's profile is L7's measurement table,
+carried onto the published figures:
+
+| figure | the profile's value | where it comes from |
+|---|---|---|
+| cabin layout | windshield base `0.169548 L` (0.1926 m), roof front `0.23755 L` (0.2699 m), roof rear `0.534526 L` (0.6073 m, handle `4DB`), rear ramp `0.624526 L`, wing's leading edge `0.232637 L` (0.2643 m) | the drawing's own stations ÷ its 1001.43-unit length; the greenhouse is **36.5 %** of the length (0.4147 m) |
+| windshield rake | **41.19°** above the horizontal, measured on the built greenhouse | 68.1 units of run over 59.6 of rise; L7 rounds it to **41.2°** |
+| cabin rise | `0.468764` of the fuselage's depth, i.e. a 0.08049 m greenhouse over a 0.1717 m hull | **derived, not drawn**: the drawn 59.6-unit rise through the cabin model's own 0.16 front-edge fraction. The drawing draws no front view and dimensions no cabin depth; its 184-unit cabin depth (0.209 m) is a bound the 0.1717 m hull respects |
+| fuselage | 118 plan-view units = **0.1339 m** wide (7.87 % of the span), 15 stations, round cowl and boxy cabin | the plan view at the drawing's own scale; the section judgements (as deep as it is wide at the cowl, flat slab sides at the cabin) are L7's two shapes |
+| fuselage depth | `0.101` of the span (0.1717 m) | **not drawn** — the data file's existing estimate, unchanged |
+| wing | chord `0.145329` of the span (**0.2471 m**, the published mean), tip corner `0.4423` of the chord, taper 1, `onRoof` | the drawing's rectangle is 223.96 units (0.2541 m) and its *mean*, tip included, is 217.61 (0.2469 m) — 0.1 % from the published 0.2471 (L7's cross-check), so the published mean is drawn; the tip cap is 121.58 units spanwise, 13.2 % of the half span |
+| tailplane | span `0.432` m, root chord **0.1420 m** (taper `0.3105`), area `0.0402` m², tip corner `0.12` | outlines `8C1`/`C69` (233.74 + 233.74 units of span, 125.19 of chord), the published area solved onto the drawn chord |
+| fin | height **0.2212 m** (`0.512` of the tailplane's span), root chord **0.2144 m** (taper `0.3073`), area `0.031` m² | the **side view's** fin-and-rudder outline, 189 × 195 units — **not** the detached part `D8E`, which L7 warns is not the installed shape |
+| elevator | hinge at `0.421` of each station's own chord | the drawing measures 52.70 of its 125.19-unit chord; see the finding below |
+| gear | mains `0.09` m ahead of the CG, tail wheel own radius, track unchanged | the data file's estimates. The drawing's wheel circles sit 228.17 units (0.25883 m) behind the spinner against the 0.25678 m the data's 0.09 m arm gives — **2 mm apart**, the cross-check L7 recorded |
+| lights | lens `0.0504` of the main wheel's radius | **declared shape, not measured**: see the finding below |
+| livery | one body colour (`0xe8b21a`), one accent band, no checker block | "a single-colour airframe with its own trim"; the palette is the profile's, and `markings.wingTipCheckers` is `false` |
+
+Where the drawing gives nothing — the cabin's height, the hull's depth, the gear's track, the tail
+wheel, the propeller — the model keeps the data file's estimate and the file's own prose keeps its
+label. Nothing is presented as measured, and no number was invented to make a shape close.
+
+**Two findings, both reported by making the builder honest rather than by bending a number.**
+
+- **The elevator cannot be placed the way the Ranger's is.** The data file's estimated elevator
+  chord is 0.070 m and the Cub's drawn tailplane tapers to a 0.0441 m tip chord, so a hinge placed
+  a fixed chord behind the leading edge — the Ranger's straight line — would run past the trailing
+  edge outboard and leave the outer half of the tail with **no elevator at all**. The drawing
+  measures the elevator at 42.1 % of the chord at every station, so the Cub's profile declares
+  `hinge: 'chordFraction'` and `elevatorGeometry` swings it on a swept hinge, the way the rudder
+  already did; the glazing's painted hinge ribbon is that same constant fraction. The Ranger's
+  profile declares `'constantChord'`, keeps its own expression and its own vertices, and its hinge
+  fits inside its tip chord — both are asserted.
+- **The cowl's front face has to sit behind the propeller disc.** The profile's station table
+  puts the spinner's base where the disc stands (0.067 L, half a spinner cone behind the tip — the
+  Ranger's own convention) and the cowl's face 5 mm aft of it (0.0715 L). It was written at 0.065 L
+  first, which put the face **2.4 mm in front of the disc** — the blade roots inside the cowling —
+  and the guard below measures the relation on the two meshes rather than trusting the table.
+- **The navigation lamps cannot be a share of the Cub's wheels.** `NAV_LIGHT_RADIUS_TO_WHEEL_RADIUS`
+  is 0.12 of the *wheel* radius; on the Ranger's 0.028 m wheel that is a 3.4 mm lens, and on the
+  PA-18's 0.0794 m balloon tyres it is a 9.5 mm lens whose fairing pushed the assembled model
+  **4 mm wider than FMS's published 1.700 m span**. The ratio is now the profile's: the Ranger keeps
+  its 0.12, and the Cub declares 0.0504 — a 4 mm lens — so the whole model measures exactly its
+  published span. The value is a declared shape, named as such; FMS publishes no lamp.
+
+**The Ranger did not move a single vertex.** A `git archive 5cfea87` tree and this working tree
+(with `node_modules` symlinked) each built the Ranger's assembled model and dumped every mesh's
+position and colour attributes in traversal order, plus every number in `airframeDimensions`:
+**35,555 position/colour lines — 106,665 scalar values — and 39 mesh headers, 0 differing**, vertex
+counts equal. The dimensions differ only by the fields this entry adds (`profile`, `stations`,
+`wing.cornerToTipChord`, `tailplane.cornerToTipChord`): **0 numbers changed of the 119 it had,
+216 added**. The
+Ranger's own tests were not edited and none of their numbers moved.
+
+**The guards are tests, through the public interface** (`tests/render/geometry.test.ts`,
+`airframe.test.ts`, `hud.test.ts`): the profile seam (each airframe reads its own, the profiles
+differ, an unknown name throws naming the aircraft and the profiles it knows); the Cub's cabin at
+the drawn stations and 36.5 % of the length; the **windshield rake measured on the built
+greenhouse** — 41.2° on the Cub, 42.6° on the Ranger, and the glazing sitting on that plane within
+0.3°; the cabin a box (corner 0.12 of its half width) against the Ranger's 0.35; the wing **on** the
+roof (its lowest skin is the crown, the strut tips meet it) against the Ranger's flush crown (its
+top skin is the roof), with the Ranger's own 0.009954 m step pinned; the Cub's wing area equal to
+its published 0.420 m² to 12 decimals; the stabiliser at 0.432 m over a 0.1420 m root chord and the
+fin at 0.2212 m over 0.2144 m, at the published areas; the elevator's hinge kind on both aircraft;
+the marking set (the Cub's checker geometry is **empty**, the Ranger's is not); one colour on the
+Cub's fuselage skin against the Ranger's two; no non-finite vertex anywhere on **either** assembled
+model, part by part; the Cub's whole model inside its published span and length; the disc and the
+outer blades ahead of the cowl's face on **both** aircraft; and the `Mesh` row naming each
+aircraft's own shapes with no apology. The RED run was observed **against the base commit** — the new
+test files copied into a `git archive 5cfea87` tree, where the seam does not exist: **5 failed | 107
+passed | 3 skipped**, `geometry.test.ts` failing to load on `(0 , shapeProfileFor) is not a
+function` and the airframe and HUD tests failing on `dimensions.profile` being undefined and on the
+row still disclaiming the shapes. Green after it: `geometry.test.ts` **50 passed**, the three files
+**162 passed | 3 skipped**, the full suite **602 passed | 3 skipped (605)** across 33 files.
+
+Verification, all green: `npx vitest run` **602 passed | 3 skipped (605)**, 33 files, exit 0;
+`npx tsc --noEmit` exit 0; `npm run sign-off` **17 passed**, exit 0.
+
+**What is still not drawn, and what is stale outside this unit's surfaces.** The Cub's **flap** is
+not modelled: the geometry has no flap part (the Ranger has no flap, and adding one is a part in
+`AirframePartName` plus its own builder) — the data declares the flap, the core flies it and the HUD
+shows it, but the wing is drawn clean, and the drawn flap bay (23.5 % of the chord, from the rear
+spar) is the drawing's own statement of where the surface is. Three prose places now describe a
+world that no longer exists and are **outside this task's edit surfaces**, reported rather than
+edited: `src/data/aircraft/registry.ts`'s `shapesSource()` and `SHAPES_SOURCE_ID` (the renderer no
+longer draws one model's shapes for both airframes, so the function and its docblock should go —
+`tests/unit/aircraft.test.ts` still asserts its Ranger entry, so removing it is a change to that
+test too), and the suite docblock of `tests/render/cameras.test.ts` ("`src/render/geometry.ts` still
+draws the Ranger's *shapes* whatever airframe it is handed"), which its own tests no longer say.

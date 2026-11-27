@@ -345,15 +345,12 @@ describe('the flap lever on the keyboard', () => {
  *
  * Two rows carry this slice's honesty requirement: the airframe's own name, so he
  * can never be unsure which model he selected, and the name of the model whose
- * *shapes* the renderer draws — still the Ranger's, because `src/render/geometry.ts`
- * builds one set of shapes until T4 draws the Cub from its three-view. A
- * Cub-proportioned Ranger passing itself off as a PA-18 would be exactly the quiet
- * lie this repository refuses.
- *
- * The row must not apologise for the gear any more: `airframeDimensions` now reads
- * the stations from `gearStations`, so the PA-18's tail leg and tail wheel are
- * drawn. The *shapes* are still the Ranger's until T4; that is the only thing left
- * to disclaim.
+ * *shapes* the renderer draws — each airframe's **own** since T4, because
+ * `src/render/geometry.ts` builds the Cub from the owner's drawing (its stations, its
+ * 41.2° windshield, its round cowl, its drawn tail and its single-colour livery) rather
+ * than scaling the Ranger's shapes to the Cub's dimensions. So the row names the model
+ * being drawn and no longer disclaims it: a Cub passing itself off as a PA-18 was the lie
+ * this row existed to prevent, and the shapes stopped being the lie.
  */
 describe('the HUD names the aircraft it is flying', () => {
   it('names the selected airframe, and the model whose shapes are drawn', () => {
@@ -367,14 +364,14 @@ describe('the HUD names the aircraft it is flying', () => {
     const cub = rowsAt(PA18, 0);
     expect(row(cub, 'Aircraft').value).toContain('PA-18 Super Cub 1700');
     const cubMesh = row(cub, 'Mesh');
-    // Whose shapes are on the screen, and that they are not the Cub's own.
-    expect(cubMesh.value).toContain('Ranger V2 1220');
-    expect(cubMesh.value).toContain('not modelled');
-    expect(cubMesh.flag).toBe(true);
-    // The gear is drawn from the layout's own stations now, so the row no longer
-    // says anything is missing about it.
-    expect(cubMesh.value).not.toContain('gear');
-    expect(cubMesh.value).not.toContain('nor its');
+    // Since T4 the Cub's shapes are the Cub's own, so the row names it — and it is no
+    // longer the Ranger's model with an apology attached.
+    expect(cubMesh.value).toContain('PA-18 Super Cub 1700');
+    expect(cubMesh.value).not.toContain('Ranger');
+    expect(cubMesh.value).not.toContain('not modelled');
+    expect(cubMesh.flag).toBeUndefined();
+    // The two rows agree, which is the whole point: what is on screen is what is flown.
+    expect(cubMesh.value).toBe(`${row(cub, 'Aircraft').value.split('   [')[0]} shapes`);
   });
 
   it('reads the gear off the wheel that airframe has, not the tricycle trio', () => {

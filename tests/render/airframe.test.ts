@@ -2552,3 +2552,103 @@ describe('the compromise the published length forces', () => {
     expect(Math.abs(quarterChord)).toBeLessThan(Math.abs(DIMENSIONS.tailX));
   });
 });
+
+/**
+ * The second aircraft is built from its own shapes, and both models are finite.
+ *
+ * T4's seam is a shape profile per airframe (`src/render/geometry.ts`), and the check that
+ * matters on the assembled model is that the Cub is not a Cub-proportioned Ranger: its
+ * parts come out of its own profile — a boxy cabin, a wing on the roof, a round cowl, a
+ * single-colour livery and no checker block — while the Ranger keeps every shape it had.
+ * The finite check is the one the gear's `NaN` round taught: a mesh with a non-finite
+ * vertex is a console warning and a hole in the model, never an error, so it is asserted
+ * over every part of both aircraft here.
+ */
+describe('both airframes are assembled from their own shapes', () => {
+  const ranger = buildAirframe(AIRCRAFT);
+  const cub = buildAirframe(PA18);
+
+  /** Every mesh of a model, as the model's own parts plus the groups it mounts them on. */
+  function meshesOf(model: ReturnType<typeof buildAirframe>): Mesh[] {
+    const meshes: Mesh[] = [];
+    model.group.traverse((object) => {
+      if ((object as Mesh).isMesh === true) {
+        meshes.push(object as Mesh);
+      }
+    });
+    return meshes;
+  }
+
+  it('emits no non-finite vertex anywhere on either aircraft', () => {
+    for (const model of [ranger, cub]) {
+      const meshes = meshesOf(model);
+      expect(meshes.length).toBeGreaterThan(20);
+      for (const part of meshes) {
+        const attribute = part.geometry.getAttribute('position');
+        expect(attribute, part.name).toBeDefined();
+        for (let index = 0; index < attribute.count; index += 1) {
+          expect(Number.isFinite(attribute.getX(index)), part.name).toBe(true);
+          expect(Number.isFinite(attribute.getY(index)), part.name).toBe(true);
+          expect(Number.isFinite(attribute.getZ(index)), part.name).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('draws every part of both models, except the Cub\'s checker block', () => {
+    const count = (model: ReturnType<typeof buildAirframe>, part: AirframePartName): number =>
+      model.parts[part].geometry.getAttribute('position').count;
+    for (const part of Object.keys(ranger.parts) as AirframePartName[]) {
+      expect(count(ranger, part), part).toBeGreaterThan(0);
+    }
+    for (const part of Object.keys(cub.parts) as AirframePartName[]) {
+      if (part === 'wingTipCheckers') {
+        continue;
+      }
+      expect(count(cub, part), part).toBeGreaterThan(0);
+    }
+    // The Cub is single-colour: its checker part exists (every model has the same named
+    // parts, so a reader can look one up) and holds no geometry at all.
+    expect(count(cub, 'wingTipCheckers')).toBe(0);
+    expect(count(ranger, 'wingTipCheckers')).toBeGreaterThan(0);
+  });
+
+  it('carries each model the profile its airframe declares', () => {
+    expect(ranger.dimensions.profile.label).toBe('Ranger V2 1220');
+    expect(cub.dimensions.profile.label).toBe('PA-18 Super Cub 1700');
+    // Not one set of shapes at two scales: the hulls are different sections, the cabins are
+    // different volumes, and the tail is the drawing's.
+    expect(cub.dimensions.fuselageWidth).not.toBeCloseTo(
+      (ranger.dimensions.fuselageWidth / AIRCRAFT.geometry.wingspan) * PA18.geometry.wingspan,
+      3,
+    );
+    expect(cub.dimensions.cabin.height / cub.dimensions.fuselageHeight).toBeCloseTo(0.4688, 4);
+    expect(ranger.dimensions.cabin.height / ranger.dimensions.fuselageHeight).toBeCloseTo(0.42, 9);
+    expect(cub.dimensions.wing.midPlaneY).toBeGreaterThan(cub.dimensions.cabin.roofY);
+    expect(ranger.dimensions.wing.midPlaneY).toBeLessThan(ranger.dimensions.cabin.roofY);
+  });
+
+  it('fits the Cub inside the span and the length its own data publishes', () => {
+    // The assembled model, not the wing alone: FMS's 1.700 m span and 1.136 m length are what
+    // the whole airframe has to sit inside, and its lights have to be scaled so they do not
+    // push past them — the taildragger's balloon tyres are twice the Ranger's, so a lamp sized
+    // as a share of *them* would widen the model past its own published span.
+    const cubBox = verticesBox(cub.group);
+    expect(cubBox.max.z - cubBox.min.z).toBeCloseTo(PA18.geometry.wingspan, 5);
+    expect(cubBox.max.x - cubBox.min.x).toBeCloseTo(PA18.geometry.overallLength, 5);
+    const rangerBox = verticesBox(ranger.group);
+    expect(rangerBox.max.z - rangerBox.min.z).toBeCloseTo(AIRCRAFT.geometry.wingspan, 5);
+  });
+
+  it('paints the Cub its own single colour, with its own trim', () => {
+    const colourOf = (part: AirframePartName): number =>
+      ((cub.parts[part].material as MeshStandardMaterial).color as Color).getHex();
+    // The fin, the cabin frame and the accent band are the Cub's palette, not the Ranger's.
+    expect(colourOf('fin')).toBe(cub.dimensions.profile.livery.body);
+    expect(colourOf('canopyFrame')).toBe(cub.dimensions.profile.livery.body);
+    expect(colourOf('fuselageStripe')).toBe(cub.dimensions.profile.livery.accent);
+    expect(colourOf('fin')).not.toBe(
+      ((ranger.parts.fin.material as MeshStandardMaterial).color as Color).getHex(),
+    );
+  });
+});
