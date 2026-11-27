@@ -80,11 +80,19 @@ export class Viewer {
    * `tests/render/airframe.test.ts` pins that `main.ts` keeps passing the whole
    * stick (`odd/tasks/airframe-fidelity.md`, L4).
    */
-  private readonly stick: { aileron: number; elevator: number; rudder: number; throttle: number } = {
+  private readonly stick: {
+    aileron: number;
+    elevator: number;
+    rudder: number;
+    throttle: number;
+    flap: number;
+  } = {
     aileron: NEUTRAL_CONTROLS.aileron,
     elevator: NEUTRAL_CONTROLS.elevator,
     rudder: NEUTRAL_CONTROLS.rudder,
     throttle: NEUTRAL_CONTROLS.throttle,
+    // A caller with only a throttle has no flap lever, and a closed lever is a clean wing.
+    flap: 0,
   };
 
   constructor(
@@ -167,6 +175,8 @@ export class Viewer {
       this.stick.aileron = NEUTRAL_CONTROLS.aileron;
       this.stick.elevator = NEUTRAL_CONTROLS.elevator;
       this.stick.rudder = NEUTRAL_CONTROLS.rudder;
+      // The bare-throttle fallback means a clean wing, on every airframe.
+      this.stick.flap = 0;
       controls = this.stick;
     } else {
       controls = throttleOrControls;

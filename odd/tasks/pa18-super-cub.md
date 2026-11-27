@@ -816,10 +816,116 @@ Verification, all green: `npx vitest run` **602 passed | 3 skipped (605)**, 33 f
 not modelled: the geometry has no flap part (the Ranger has no flap, and adding one is a part in
 `AirframePartName` plus its own builder) — the data declares the flap, the core flies it and the HUD
 shows it, but the wing is drawn clean, and the drawn flap bay (23.5 % of the chord, from the rear
-spar) is the drawing's own statement of where the surface is. Three prose places now describe a
+spar) is the drawing's own statement of where the surface is. **Closed by L9**, and not as a member
+of `AirframePartName` after all: that list is the parts *every* model builds, and the Ranger must
+have none, so the flap lives beside `parts` the way the wheels do. Three prose places now describe a
 world that no longer exists and are **outside this task's edit surfaces**, reported rather than
 edited: `src/data/aircraft/registry.ts`'s `shapesSource()` and `SHAPES_SOURCE_ID` (the renderer no
 longer draws one model's shapes for both airframes, so the function and its docblock should go —
 `tests/unit/aircraft.test.ts` still asserts its Ranger entry, so removing it is a change to that
 test too), and the suite docblock of `tests/render/cameras.test.ts` ("`src/render/geometry.ts` still
 draws the Ranger's *shapes* whatever airframe it is handed"), which its own tests no longer say.
+
+**L9** (T4's flap done; the commits are the parent's, so the row stays at `—`).
+
+The owner's words, verbatim:
+
+> "Eliminalos y también agrega que los flaps tengan movimiento visible, en el hud aparece que estan
+> en aterrizaje o despegue o limpios pero no se ven en el modelo, el feedback visual es importante
+> para mi"
+
+He was right about the model, not just about the wing: the data declared the flap, the core flew it
+and the HUD printed `landing`, `takeoff` or `clean`, and the wing under all three was drawn **clean**
+— L8 recorded exactly that as the one shape still missing. The mesh now carries the surface, and the
+surface is driven by the number the core integrates.
+
+**What it is, in numbers, every one of them the airframe's own.** `control.flaps` gives the chord,
+the spanwise share and the two stops; `flapDimensions` turns them into the panel's bay and
+`flapDeflectionRad` turns the throw into the angle:
+
+| figure | value | where it comes from |
+|---|---|---|
+| flap chord | **0.070 m** — 28.3 % of the 0.24706 m visible chord | `control.flaps.controlSurfaceChordM`: the number `flapDeflectionRad` divides the declared throw by |
+| hinge line | **x = −0.09456 m**, the panel's trailing edge one flap chord forward | the wing's own bay edge: `hingeX = leadingEdgeX − (chord − flapChord)` |
+| span | **z 0 … 0.51 m per side**, 0.60 of the 0.85 m semi-span | `control.flaps.spanwiseFraction`, measured from the centreline |
+| deflection, takeoff | **16.6015°** | `flapDeflectionRad(PA18, 0.5)`: the 20 mm stop over the chord |
+| deflection, landing | **34.8499°** | `flapDeflectionRad(PA18, 1)`: the 40 mm stop over the chord |
+| trailing-edge drop at the landing stop | **40.0 mm**, measured on the built surface | the declared throw, drawn |
+
+**Which source the geometry follows, and why.** The owner's `Reference/Super_Cub.dwg` cuts both the
+flap and the aileron at **23.5 %** of its chord (0.0597 m, L7), while the data file carries 0.070 m;
+and the drawing labels **no spanwise split** between the two bays at all (L7 says so). The mesh
+follows the **data** on both counts, and the docblock of `flapDimensions` says so in full:
+
+- the **chord**, because it is the denominator of the angle the core computes. The 40 mm landing
+  throw over 0.0597 m is **42.0°**, so a flap drawn to the drawing would swing through an angle the
+  physics never flies, beside an HUD printing the data's 34.8°. The surface drawn is the surface
+  flown.
+- the **span**, because the data is the only place the split is written down: `spanwiseFraction`
+  0.60 here, with `aileronSpanFraction` 0.40 stating the same division from the aileron's side. Both
+  are labelled `estimated` in the file and both stayed estimates; nothing was invented to close the
+  gap, and the inboard edge is the centreline because the file measures its share from there and
+  declares no inboard margin.
+
+**File by file.**
+
+| file | what changed |
+|---|---|
+| `src/render/geometry.ts` | `FlapDimensions` (a `SurfaceDimensions` plus its two stations and the declared share); `AirframeDimensions.flaps?`, **absent** on an airframe without the group; private `flapDimensions(aircraft, wing)`, which reads the group and refuses a chord that does not fit the panel it is cut from; `flapGeometry(dimensions, side)`, an `aileronGeometry` for the inboard slice, on the same hinge frame and the same 6 % pride |
+| `src/render/airframe.ts` | `FlapAssembly` and `AirframeModel.flaps?`; the two surfaces are built and mounted **only** when the dimensions declare them; `update` drives both from `flapDeflectionRad(aircraft, controls.flap ?? 0)` |
+| `src/render/viewer.ts` | the bare-throttle fallback stick now carries `flap: 0`, so a caller with no lever flies a clean wing. The browser's own path needed nothing: `Pilot.controls()` has carried `flap` since F2 closed and `Viewer.render` already handed the whole stick to `update` |
+| `tests/render/geometry.test.ts` | the tyre's vertex count, the flap's dimensions and hinge, and the built surface's rotation |
+| `tests/render/airframe.test.ts` | the part's presence on the Cub and absence on the Ranger, the lever through the pilot's stick at both settings, and the assembled vertices at clean and full |
+
+**Why the flaps are not a member of `AirframePartName`.** Every name in `parts` is a part **every**
+model builds — the Ranger builds `wingTipCheckers` empty rather than not at all. The flap is the
+opposite case: the Ranger must have **no** flap, so the assembly sits beside `parts` the way the
+wheels do (`wheels`, `thirdWheel`), and `model.flaps` is `undefined` on it. An airframe without
+`control.flaps` gets no pivot, no mesh and no group at all — the same rule the HUD row and the `F`
+key already follow, made structural.
+
+**The surface is a rigid part on its hinge, not an animation.** Both flaps swing on their own
+`hinge-flapLeft` / `hinge-flapRight` pivot about the hinge frame's `+z`, the single rotation the
+ailerons and the elevator already use, and the deflection is a **pure function of the lever**: no
+easing and no state, so nothing lags the physics. A closed lever is 0 rad on the frame it closes,
+and a lever between the stops is that position — 0.75 gives `flapDeflectionRad(PA18, 0.75)`. The
+surface is a millimetre proud of the panel's trailing edge and thickened by 6 % about the wing's
+mid-plane (the aileron's own rule), so it cannot z-fight with the wing it lies on; the test measures
+the movement itself, and at the landing stop the trailing edge on both wings is **40.0 mm** lower
+than clean, which is the declared throw drawn.
+
+**The Ranger did not move.** A `git archive 8520a3f` tree and this working tree (with `node_modules`
+symlinked) each built the Ranger's assembled model and dumped every mesh's position and colour
+attributes in traversal order plus every number in `airframeDimensions`: **17,928 lines each, and
+the only three differing hunks are the three tyres**, which the same request changed on purpose
+(`odd/tasks/airframe-fidelity.md` L26). Every other vertex and colour is identical to the last
+digit, the model's 25 top-level children match, `model.flaps` is `undefined` in both trees, and all
+**335** dimension numbers agree — the `flaps` key is written only for an airframe that declares it,
+so the Ranger's dimensions did not even gain a field.
+
+**Guards, through the public interface.** Written before the implementation and observed red —
+`npx vitest run tests/render/geometry.test.ts tests/render/airframe.test.ts` → **7 failed | 140
+passed | 3 skipped**: the tyre's count (`expected 3264 to be 1728`) and six flap assertions
+(`the Cub declares control.flaps: expected undefined to be defined`, `this model has no flaps`, and
+the same on the assembled model). One harness error was corrected on the way to green rather than a
+fix count: the tyre test had assumed the merged, non-indexed vertex list, while the single lathe is
+an **indexed** geometry of 343 shared vertices — the count that "one lathe gives" is
+`(48 + 1) × 7`. Green after it: **148 passed | 3 skipped**. The tests pin the tyre's vertex count
+on the mains and the third wheel of both aircraft; the flap's chord, span and hinge against the file
+and the panel; two loud refusals — a builder asked for a flap on an airframe that has none, and a
+flap chord that loads against the wing's mean chord but not against the narrower panel the mesh
+draws, both by name; the surface's own rotation about the hinge (every vertex at `2 d sin(δ/2)`,
+the trailing edge 40 mm down at the landing stop); the flap part's presence on the Cub and its
+complete absence on the Ranger; the lever through `Pilot.controls()` at both declared settings and
+at 0.75; and the assembled vertices at clean against full. Every vertex of both models finite is
+the existing test, which now covers the flaps because they are in the group.
+
+Verification, all green: `npx vitest run` **610 passed | 3 skipped (613)** across 33 files;
+`npx tsc --noEmit` exit 0; `npm run sign-off` **17 passed**.
+
+**Still not drawn, and named.** The wing has no **cut** bay: the control surfaces are separate parts
+laid proud on a complete rectangle, which is the owner's own reading of the wing ("es un rectángulo
+completo más los alerones", T13) and now applies to the flap as much as to the aileron. The flap's
+inboard edge sits on the centreline because that is what `spanwiseFraction` states; the drawing
+fixes neither that margin nor the split, so if the owner's photograph shows a gap between the two
+flaps it is a measurement away, not a shape this file invented.

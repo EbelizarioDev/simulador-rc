@@ -503,7 +503,8 @@ is slightly larger than the eye reads, both because the wing's area and the leng
   behind each navigation lens. `Morro.jpg` shows the spinner's plate and the intake; the underside shot
   shows the pitot.
 - **Gear and strut fittings**, merged into the meshes that already existed: collars at each leg's ends
-  and round each axle, the tyre's sidewall beads, five hub bolts on both hub faces, the nose leg's
+  and round each axle, the tyre's sidewall beads (removed since — they stood across the wheel rather
+  than in its sidewall: **L26**), five hub bolts on both hub faces, the nose leg's
   steering arm, and a shoe at both ends of every strut.
 - **A wider cabin** (0.42 of the propeller diameter rather than 0.35), from the front view.
 
@@ -1571,3 +1572,42 @@ round (`tests/render/airframe.test.ts` 82 tests, `tests/render/geometry.test.ts`
 **Verified.** `npx vitest run tests/render` → 9 files, **169 passed, 3 skipped**; `npm test` → 32 files,
 **451 passed, 3 skipped**; `npm run sign-off` → **17 passed**; `npm run typecheck` → clean. No
 `npm run build`, no `dist/`, no commit, no push, and the dev server was never touched.
+
+**L26** (the tyre's bead rings, removed — the owner's words, verbatim):
+
+> "Eliminalos y también agrega que los flaps tengan movimiento visible, en el hud aparece que estan
+> en aterrizaje o despegue o limpios pero no se ven en el modelo, el feedback visual es importante
+> para mi"
+
+L7's detail pass added "the tyre's sidewall beads": `tyreGeometry` revolved the tyre's profile and
+then merged two `TorusGeometry(radius * 0.87, radius * 0.055, 4, 32)` rings into it, one at each
+`±halfWidth * 0.55`. They are gone, and the reason below is measured on the mesh rather than argued
+from the intent.
+
+**What the geometry actually did.** A `TorusGeometry` is already built round the **+z** axis, which
+is the wheel's axle in these local axes — and the old code then rotated it by `Math.PI / 2` before
+placing it. That quarter turn stood each ring **across** the tyre instead of in its sidewall: the
+Ranger's wheel assemblies reached **±0.03283 m** along the axle on a tyre that is `0.0126 m` half
+wide, i.e. a hoop **20.2 mm** out of each side of every wheel, and the Cub's `0.0794 m` balloon
+tyres reached **±0.09310 m**, i.e. **57.4 mm** out of each side. Laid flat the ring would not have
+shown either: its outer radius is `0.925` of the tread while the profile puts the sidewall at
+`0.97`, so the "bead" also lived inside the rubber. It read as a stray hoop wherever it was seen,
+and a detail that never reads as moulded rubber is cost and confusion, not fidelity — which is why
+nothing decorative took its place.
+
+**What replaced it: nothing, on purpose.** `tyreGeometry` is now exactly one `LatheGeometry` of the
+profile it always had — no second surface, no cap, no ring — and the profile itself did not change,
+so the tread is still the published radius, the shoulder still rounds, and the hub still shows
+through. The Ranger's model is **30 meshes in both trees**, and **18,560 vertices** where it had
+**27,323**: the 8,763 that left are exactly `3 × (3,264 − 343)`, the two rings' 1,536 per wheel plus
+the difference between the old merged triangle soup and the lathe's own indexed vertex ring.
+**17,531 vertex and colour lines and all 335 dimension numbers are identical to the last digit** —
+the change is the tyre and nothing else (see `odd/tasks/pa18-super-cub.md` L9 for the differential
+and the flap that landed with it).
+
+**The guard is a count, not a screenshot.** A tyre's vertex count is now asserted where the mesh is
+built: one lathe of `WHEEL_SEGMENTS` around the seven-point profile is `(48 + 1) × 7 = 343`
+vertices, on the mains and on the third wheel, of both airframes. A ring added to any tyre makes
+that fail before it can reach the owner's screen. The full verification is in L9 of
+`odd/tasks/pa18-super-cub.md`, which ran it: `npx vitest run` **610 passed | 3 skipped**, `npx tsc
+--noEmit` exit 0, `npm run sign-off` **17 passed**.

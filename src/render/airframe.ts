@@ -15,11 +15,16 @@
  * **There are exactly three moving paths**, and all of them are the pilot's:
  *
  * 1. the attitude and position, from `FlightState`;
- * 2. the hinged surfaces — ailerons, elevator, rudder — at the throws the core
+ * 2. the hinged surfaces — ailerons, elevator and rudder at the throws the core
  *    derives from the published millimetre throws and the estimated chords
- *    (`flownDeflectionRad`), plus the third wheel at the core's own `steerAngle`;
+ *    (`flownDeflectionRad`), the flaps at `flapDeflectionRad` of the lever the core
+ *    was handed, and the third wheel at the core's own `steerAngle`;
  * 3. the propeller at the airframe's design rpm times the throttle and the wheels
  *    at the ground speed over the tyre radius.
+ *
+ * The flaps are the one moving surface an airframe may not have: the group is optional in the data
+ * (`S8`), so the model carries no flap part on an airframe that declares none, and drives the two
+ * it built from the stick's own `flap` lever on one that does.
  *
  * **The third wheel is the layout's, and so is its name.** A tricycle's third wheel is the nose
  * wheel ahead of the CG; a taildragger's is the tail wheel behind it, with its own smaller tyre. The
@@ -53,7 +58,7 @@ import {
   type Material,
 } from 'three';
 
-import { flownDeflectionRad, type Aircraft } from '../core/aircraft';
+import { flapDeflectionRad, flownDeflectionRad, type Aircraft } from '../core/aircraft';
 import { steerAngle } from '../core/ground';
 import { vec3 } from '../core/frames';
 import type { ControlInputs } from '../core/forces';
@@ -67,6 +72,7 @@ import {
   elevatorGeometry,
   externalHardwareGeometry,
   finGeometry,
+  flapGeometry,
   fuselageGeometry,
   fuselageStripeGeometry,
   mainGearGeometry,
@@ -124,6 +130,19 @@ export type MainWheelName = 'mainLeft' | 'mainRight';
 /** The hinged surfaces: their own rotation *is* the deflection. */
 export type SurfaceName = 'aileronLeft' | 'aileronRight' | 'elevator' | 'rudder';
 
+/**
+ * The flaps, when the airframe declares them: one surface per wing, each on its own hinge.
+ *
+ * Beside `parts` rather than inside it, for the reason `control.flaps` is optional in the data:
+ * an airframe without flaps has **no** flap part, and every name in `parts` is a part every model
+ * builds. The Ranger's model therefore has no flap, no hinge, and nothing extra in its scene
+ * graph — the same rule the HUD's flap row and the `F` key follow.
+ */
+export interface FlapAssembly {
+  readonly left: Mesh;
+  readonly right: Mesh;
+}
+
 /** The assembled model and the controls it has over itself. */
 export interface AirframeModel {
   readonly group: Group;
@@ -138,6 +157,8 @@ export interface AirframeModel {
   readonly thirdWheel: Mesh;
   readonly thirdWheelHub: Mesh;
   readonly surfaces: Readonly<Record<SurfaceName, Mesh>>;
+  /** The flaps, on an airframe that declares them; absent on one that does not. */
+  readonly flaps?: FlapAssembly;
   /** The third leg and its wheel: the assembly the rudder steers. */
   readonly steer: Group;
   /** The rotating assembly: hub and blades, at the propeller's station. */
@@ -377,6 +398,22 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
   const elevator = hinge(elevatorPart, elevatorMesh, 'elevator');
   const rudder = hinge(rudderPart, rudderMesh, 'rudder');
 
+  // The flaps, on the airframe that declares them: the same aft slice of the wing, inboard, on its
+  // own hinge. An airframe with no `control.flaps` gets no pivot, no mesh and no group here, so its
+  // assembled model is exactly the one it had — the Ranger flies clean and is drawn clean.
+  let flaps: FlapAssembly | undefined;
+  if (dimensions.flaps !== undefined) {
+    const flapLeftPart = flapGeometry(dimensions, -1);
+    const flapRightPart = flapGeometry(dimensions, 1);
+    const flapLeftMesh = mesh(flapLeftPart.geometry, materials.trim);
+    const flapRightMesh = mesh(flapRightPart.geometry, materials.trim);
+    group.add(
+      hinge(flapLeftPart, flapLeftMesh, 'flapLeft'),
+      hinge(flapRightPart, flapRightMesh, 'flapRight'),
+    );
+    flaps = { left: flapLeftMesh, right: flapRightMesh };
+  }
+
   group.add(
     fuselage,
     fuselageStripe,
@@ -536,6 +573,7 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
     thirdWheel: thirdTyre,
     thirdWheelHub: thirdHub,
     surfaces,
+    ...(flaps === undefined ? {} : { flaps }),
     steer,
     propeller,
     update(state: FlightState, dt: number, controls: ControlInputs): void {
@@ -563,6 +601,14 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
       // rudder's trailing edge right.
       surfaces.elevator.rotation.z = angle(-elevator * elevatorThrow);
       surfaces.rudder.rotation.y = angle(rudder * rudderThrow);
+      // The flaps, at the lever the core is flying: the airframe's own deflection angle, so the
+      // model shows the throw the physics integrates and the HUD prints. A pure function of the
+      // input — no easing and no animation state, so a lever closed on one frame is shut on it.
+      if (flaps !== undefined) {
+        const flap = flapDeflectionRad(aircraft, controls.flap ?? 0);
+        flaps.left.rotation.z = angle(flap);
+        flaps.right.rotation.z = angle(flap);
+      }
       // The nose wheel steers with the pedal, at the linkage's own stop; the
       // assembly's +y rotation turns a forward-pointing wheel to the left, so the
       // core's positive-to-the-right angle is negated.

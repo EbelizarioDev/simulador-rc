@@ -827,6 +827,24 @@ export interface AileronDimensions extends SurfaceDimensions {
   readonly outerZ: number;
 }
 
+/**
+ * The flaps: one per wing, inboard, on the same kind of hinge as the ailerons.
+ *
+ * A flap is an **optional** surface, the way `control.flaps` is an optional group in the airframe
+ * (`S8` of `odd/tasks/pa18-super-cub.md`): an airframe that declares none has no flap dimensions at
+ * all, and the model therefore carries no flap part. `spanwiseFraction` is the group's own declared
+ * share of each semi-span, kept here so a test can read what the surface was sized from.
+ */
+export interface FlapDimensions extends SurfaceDimensions {
+  /** The inboard edge, in metres from the centreline: the centreline itself, because the file
+   * measures its share from there and declares no inboard margin. */
+  readonly innerZ: number;
+  /** The outboard edge: `spanwiseFraction` of the semi-span. */
+  readonly outerZ: number;
+  /** The share of each semi-span the surface covers: the data file's `spanwiseFraction`. */
+  readonly spanwiseFraction: number;
+}
+
 /** A point in the airframe's local axes. */
 export interface Point3 {
   readonly x: number;
@@ -898,6 +916,14 @@ export interface AirframeDimensions {
   readonly gear: GearDimensions;
   readonly canopy: CanopyDimensions;
   readonly aileron: AileronDimensions;
+  /**
+   * The flaps, when the airframe declares them; **absent** on an airframe with none.
+   *
+   * Absent rather than empty on purpose: a FlapDimensions of zero chord would still be a flap the
+   * builders could draw, and the Ranger has no such surface. `undefined` is what makes the model
+   * carry no flap part at all and its mesh stay the one it had before this surface existed.
+   */
+  readonly flaps?: FlapDimensions;
   readonly elevator: SurfaceDimensions;
   readonly rudder: SurfaceDimensions;
   readonly navLights: readonly NavLightDimensions[];
@@ -1661,6 +1687,55 @@ function gearDimensions(aircraft: Aircraft): GearDimensions {
 }
 
 /**
+ * The flap's chord, hinge and span, from the group the airframe declares — or `undefined`.
+ *
+ * **Both numbers are the data file's, and each one is there for a different reason.** The chord
+ * `controlSurfaceChordM` is the number `flapDeflectionRad` in `src/core/aircraft.ts` divides the
+ * declared throw by, so the surface drawn here is the surface the physics flies: the owner's
+ * drawing cuts flap and aileron at 23.5 % of its chord (0.0597 m, `L7`), but a 40 mm throw over
+ * *that* chord is 42°, and a model showing 42° while the core integrates 34.8° would be lying
+ * about the deflection the HUD prints beside it. The span `spanwiseFraction` is the inboard share
+ * of each semi-span, measured from the centreline; **the drawing labels no split between flap and
+ * aileron at all** (`L7`), so that number is the file's estimate and not a measurement — the
+ * aileron's `aileronSpanFraction` is the same split seen from the outside.
+ *
+ * The chord is checked against the chord this file actually draws, not against the mean chord the
+ * loader compares it with: on a profile that narrows the visible wing the two differ (the Ranger's
+ * panel is 0.1867 m against its 0.2082 m mean), and a flap longer than the panel it is cut from
+ * would give the builder a negative fixed chord and a hinge ahead of the trailing edge.
+ */
+function flapDimensions(
+  aircraft: Aircraft,
+  wing: PanelDimensions,
+): FlapDimensions | undefined {
+  const group = aircraft.control.flaps;
+  if (group === undefined) {
+    return undefined;
+  }
+  const innerZ = 0;
+  const outerZ = (wing.span / 2) * group.spanwiseFraction;
+  const localChord = Math.min(panelChordAt(wing, innerZ), panelChordAt(wing, outerZ));
+  const chord = group.controlSurfaceChordM;
+  if (!(chord > 0) || chord >= localChord) {
+    throw new Error(
+      `airframeDimensions: control.flaps.controlSurfaceChordM is ${chord} m on aircraft ` +
+        `"${aircraft.name}", whose wing is ${localChord} m at the flap's innermost station; ` +
+        'a flap must be shorter than the panel it is cut from, and one that is not is a build ' +
+        'failure rather than a hinge ahead of the trailing edge',
+    );
+  }
+  return {
+    chord,
+    hingeX: wing.leadingEdgeX - (localChord - chord),
+    fixedChord: localChord - chord,
+    chordFraction: chord / localChord,
+    innerZ,
+    outerZ,
+    spanwiseFraction: group.spanwiseFraction,
+  };
+}
+
+/**
  * The airframe's dimensions, every one of them from `aircraft`.
  *
  * Read the block above about the longitudinal layout before changing anything
@@ -1876,6 +1951,12 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     outerZ: aileronOuterZ,
   };
 
+  // The flaps take the inboard share of the same trailing edge, on the same kind of straight
+  // hinge — the surface the core has flown since F2 closed and that the model did not have. An
+  // airframe without the group gets nothing here: no zero-chord placeholder, no clean-wing
+  // stand-in, so the builder below has no flap to draw.
+  const flaps = flapDimensions(aircraft, wing);
+
   // The elevator is one part across both halves of the tailplane, so its hinge is a
   // straight line too, and the chord it takes is the data's chord at the root.
   const elevatorChord = control.controlSurfaceChordM.elevator;
@@ -1962,6 +2043,8 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     gear,
     canopy,
     aileron,
+    // Only an airframe that declares flaps has the key at all: an absent surface, not an empty one.
+    ...(flaps === undefined ? {} : { flaps }),
     elevator,
     rudder,
     navLights,
@@ -2489,6 +2572,61 @@ export function aileronGeometry(
   return {
     // In the hinge frame the section's mid-plane *is* the hinge line, so the tint is the same
     // two tones as the wing it belongs to — one colour on a single-colour airframe.
+    geometry: tintLiftingSurface(
+      finish(loftClosed(framed.loops, true)),
+      () => 0,
+      liveryTints(dimensions.profile.livery),
+    ),
+    origin,
+    orientation: framed.orientation,
+  };
+}
+
+/**
+ * The flap: the inboard share of the wing's aft slice, hinged on a straight line.
+ *
+ * Built exactly like `aileronGeometry`, because it is the same kind of part: the wing's own
+ * sections from the hinge aft, laid a fraction of a millimetre proud of the fixed panel so the two
+ * cannot z-fight and the surface reads as a separate piece, thickened by the same 6 %, and hinged
+ * on the straight line the flap's own chord puts at the panel's bay edge. What it *is* — its chord
+ * and its span — is `flapDimensions`' work from the airframe's declared facts; this builder only
+ * carries those numbers onto the panel and into the hinge frame.
+ *
+ * A deflection is then a rotation about the hinge frame's own +z, the same single rotation the
+ * ailerons and the elevator use, so the model needs no second convention for a moving surface.
+ */
+export function flapGeometry(dimensions: AirframeDimensions, side: 1 | -1): HingedGeometry {
+  const flaps = dimensions.flaps;
+  if (flaps === undefined) {
+    throw new Error(
+      'flapGeometry: this aircraft declares no flaps; an airframe without `control.flaps` has ' +
+        'no flap surface to build',
+    );
+  }
+  const wing = dimensions.wing;
+  const { innerZ, outerZ, fixedChord } = flaps;
+  const stations: PanelStation[] = [];
+  for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+    const absZ = innerZ + (outerZ - innerZ) * fraction;
+    const chord = panelChordAt(wing, absZ);
+    // From the hinge to a millimetre past the panel's own trailing edge, and proud of it, so the
+    // flap is a part laid on a complete wing rather than a plug dropped into a hole.
+    stations.push({ z: side * absZ, u0: fixedChord / chord, u1: 1 + 0.001 / chord });
+  }
+  const loops = panelLoops(wing, stations, true).map((loop) =>
+    loop.map((point) => {
+      // Thicken the surface by 0.6 mm so it cannot z-fight with the wing under it.
+      const mid = wingMidPlaneY(Math.abs(point.z), wing.midPlaneY);
+      return new Vector3(point.x, mid + (point.y - mid) * 1.06, point.z);
+    }),
+  );
+
+  const hingeAt = (absZ: number): Vector3 =>
+    new Vector3(flaps.hingeX, wingMidPlaneY(absZ, wing.midPlaneY), side * absZ);
+  const origin = hingeAt(innerZ);
+  const axis = hingeAt(outerZ).sub(origin);
+  const framed = hingeFrame(loops, origin, axis, 'z');
+  return {
     geometry: tintLiftingSurface(
       finish(loftClosed(framed.loops, true)),
       () => 0,
@@ -3163,6 +3301,17 @@ export function navLightGeometry(radius: number): BufferGeometry {
  * lowest point against the radius the airframe declares. Taking the two sizes as arguments is what
  * lets the main balloon tyre and the taildragger's small tail wheel be the same tyre geometry
  * family, from the same builders, at the sizes their own data gives.
+ *
+ * **The sidewall carries no relief of its own, and that is deliberate.** A bead ring was tried and is
+ * gone. Two things were wrong with it, and both are measured rather than argued: a torus is already
+ * built round the +z axis, which *is* the axle here, and the old code rotated it by a quarter turn
+ * before placing it — so the ring stood *across* the tyre instead of lying in its sidewall, and the
+ * wheel's assemblies reached **±0.0328 m** along the axle where the tyre itself is 0.0126 m half
+ * wide: a hoop 20 mm out of each side, and 57 mm on the Cub's 0.0794 m balloon tyre. Laid flat it
+ * would have been invisible as well, because its outer radius, 0.925 of the tread, sits inside the
+ * 0.97 the profile puts the sidewall at. A detail that reads as a stray hoop and never as moulded
+ * rubber is cost and confusion, not fidelity, so the tyre is exactly one lathe of this profile and
+ * nothing else — and a test counts its vertices against what that lathe gives.
  */
 function tyreGeometry(radius: number, halfWidth: number): BufferGeometry {
   const profile = [
@@ -3177,16 +3326,7 @@ function tyreGeometry(radius: number, halfWidth: number): BufferGeometry {
   const tyre = new LatheGeometry(profile, WHEEL_SEGMENTS);
   // A lathe is built about +y; the axle is along +z (to the right).
   tyre.rotateX(Math.PI / 2);
-
-  // The sidewall relief a pneumatic tyre shows: a bead ring on each side, inside the
-  // tread radius so the measured wheel is still exactly the published one.
-  const beads = [1, -1].map((side) => {
-    const bead = new TorusGeometry(radius * 0.87, radius * 0.055, 4, 32);
-    bead.rotateX(Math.PI / 2);
-    bead.translate(0, 0, side * halfWidth * 0.55);
-    return bead;
-  });
-  return mergePositions([tyre, ...beads]);
+  return tyre;
 }
 
 /** The mains' balloon tyre, at the radius and width the gear's main station declares. */

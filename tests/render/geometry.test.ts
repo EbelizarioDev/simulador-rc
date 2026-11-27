@@ -17,10 +17,15 @@
 
 import { readFileSync } from 'node:fs';
 
-import { Box3, Vector3, type BufferGeometry } from 'three';
+import { Box3, Quaternion, Vector3, type BufferGeometry } from 'three';
 import { describe, expect, it } from 'vitest';
 
-import { gearStations, validateAircraft, type Aircraft } from '../../src/core/aircraft';
+import {
+  flapDeflectionRad,
+  gearStations,
+  validateAircraft,
+  type Aircraft,
+} from '../../src/core/aircraft';
 import { AIRCRAFT } from '../../src/app/flight';
 import { aircraftById } from '../../src/data/aircraft/registry';
 import {
@@ -30,6 +35,7 @@ import {
   canopyFrameGeometry,
   canopyGeometry,
   finGeometry,
+  flapGeometry,
   fuselageGeometry,
   fuselageRingPoints,
   fuselageShapeAt,
@@ -1120,5 +1126,162 @@ describe('the propeller stands in front of the cowling', () => {
       const bladeAft = bounds(propellerTipsGeometry(dimensions.propeller)).min.x;
       expect(dimensions.propeller.stationX + bladeAft, aircraft.name).toBeGreaterThan(face);
     }
+  });
+});
+
+/**
+ * The tyre, and the flap the airframe declares.
+ *
+ * Two things the owner asked for, measured the same way as everything else here: a tyre is the
+ * profile it is revolved from and **nothing else** — the bead rings that used to be merged into it
+ * stood across the wheel rather than in its sidewall (their assemblies reached 32.8 mm along the
+ * axle of a tyre 12.6 mm half wide), and the owner asked for them gone — and the
+ * Super Cub's flaps are a **surface**, driven by the airframe's own throw and chord instead of being
+ * a row in the HUD and a clean wing on the model.
+ */
+describe('a tyre is one lathe, and an airframe keeps the flap it declares', () => {
+  /**
+   * The points of the revolved tyre profile: the hub face and the shoulder on each side, the tread's
+   * two edges and the tread itself. One lathe of `WHEEL_SEGMENTS` around a profile of
+   * `TYRE_PROFILE_POINTS` draws a ring of that many points per segment, plus the seam ring that
+   * closes it — and that is the whole tyre. Anything added to it is vertices with no profile point
+   * behind them, which is exactly how the bead rings this replaced would be caught today.
+   */
+  const TYRE_PROFILE_POINTS = 7;
+  const ONE_LATHE_VERTICES = (WHEEL_SEGMENTS + 1) * TYRE_PROFILE_POINTS;
+
+  it('revolves the tyre exactly once, and puts nothing else in the wheel', () => {
+    for (const aircraft of [AIRCRAFT, PA18]) {
+      const { gear } = airframeDimensions(aircraft);
+      for (const [name, tyre] of [
+        ['main', wheelGeometry(gear)],
+        ['third', thirdWheelGeometry(gear)],
+      ] as const) {
+        expect(tyre.getAttribute('position').count, `${aircraft.name} ${name} tyre`).toBe(
+          ONE_LATHE_VERTICES,
+        );
+      }
+    }
+  });
+
+  it('gives a flap to the airframe that declares one, and to no other', () => {
+    // S8: `control.flaps` is optional, and an airframe without the group has a clean wing.
+    expect(airframeDimensions(PA18).flaps, 'the Cub declares control.flaps').toBeDefined();
+    expect(airframeDimensions(AIRCRAFT).flaps, 'the Ranger declares no flaps').toBeUndefined();
+    // And a builder asked for one it does not have says so rather than drawing an empty part.
+    expect(() => flapGeometry(airframeDimensions(AIRCRAFT), 1)).toThrow(/declares no flaps/);
+  });
+
+  it('refuses a flap longer than the panel it is cut from, naming the field and the aircraft', () => {
+    // The loader compares the flap's chord with the wing's **mean** chord (0.2082 m on the Ranger)
+    // while the mesh draws a narrower panel (0.1867 m), so a chord that loads can still not fit the
+    // wing that is drawn. That band is exactly what this guard is for: a hinge ahead of the trailing
+    // edge is a surface that cannot be built, so it is refused rather than drawn.
+    const raw = JSON.parse(RAW) as Record<string, unknown> & { control: Record<string, unknown> };
+    const flapped = validateAircraft({
+      ...raw,
+      control: {
+        ...raw.control,
+        flaps: {
+          provenance: 'estimated',
+          assumption: 'a test fixture, not a measurement',
+          controlSurfaceChordM: 0.19,
+          spanwiseFraction: 0.6,
+          settingsMm: { takeoff: 20, landing: 40 },
+        },
+      },
+    });
+    expect(() => airframeDimensions(flapped)).toThrow(
+      /control\.flaps\.controlSurfaceChordM is 0\.19 m on aircraft/,
+    );
+  });
+
+  it('takes the flap\'s chord and span from the file, and hinges it on the wing\'s bay edge', () => {
+    const dimensions = airframeDimensions(PA18);
+    const flaps = dimensions.flaps;
+    const declared = PA18.control.flaps;
+    if (flaps === undefined || declared === undefined) {
+      throw new Error('the PA-18 data declares control.flaps');
+    }
+    const wing = dimensions.wing;
+
+    // The chord is the data file's own, because it is the number the core divides the declared
+    // throw by: a flap drawn to the drawing's 0.0597 m instead would show an angle the physics
+    // never flies.
+    expect(flaps.chord).toBe(declared.controlSurfaceChordM);
+    // The span is the declared share of each semi-span, from the centreline out; the drawing
+    // labels no split between flap and aileron, which is the one part of this that is an estimate.
+    expect(flaps.innerZ).toBe(0);
+    expect(flaps.outerZ).toBeCloseTo((wing.span / 2) * declared.spanwiseFraction, 12);
+
+    // The hinge is the wing's own bay edge at every station: one flap chord forward of the
+    // trailing edge, so the surface is the aft slice of the panel it is cut from.
+    for (const absZ of [flaps.innerZ, (flaps.innerZ + flaps.outerZ) / 2, flaps.outerZ]) {
+      expect(flaps.fixedChord).toBeCloseTo(panelChordAt(wing, absZ) - flaps.chord, 12);
+    }
+    expect(flaps.hingeX).toBeCloseTo(wing.leadingEdgeX - flaps.fixedChord, 12);
+    expect(flaps.hingeX - flaps.chord).toBeCloseTo(
+      wing.leadingEdgeX - panelChordAt(wing, flaps.innerZ),
+      12,
+    );
+  });
+
+  it('swings the built surface about that line, by the declared throw over its chord', () => {
+    const dimensions = airframeDimensions(PA18);
+    const flaps = dimensions.flaps;
+    const declared = PA18.control.flaps;
+    if (flaps === undefined || declared === undefined) {
+      throw new Error('the PA-18 data declares control.flaps');
+    }
+    const wing = dimensions.wing;
+    // The landing stop: 40 mm of throw over a 0.070 m chord, the airframe's own angle.
+    const delta = flapDeflectionRad(PA18, 1);
+    expect(delta).toBeCloseTo(
+      Math.asin(declared.settingsMm.landing / 1000 / declared.controlSurfaceChordM),
+      12,
+    );
+
+    const part = flapGeometry(dimensions, 1);
+    // A straight spanwise hinge on the wing's mid-plane, at the bay's inboard corner.
+    expect(part.origin.x).toBeCloseTo(flaps.hingeX, 12);
+    expect(part.origin.y).toBeCloseTo(wing.midPlaneY, 12);
+    expect(part.origin.z).toBe(0);
+    const axis = new Vector3(0, 0, 1).applyQuaternion(part.orientation);
+    expect(axis.x).toBeCloseTo(0, 12);
+    expect(axis.z).toBeGreaterThan(0);
+    expect(axis.y / axis.z).toBeCloseTo(Math.tan(WING_DIHEDRAL_RAD), 12);
+
+    // A deflection is a rotation about the hinge frame's own +z, so every vertex of the surface
+    // has to move by exactly `2 d sin(delta/2)` where `d` is its distance from the hinge line.
+    const positions = part.geometry.getAttribute('position');
+    const rotation = new Quaternion().setFromAxisAngle(new Vector3(0, 0, 1), delta);
+    let lowest = 0;
+    let highest = 0;
+    let mostAftToHinge = 0;
+    for (let index = 0; index < positions.count; index += 1) {
+      const point = new Vector3(
+        positions.getX(index),
+        positions.getY(index),
+        positions.getZ(index),
+      );
+      const deflected = point.clone().applyQuaternion(rotation);
+      const distance = Math.hypot(point.x, point.y);
+      expect(deflected.distanceTo(point)).toBeCloseTo(
+        2 * distance * Math.sin(delta / 2),
+        12,
+      );
+      const rise = deflected.y - point.y;
+      lowest = Math.min(lowest, rise);
+      highest = Math.max(highest, rise);
+      mostAftToHinge = Math.max(mostAftToHinge, -point.x);
+    }
+    // Rotating about that line turns the whole surface down: only the section's own thickness at
+    // the hinge can lift, by the small cosine it loses.
+    expect(highest).toBeLessThan(1e-5);
+    // The surface reaches one flap chord aft of the hinge, and at the landing stop its trailing
+    // edge is 40 mm lower — the declared throw, drawn.
+    expect(mostAftToHinge).toBeCloseTo(flaps.chord + 0.001, 6);
+    expect(-lowest).toBeGreaterThan(0.039);
+    expect(-lowest).toBeLessThan(0.041);
   });
 });

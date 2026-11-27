@@ -23,7 +23,15 @@ import { Box3, Color, Vector3, type Mesh, type MeshStandardMaterial } from 'thre
 import { describe, expect, it } from 'vitest';
 
 import { AIRCRAFT, stripState } from '../../src/app/flight';
-import { validateAircraft, flownDeflectionRad, type Aircraft } from '../../src/core/aircraft';
+import { Pilot } from '../../src/app/input';
+import {
+  FLAP_SETTINGS,
+  flapDeflectionRad,
+  flapSettingPosition,
+  validateAircraft,
+  flownDeflectionRad,
+  type Aircraft,
+} from '../../src/core/aircraft';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../../src/core/forces';
 import {
   FORWARD,
@@ -2650,5 +2658,128 @@ describe('both airframes are assembled from their own shapes', () => {
     expect(colourOf('fin')).not.toBe(
       ((ranger.parts.fin.material as MeshStandardMaterial).color as Color).getHex(),
     );
+  });
+});
+
+/**
+ * The flaps move on the model that has them.
+ *
+ * The core has flown the flaps since F2 was closed and the HUD has named the setting since then,
+ * but the mesh had no flap surface at all: the owner read `landing` on an airframe whose wing was
+ * drawn clean, and visual feedback is the point of the model. The surface is built the way the
+ * ailerons are (an aft slice of the wing on its own hinge) and driven the way they are — from the
+ * stick the core was handed, as a pure function of the lever, with no animation state of its own.
+ *
+ * The Ranger keeps none of it: an airframe that declares no `control.flaps` gets no flap part, no
+ * hinge, and its assembled mesh is the one it had.
+ */
+describe('the flaps move on the model that declares them', () => {
+  const cub = buildAirframe(PA18);
+
+  /** The flap's vertices in the airframe's own axes, at whatever the model is deflected to. */
+  function flapPoints(model: ReturnType<typeof buildAirframe>, side: 'left' | 'right'): Vector3[] {
+    const flaps = model.flaps;
+    if (flaps === undefined) {
+      throw new Error('this model has no flaps');
+    }
+    const part = flaps[side];
+    model.group.updateMatrixWorld(true);
+    const attribute = part.geometry.getAttribute('position');
+    const points: Vector3[] = [];
+    for (let index = 0; index < attribute.count; index += 1) {
+      points.push(
+        new Vector3(attribute.getX(index), attribute.getY(index), attribute.getZ(index)).applyMatrix4(
+          part.matrixWorld,
+        ),
+      );
+    }
+    return points;
+  }
+
+  it('mounts a flap on each of the Cub\'s wings, and no flap part at all on the Ranger', () => {
+    expect(cub.flaps).toBeDefined();
+    expect(cub.group.getObjectByName('flapLeft')).toBe(cub.flaps?.left);
+    expect(cub.group.getObjectByName('flapRight')).toBe(cub.flaps?.right);
+    // Each swings on its own hinge, the way the ailerons do.
+    expect(cub.flaps?.left.parent?.name).toBe('hinge-flapLeft');
+    expect(cub.flaps?.right.parent?.name).toBe('hinge-flapRight');
+
+    const ranger = buildAirframe(AIRCRAFT);
+    expect(ranger.flaps).toBeUndefined();
+    expect(ranger.dimensions.flaps).toBeUndefined();
+    for (const name of ['flapLeft', 'flapRight', 'hinge-flapLeft', 'hinge-flapRight']) {
+      expect(ranger.group.getObjectByName(name), name).toBeUndefined();
+    }
+  });
+
+  it('follows the pilot\'s lever through the stick the viewer is handed, at every declared setting', () => {
+    const state = initialState();
+    const pilot = new Pilot(PA18);
+    const deflections: number[] = [];
+    for (const setting of FLAP_SETTINGS) {
+      const stop = flapSettingPosition(PA18, setting);
+      pilot.flap = stop;
+      const lever = pilot.controls();
+      // The stick the browser hands `Viewer.render` is the one that carries the lever.
+      expect(lever.flap).toBe(stop);
+      cub.update(state, 0, lever);
+      const deflection = flapDeflectionRad(PA18, stop);
+      expect(deflection, setting).toBeGreaterThan(0);
+      expect(cub.flaps?.left.rotation.z).toBeCloseTo(deflection, 12);
+      expect(cub.flaps?.right.rotation.z).toBeCloseTo(deflection, 12);
+      deflections.push(deflection);
+    }
+    // Takeoff and landing are two different deflections, not one drawn twice.
+    expect(deflections).toHaveLength(2);
+    expect(deflections[1] as number).toBeGreaterThan(deflections[0] as number);
+
+    // A lever between the stops is that position, and a closed lever is exactly closed: the
+    // surface is a function of the input, with no easing or spring of its own.
+    cub.update(state, 0, { ...pilot.controls(), flap: 0.75 });
+    expect(cub.flaps?.right.rotation.z).toBeCloseTo(flapDeflectionRad(PA18, 0.75), 12);
+    cub.update(state, 0, { ...STICK, flap: 0 });
+    expect(cub.flaps?.left.rotation.z).toBe(0);
+    expect(cub.flaps?.right.rotation.z).toBe(0);
+  });
+
+  it('has moved at the full setting, by the throw the airframe declares', () => {
+    const state = initialState();
+    cub.update(state, 0, { ...STICK, flap: 0 });
+    const clean = { left: flapPoints(cub, 'left'), right: flapPoints(cub, 'right') };
+    cub.update(state, 0, { ...STICK, flap: 1 });
+    const deflected = { left: flapPoints(cub, 'left'), right: flapPoints(cub, 'right') };
+
+    const flaps = cub.dimensions.flaps;
+    if (flaps === undefined) {
+      throw new Error('the Cub declares flaps');
+    }
+    const hinge = cub.flaps?.right.parent;
+    if (hinge === undefined || hinge === null) {
+      throw new Error('the Cub has a flap hinge');
+    }
+    expect(hinge.position.x).toBeCloseTo(flaps.hingeX, 12);
+    const axis = new Vector3(0, 0, 1).applyQuaternion(hinge.quaternion);
+    const delta = flapDeflectionRad(PA18, 1);
+
+    for (const side of ['left', 'right'] as const) {
+      const before = clean[side];
+      const after = deflected[side];
+      expect(after).toHaveLength(before.length);
+      let lowest = 0;
+      for (let index = 0; index < before.length; index += 1) {
+        const a = before[index] as Vector3;
+        const b = after[index] as Vector3;
+        // Nothing left the hinge: a deflection is a rigid rotation about that line.
+        expect(b.distanceTo(hinge.position)).toBeCloseTo(a.distanceTo(hinge.position), 9);
+        const offset = a.clone().sub(hinge.position);
+        const along = axis.clone().multiplyScalar(offset.dot(axis));
+        const distance = offset.sub(along).length();
+        expect(b.distanceTo(a)).toBeCloseTo(2 * distance * Math.sin(delta / 2), 9);
+        lowest = Math.min(lowest, b.y - a.y);
+      }
+      // The landing stop is 40 mm of throw, and the trailing edge on both wings moves that far.
+      expect(-lowest).toBeGreaterThan(0.039);
+      expect(-lowest).toBeLessThan(0.041);
+    }
   });
 });
