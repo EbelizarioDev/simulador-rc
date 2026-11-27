@@ -134,23 +134,58 @@ export interface PropParams extends Sourced {
 export type SlipstreamParams = Sourced;
 
 /**
- * The tricycle gear as geometry and as friction. Signs follow the body frame:
- * X forward, Y right, Z down, so "behind the CG" and "below the CG" are stored
- * as positive magnitudes with a named direction rather than as signed offsets —
- * the one place in this file where a sign cannot be misread.
+ * Which arrangement the three wheels are in. The data states it and everything
+ * else about the gear is derived from it.
  *
- * The wheelbase, the contact points, the rest height and the static load split
- * are all derived in `src/core/ground.ts`; they are never stored.
+ * - `tricycle`: a nose wheel ahead of the CG, the mains behind it.
+ * - `taildragger`: the mains ahead of the CG, a small tail wheel behind it.
+ */
+export type GearLayout = 'tricycle' | 'taildragger';
+
+/**
+ * The gear as geometry and as friction, for both layouts this repository flies.
+ *
+ * Signs are stated once and never hidden. Every arm below is a **positive
+ * magnitude whose name says which side of the CG its axle is on**, and `layout`
+ * says which pair of names the airframe uses, so a reader never has to remember
+ * that a number in a field named "behind" means ahead. Nothing is stored as a
+ * negative distance in a field that says the opposite: a taildragger's mains are
+ * under `mainWheelArmAheadOfCg` and its tail wheel under
+ * `tailWheelArmBehindCg`, a tricycle's under `mainWheelArmBehindCg` and
+ * `noseWheelArmAheadOfCg`.
+ *
+ * The arm a layout does not have is **`NaN`**, written by `validateAircraft`,
+ * never by a data file. Zero would be a real station (an axle over the CG) and a
+ * negative would read as the opposite direction, so `NaN` is the one value that
+ * cannot be mistaken for an arm: code that asks the wrong layout for an arm gets
+ * "not a number" instead of a plausible lie.
+ *
+ * `gearStations` is the one place that turns the pair into signed body-axis
+ * offsets, and the contact names, which wheels brake and which wheel steers all
+ * follow from `layout`: the two mains brake on both layouts, and the *third*
+ * wheel — the nose wheel on a tricycle, the tail wheel on a taildragger — is the
+ * one the rudder pedal steers.
+ *
+ * The wheelbase, the contact points, the rest height, the resting attitude and
+ * the static load split are all derived; they are never stored.
  */
 export interface GearParams extends Sourced {
-  /** Distance from the CG to the main axle, aft. Positive. */
+  /** `tricycle` or `taildragger`. The pair of arms below that applies. */
+  readonly layout: GearLayout;
+  /** Tricycle: distance from the CG to the main axle, aft. Positive. NaN otherwise. */
   readonly mainWheelArmBehindCg: number;
-  /** Distance from the CG to the nose axle, forward. Positive. */
+  /** Tricycle: distance from the CG to the nose axle, forward. Positive. NaN otherwise. */
   readonly noseWheelArmAheadOfCg: number;
+  /** Taildragger: distance from the CG to the main axle, forward. Positive. NaN otherwise. */
+  readonly mainWheelArmAheadOfCg: number;
+  /** Taildragger: distance from the CG to the tail-wheel axle, aft. Positive. NaN otherwise. */
+  readonly tailWheelArmBehindCg: number;
+  /** Main tyre radius: the main contact sits one radius below the axle. */
+  readonly wheelRadius: number;
+  /** Taildragger: the tail wheel's own, smaller radius. NaN on a tricycle. */
+  readonly tailWheelRadius: number;
   /** Centreline to a main axle. Positive. */
   readonly halfTrack: number;
-  /** Tyre radius: the contact point sits one radius below the axle. */
-  readonly wheelRadius: number;
   /** CG to the axle line, downward. The contact points sit one radius below it. */
   readonly axleHeightBelowCg: number;
   /** Tyre friction coefficient, the cap on the force a wheel can transmit. */
@@ -159,9 +194,44 @@ export interface GearParams extends Sourced {
   readonly rollingResistanceCoefficient: number;
   /** Brake torque per braked (main) wheel. The tyre caps what reaches the strip. */
   readonly brakeTorquePerWheelNm: number;
-  /** Stop-to-stop nose-wheel steer angle, radians. */
+  /** Stop-to-stop steer angle of the wheel the pedal turns, radians. */
   readonly steeringLimitRad: number;
 }
+
+/**
+ * The wheels a gear can have: two mains, and whichever third wheel the layout
+ * puts at the front (`nose`) or the back (`tail`).
+ */
+export type WheelId = 'mainLeft' | 'mainRight' | 'nose' | 'tail';
+
+/**
+ * One wheel of the gear, with every sign stated once.
+ *
+ * This is the shape the contact model, the static load split and the tests read:
+ * `armX` is a **signed** body-axis offset, positive ahead of the CG, so a
+ * tricycle's mains are negative and a taildragger's positive and no caller has to
+ * know which layout it is looking at to add them up. `braked` and `steers` say
+ * what the wheel does, and they are derived from the layout rather than from the
+ * wheel's name.
+ */
+export interface WheelStation {
+  readonly id: WheelId;
+  /** Body x of the axle from the CG. Positive is ahead of the CG. */
+  readonly armX: number;
+  /** Body y of the axle from the CG. Positive is right. The third wheel is on 0. */
+  readonly armY: number;
+  /** Body z of the axle from the CG. Positive is down. */
+  readonly axleDrop: number;
+  /** Tyre radius: the contact point is this far below the axle. */
+  readonly tyreRadius: number;
+  /** True when this wheel carries a brake. The two mains do, on both layouts. */
+  readonly braked: boolean;
+  /** True when the rudder pedal steers it: the third wheel, front or back. */
+  readonly steers: boolean;
+}
+
+/** The three wheels, in the fixed order the solver visits them. */
+export type GearStations = readonly [WheelStation, WheelStation, WheelStation];
 
 /**
  * The estimated factors the stability and control derivatives are built from.
@@ -313,7 +383,7 @@ export function validateAircraft(raw: unknown): Aircraft {
     thrust: group<ThrustParams>(record, 'thrust'),
     prop: group<PropParams>(record, 'prop'),
     slipstream: group<SlipstreamParams>(record, 'slipstream'),
-    gear: group<GearParams>(record, 'gear'),
+    gear: normaliseGear(record),
     derivatives: group<DerivativeFactors>(record, 'derivatives'),
   };
 
@@ -352,37 +422,6 @@ export function validateAircraft(raw: unknown): Aircraft {
   if (!(aircraft.prop.pitch > 0)) {
     fail('propeller pitch must be positive');
   }
-  const { gear } = aircraft;
-  // A tricycle gear is a nose wheel ahead of the CG and the mains behind it. Get
-  // that backwards and the airframe would be a taildragger wearing the wrong
-  // wheels, so the two arms are checked as signs rather than as magnitudes.
-  if (!(gear.mainWheelArmBehindCg > 0) || !(gear.noseWheelArmAheadOfCg > 0)) {
-    fail('gear wheel arms must be positive, mains behind the CG and nose ahead of it');
-  }
-  if (!(gear.halfTrack > 0)) {
-    fail('gear halfTrack must be positive');
-  }
-  if (!(gear.wheelRadius > 0)) {
-    fail('gear wheelRadius must be positive');
-  }
-  if (!(gear.axleHeightBelowCg > 0)) {
-    fail('gear axleHeightBelowCg must be positive');
-  }
-  if (!(gear.tyreFrictionCoefficient > 0) || !(gear.tyreFrictionCoefficient <= 1.5)) {
-    fail('gear tyreFrictionCoefficient must be inside 0..1.5');
-  }
-  if (
-    !(gear.rollingResistanceCoefficient >= 0) ||
-    !(gear.rollingResistanceCoefficient < gear.tyreFrictionCoefficient)
-  ) {
-    fail('gear rollingResistanceCoefficient must be non-negative and below the tyre friction');
-  }
-  if (!(gear.brakeTorquePerWheelNm >= 0)) {
-    fail('gear brakeTorquePerWheelNm must be non-negative');
-  }
-  if (!(gear.steeringLimitRad > 0) || !(gear.steeringLimitRad < Math.PI / 2)) {
-    fail('gear steeringLimitRad must be inside 0..pi/2');
-  }
   for (const channel of ['aileron', 'elevator', 'rudder'] as const) {
     if (!aircraft.control.maxDeflectionMm[channel]) {
       fail(`control throws missing for "${channel}"`);
@@ -398,13 +437,193 @@ export function validateAircraft(raw: unknown): Aircraft {
   return deepFreeze(aircraft);
 }
 
+/** A number that is present and positive, as the gear's own guards require. */
+function isPositive(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/** The two layouts a gear can be in, as a type guard over the parsed payload. */
+function isGearLayout(value: unknown): value is GearLayout {
+  return value === 'tricycle' || value === 'taildragger';
+}
+
 /**
- * Wheelbase in metres: the distance from the nose axle to the main axle, which
- * is the two arms the data file declares. Derived, so it cannot disagree with
- * them, and it is the fulcrum every static load is balanced on.
+ * Read the gear group, check it against its own `layout`, and hand back the one
+ * object every caller sees: the layout's pair of arms filled in, the other pair
+ * `NaN`, and every magnitude checked once.
+ *
+ * The layout decides which arms the file must carry, so a file cannot smuggle a
+ * taildragger in through the tricycle's names (or the reverse): carrying the
+ * other layout's station is an error, not an ignored key.
+ */
+function normaliseGear(raw: Record<string, unknown>): GearParams {
+  const gear = group<Sourced & Record<string, unknown>>(raw, 'gear');
+  const declared = gear.layout;
+  if (!isGearLayout(declared)) {
+    fail('gear layout must be "tricycle" or "taildragger"');
+  }
+  const layout: GearLayout = declared;
+
+  const mains = layout === 'tricycle' ? gear.mainWheelArmBehindCg : gear.mainWheelArmAheadOfCg;
+  const third = layout === 'tricycle' ? gear.noseWheelArmAheadOfCg : gear.tailWheelArmBehindCg;
+  if (!isPositive(mains) || !isPositive(third)) {
+    fail(
+      layout === 'tricycle'
+        ? 'gear wheel arms must be positive, mains behind the CG and nose ahead of it'
+        : 'gear wheel arms must be positive, mains ahead of the CG and tail wheel behind it',
+    );
+  }
+  if (layout === 'tricycle') {
+    for (const key of ['mainWheelArmAheadOfCg', 'tailWheelArmBehindCg', 'tailWheelRadius']) {
+      if (gear[key] !== undefined) {
+        fail('a tricycle gear has a nose wheel ahead of the CG, not a tail wheel');
+      }
+    }
+  } else {
+    for (const key of ['mainWheelArmBehindCg', 'noseWheelArmAheadOfCg']) {
+      if (gear[key] !== undefined) {
+        fail('a taildragger gear has a tail wheel behind the CG, not a nose wheel');
+      }
+    }
+  }
+
+  const wheelRadius = gear.wheelRadius;
+  const halfTrack = gear.halfTrack;
+  const axleHeightBelowCg = gear.axleHeightBelowCg;
+  const tyreFrictionCoefficient = gear.tyreFrictionCoefficient;
+  const rollingResistanceCoefficient = gear.rollingResistanceCoefficient;
+  const brakeTorquePerWheelNm = gear.brakeTorquePerWheelNm;
+  const steeringLimitRad = gear.steeringLimitRad;
+
+  if (!isPositive(halfTrack)) {
+    fail('gear halfTrack must be positive');
+  }
+  if (!isPositive(wheelRadius)) {
+    fail('gear wheelRadius must be positive');
+  }
+  if (!isPositive(axleHeightBelowCg)) {
+    fail('gear axleHeightBelowCg must be positive');
+  }
+  if (!isPositive(tyreFrictionCoefficient) || !(tyreFrictionCoefficient <= 1.5)) {
+    fail('gear tyreFrictionCoefficient must be inside 0..1.5');
+  }
+  if (
+    typeof rollingResistanceCoefficient !== 'number' ||
+    !(rollingResistanceCoefficient >= 0) ||
+    !(rollingResistanceCoefficient < tyreFrictionCoefficient)
+  ) {
+    fail('gear rollingResistanceCoefficient must be non-negative and below the tyre friction');
+  }
+  if (typeof brakeTorquePerWheelNm !== 'number' || !(brakeTorquePerWheelNm >= 0)) {
+    fail('gear brakeTorquePerWheelNm must be non-negative');
+  }
+  if (!isPositive(steeringLimitRad) || !(steeringLimitRad < Math.PI / 2)) {
+    fail('gear steeringLimitRad must be inside 0..pi/2');
+  }
+  let tailWheelRadius = Number.NaN;
+  if (layout === 'taildragger') {
+    const radius = gear.tailWheelRadius;
+    if (!isPositive(radius)) {
+      fail('gear tailWheelRadius must be positive');
+    }
+    tailWheelRadius = radius;
+  }
+
+  // The raw group is carried through (it holds the provenance, the assumption and
+  // any documented extra sub-group such as the Ranger's own `noseGearBox`), with
+  // the layout's arms stated and the other layout's arms `NaN`.
+  return Object.assign({}, gear, {
+    layout,
+    mainWheelArmBehindCg: layout === 'tricycle' ? mains : Number.NaN,
+    noseWheelArmAheadOfCg: layout === 'tricycle' ? third : Number.NaN,
+    mainWheelArmAheadOfCg: layout === 'taildragger' ? mains : Number.NaN,
+    tailWheelArmBehindCg: layout === 'taildragger' ? third : Number.NaN,
+    wheelRadius,
+    tailWheelRadius,
+    halfTrack,
+    axleHeightBelowCg,
+    tyreFrictionCoefficient,
+    rollingResistanceCoefficient,
+    brakeTorquePerWheelNm,
+    steeringLimitRad,
+  });
+}
+
+/**
+ * The three wheel stations, with signed arms, derived from the layout.
+ *
+ * This is the one place the gear's two pairs of names become signed body-axis
+ * offsets: `armX` is positive ahead of the CG for every layout, so the static
+ * load split, the contact points, the resting attitude and the brake arm all add
+ * up the same way whether the third wheel is at the front or the back.
+ *
+ * The roles follow the layout too, never a wheel's name: the two mains brake, and
+ * the third station — `nose` on a tricycle, `tail` on a taildragger — is the one
+ * the pedal steers.
+ */
+export function gearStations(aircraft: Aircraft): GearStations {
+  const gear = aircraft.gear;
+  const tricycle = gear.layout === 'tricycle';
+  const mainArmX = tricycle ? -gear.mainWheelArmBehindCg : gear.mainWheelArmAheadOfCg;
+  const thirdArmX = tricycle ? gear.noseWheelArmAheadOfCg : -gear.tailWheelArmBehindCg;
+  const thirdRadius = tricycle ? gear.wheelRadius : gear.tailWheelRadius;
+  const main = (armY: number): WheelStation => ({
+    id: armY < 0 ? 'mainLeft' : 'mainRight',
+    armX: mainArmX,
+    armY,
+    axleDrop: gear.axleHeightBelowCg,
+    tyreRadius: gear.wheelRadius,
+    braked: true,
+    steers: false,
+  });
+  return [
+    main(-gear.halfTrack),
+    main(gear.halfTrack),
+    {
+      id: tricycle ? 'nose' : 'tail',
+      armX: thirdArmX,
+      armY: 0,
+      axleDrop: gear.axleHeightBelowCg,
+      tyreRadius: thirdRadius,
+      braked: false,
+      steers: true,
+    },
+  ];
+}
+
+/**
+ * The wheels this airframe has, in the solver's fixed order: the two mains and
+ * the third station the layout names.
+ */
+export function wheelIds(aircraft: Aircraft): readonly WheelId[] {
+  return gearStations(aircraft).map((station) => station.id);
+}
+
+/**
+ * Wheelbase in metres: the distance between the main axle line and the third
+ * wheel's, which is the two signed arms the layout declares. Derived, so it
+ * cannot disagree with them, and it is the fulcrum every static load is balanced
+ * on. Positive by construction: the third station is always on the far side of
+ * the CG from the mains, which is what either layout means.
  */
 export function wheelbase(aircraft: Aircraft): number {
-  return aircraft.gear.mainWheelArmBehindCg + aircraft.gear.noseWheelArmAheadOfCg;
+  const [main, , third] = gearStations(aircraft);
+  return Math.abs(main.armX - third.armX);
+}
+
+/**
+ * The sign a positive pedal puts on the steering wheel's own angle.
+ *
+ * A pedal is a pedal: pressing the right one has to take the nose right on both
+ * layouts. On a tricycle the nose wheel is ahead of the CG, so it is turned right
+ * — `+1`. A tail wheel is behind the CG, and a wheel turned right back there
+ * takes the tail right and the **nose left**, so the linkage turns it the other
+ * way and a right pedal still yaws the nose right — `-1`. Read from the wheel's
+ * own signed station rather than from what it is called.
+ */
+export function steeringSign(aircraft: Aircraft): 1 | -1 {
+  const [, , third] = gearStations(aircraft);
+  return third.armX > 0 ? 1 : -1;
 }
 
 /** b^2 / S */

@@ -32,8 +32,18 @@ const RAW = readFileSync(
   'utf8',
 );
 
+/** The second airframe: the taildragger this schema could not describe (F3). */
+const TAILDRAGGER_RAW = readFileSync(
+  new URL('../../src/data/aircraft/pa18-super-cub-1700.json', import.meta.url),
+  'utf8',
+);
+
 function load(): Aircraft {
   return validateAircraft(JSON.parse(RAW));
+}
+
+function loadTaildragger(): Aircraft {
+  return validateAircraft(JSON.parse(TAILDRAGGER_RAW));
 }
 
 const GROUPS = [
@@ -350,6 +360,80 @@ describe('the gear', () => {
     const raw = JSON.parse(RAW) as Record<string, unknown>;
     delete raw.gear;
     expect(() => validateAircraft(raw)).toThrow(/gear/);
+  });
+});
+
+/**
+ * The second airframe's gear (F3): one core, two layouts.
+ *
+ * The shape the data carries is the same on both: every arm is a positive
+ * magnitude whose *name* states which side of the CG its axle is on, and a
+ * `layout` marker says which pair of names the airframe uses. Nothing is stored
+ * as a negative distance in a field that means its opposite, and the arm a
+ * layout does not have is `NaN` rather than a zero or a sign that could be
+ * mistaken for a station. `gearStations` is the one place that turns the pair
+ * into signed body-axis offsets, and the contact names, the brakes and the
+ * steering all follow from the layout.
+ */
+describe('the second layout: a taildragger beside the tricycle', () => {
+  it('loads the PA-18 with the stations its own file carries', () => {
+    // Today`s rejection, for the record: "gear wheel arms must be positive,
+    // mains behind the CG and nose ahead of it".
+    const aircraft = loadTaildragger();
+    expect(aircraft.gear.layout).toBe('taildragger');
+    expect(aircraft.gear.mainWheelArmAheadOfCg).toBeCloseTo(0.09, 12);
+    expect(aircraft.gear.tailWheelArmBehindCg).toBeCloseTo(0.68, 12);
+    expect(aircraft.gear.tailWheelRadius).toBeCloseTo(0.02, 12);
+    expect(aircraft.gear.halfTrack).toBeCloseTo(0.175, 12);
+    expect(aircraft.gear.wheelRadius).toBeCloseTo(0.0794, 12);
+    expect(aircraft.gear.axleHeightBelowCg).toBeCloseTo(0.12, 12);
+  });
+
+  it('marks the Ranger a tricycle and leaves its arms exactly where they were', () => {
+    const aircraft = load();
+    expect(aircraft.gear.layout).toBe('tricycle');
+    expect(aircraft.gear.mainWheelArmBehindCg).toBeCloseTo(0.023, 12);
+    expect(aircraft.gear.noseWheelArmAheadOfCg).toBeCloseTo(0.12, 12);
+  });
+
+  it('reports the arm a layout does not have as NaN, never as zero and never as a sign', () => {
+    const tricycle = load();
+    for (const arm of [
+      'mainWheelArmAheadOfCg',
+      'tailWheelArmBehindCg',
+      'tailWheelRadius',
+    ] as const) {
+      // Zero is a real station (an axle over the CG) and a negative would read as
+      // the opposite direction, so `NaN` is the one value that cannot be an arm.
+      expect(Number.isNaN(tricycle.gear[arm]), `tricycle ${arm}`).toBe(true);
+    }
+    const taildragger = loadTaildragger();
+    for (const arm of ['mainWheelArmBehindCg', 'noseWheelArmAheadOfCg'] as const) {
+      expect(Number.isNaN(taildragger.gear[arm]), `taildragger ${arm}`).toBe(true);
+    }
+  });
+
+  it('rejects a file whose layout and stations disagree, or that states no layout', () => {
+    // A taildragger carrying a nose wheel.
+    const withNose = JSON.parse(TAILDRAGGER_RAW) as { gear: Record<string, unknown> };
+    withNose.gear.noseWheelArmAheadOfCg = 0.7;
+    expect(() => validateAircraft(withNose)).toThrow(/nose wheel/);
+
+    // A tricycle carrying a tail wheel.
+    const withTail = JSON.parse(RAW) as { gear: Record<string, unknown> };
+    withTail.gear.tailWheelArmBehindCg = 0.7;
+    expect(() => validateAircraft(withTail)).toThrow(/tail wheel/);
+
+    // No marker at all: the layout is a required part of the gear, not a default.
+    const unmarked = JSON.parse(RAW) as { gear: Record<string, unknown> };
+    delete unmarked.gear.layout;
+    expect(() => validateAircraft(unmarked)).toThrow(/layout/);
+
+    // And a taildragger whose main arm is written with the tricycle's name, which
+    // is the lie the sign checks exist to refuse.
+    const backwards = JSON.parse(TAILDRAGGER_RAW) as { gear: Record<string, unknown> };
+    backwards.gear.mainWheelArmAheadOfCg = -0.09;
+    expect(() => validateAircraft(backwards)).toThrow(/wheel arms/);
   });
 });
 

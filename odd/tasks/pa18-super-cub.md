@@ -1,0 +1,250 @@
+# PA-18 Super Cub — a second aircraft
+
+Feature: the owner's next model, the FMS PA-18 Super Cub 1700 mm, enters the repository as its own
+airframe beside the Ranger V2. This slice writes its data file and this document and nothing else: no
+physics, no mesh, no selector yet, and no change to any file the Ranger flies on.
+Reference: `src/data/aircraft/ranger-v2-1220.json` (the schema, its provenance conventions and its group
+comments), `src/core/aircraft.ts` (`validateAircraft` and the typed accessors),
+`src/core/ground.ts` (the tricycle the gear model is built around), `docs/adr/0004` (provenance labels),
+`odd/tasks/airframe-fidelity.md` (the Ranger's calibration and its L2 length-versus-tail-arm finding).
+
+## Specs
+
+**S1 — El avión nuevo es el SuperCub, y es un segundo avión, no un reemplazo.**
+> "mejor agregar el nuevo PA18 SuperCub, ¿Necesitas que te busque algunos planos para el también?"
+
+Consequence: the model is the **FMS PA-18 Super Cub 1700 mm**, and it is a **second aircraft alongside the
+Ranger** — never a replacement. The Ranger's data file, its calibration document, its tests and the
+physics it flies stay exactly as they are; both airframes are read by the same typed accessors
+(`validateAircraft` and the accessors in `src/core/aircraft.ts`), and nothing under `src/core/`,
+`src/render/` or `src/app/` changes in this slice.
+
+**S2 — Every published FMS figure is stored as published, and every number that is not published says
+what it rests on.**
+> `docs/adr/0004`: a group is `published`, `derived` or `estimated`, and an estimate must state the
+> assumption it rests on and what would settle it. "Never present an estimate as published."
+
+Consequence: the public figures (span, length, area, flying weight, CG range, propeller, tyre size,
+layout) are used verbatim and labelled `published`; every group and sub-group that is not is labelled
+`estimated` and carries an `assumption` string that says what it was derived from and what measurement
+would settle it. Where a Piper PA-18 or a comparable bush plane gives a defensible basis, the assumption
+names it; where nothing does, it says plainly that the number is a placeholder pending the owner's
+measurements. No number is given more precision than its basis.
+
+**S3 — This aircraft is a taildragger: two mains ahead of the CG and a small tail wheel behind it, so the
+gear stations need signs the tricycle data never needed.**
+> Published: "6.25-inch balloon tyres on a CNC metal **taildragger** gear", floats optional.
+
+Consequence: the data file records `mainWheelArmAheadOfCg`, `tailWheelArmBehindCg` and a `tailWheelRadius`
+of its own — the Ranger's `mainWheelArmBehindCg` / `noseWheelArmAheadOfCg` / single `wheelRadius` describe
+a tricycle and cannot describe this airframe. The ground model, the static load split and the resting
+attitude all have to be re-derived from signed stations (`src/core/ground.ts`), which is T2.
+
+**S4 — This aircraft has flaps: a control channel the Ranger does not have.**
+> Published: "functional flaps".
+
+Consequence: a fourth control channel with its own throws and chord, its own deflection, a flap position on
+the pilot's inputs, and a flap lift increment in `lift`. `ControlChannel` in `src/core/aircraft.ts` is
+`'aileron' | 'elevator' | 'rudder'`, so the channel does not exist in the core yet: the data records it and
+the core change is T3, not a second number hidden in `aileron`.
+
+**S5 — The mesh is built from the owner's three-view, when it arrives.**
+> "¿Necesitas que te busque algunos planos para el también?"
+
+Consequence: the owner offered a Piper PA-18 three-view and possibly the FMS manual; the reply asked for
+both. Until the drawing arrives, the shapes the data cannot carry (taper, tip rounding, fin sweep, cabin
+fractions) are not invented in a mesh, and the tail dimensions this file carries are the estimates the
+drawing will replace or confirm (T4).
+
+**S6 — The owner chooses which aircraft he flies: a selector, not a fork.**
+> "agregar el nuevo PA18 SuperCub" — added *to* the simulator, not swapped in for the Ranger.
+
+Consequence: the airframe is a value the simulation, the renderer and the app are handed, not a module
+constant: `src/app/flight.ts` currently builds `AIRCRAFT` from one JSON import and everything downstream
+reads that constant, so both aircraft have to become selectable without a second code path per airframe
+(T5).
+
+**S7 — A field the schema lacks is reported, not bent.**
+> `src/core/aircraft.ts`: "unknown top-level key", and `validateAircraft`'s own sign checks.
+
+Consequence: where this airframe cannot be expressed in the current schema the gap is written down — in the
+data file's own `assumption`, in this document (F1–F3, log L2) and in the tasks that close it — instead of
+being smuggled in as a negative distance in a field whose name says the opposite, or as an extra key nobody
+reads. A missing or extra field is deliberate and named.
+
+## Tasks
+
+| ID | Task | Specs | Route | Commit |
+|---|---|---|---|---|
+| T1 | The data file `src/data/aircraft/pa18-super-cub-1700.json`: every published figure, every estimate with its basis and what settles it, the taildragger stations and the flap group recorded with the gaps they expose | S1, S2, S3, S4, S7 | worker | `—` |
+| T2 | The ground model generalised to a taildragger: signed wheel arms, a third station that is a tail wheel with its own radius, a wheel id that steers the wheel at the back, and the static load split and resting attitude derived from them instead of assumed | S2, S3 | worker | `—` |
+| T3 | The flaps channel in the core: `ControlChannel` gains `flaps`, its throws and chord read from the data file, a flap position on `ControlInputs`, and a flap lift increment in the lift model | S2, S4 | worker | `—` |
+| T4 | The mesh from the three-view: the airframe built from the published dimensions and the owner's Piper PA-18 drawing, the same way `src/render/geometry.ts` builds the Ranger from its own data | S2, S5 | worker | `—` |
+| T5 | The aircraft selector: an airframe registry, and `src/app/flight.ts`, the viewer and the app taking an airframe instead of the module-level `AIRCRAFT`, with the owner choosing which one he flies | S1, S6 | worker | `—` |
+| T6 | The three schema gaps closed with the code change they need (F1 a mixed-provenance `Geometry`, F2 the flap channel, F3 the taildragger gear) — or waived in writing by the owner | S2, S3, S4, S7 | worker | `—` |
+| T7 | Tests: a second-aircraft data test pinning every published figure, the provenance of every group, and the estimates that must not be labelled published; plus a loader test for the registry | S2, S7 | worker | `—` |
+| T8 | Verification: `npm test`, `npm run typecheck`, and the owner's eyes on which aircraft he is flying | S1, S6 | humano | `—` |
+
+Dependencies: T1 → T2 → T3 → T4 → T5 → T7, with T6 closing the gaps T2–T4 run into. T8 is the owner's,
+because "es el avión que quiero volar" is not a test.
+
+## Log
+
+**L1** (the owner, verbatim, and the reason this slice exists):
+
+> "mejor agregar el nuevo PA18 SuperCub, ¿Necesitas que te busque algunos planos para el también?"
+
+He picked the **FMS PA-18 Super Cub 1700 mm** and offered to look for drawings. The reply asked for the
+**Piper PA-18 three-view** and, if he has it, the **FMS manual**. **Neither has been received at the time
+of writing**: the three-view has been requested, not delivered, so every tail dimension, every arm and
+every control throw in the data file is an estimate that the drawing is expected to confirm or replace,
+and every one of those groups says so in its own `assumption` string.
+
+The published figures the file is held to, as given with the request:
+
+- **Dimensions**: wingspan 1.700 m, overall length 1.136 m, wing area 0.420 m² (42 dm²).
+- **Mass and balance**: flying weight 2.100 kg, CG 80–85 mm behind the leading edge.
+- **Power system**: 3541-750KV outrunner, 45 A ESC, 12×7.5 two-blade propeller, 4S 2200–2600 mAh.
+- **Servos**: six, 17 g each.
+- **Landing gear**: 6.25-inch balloon tyres on a CNC metal **taildragger** gear; floats optional.
+- **Controls**: functional flaps.
+- **Claimed performance**: STOL takeoff under 3 m.
+
+**L2** (T1 done; the commits are the parent's, so the rows stay at `—`).
+
+`src/data/aircraft/pa18-super-cub-1700.json` carries the same thirteen top-level groups as the Ranger's
+file, in the same order, with the same group-level `provenance` / `assumption` convention; its `notes`
+says what the second airframe is and where the two structural differences live. Field by field:
+
+| group | provenance | what is in it, and on what basis |
+|---|---|---|
+| `geometry` | `estimated` (mixed, labelled with its weakest member) | **published**: wingspan 1.700 m, wing area 0.420 m², overall length 1.136 m. **estimated**: tailplane span 0.44 m, tailplane area 0.061 m², fin area 0.044 m² — FMS publishes no tail dimensions, so the Ranger's tail volume coefficients (Vh 0.374, Vv 0.039) are carried over and solved for this airframe's area, mean chord 0.247 m and span, with a tail aspect ratio of 3.2. Settled by the three-view |
+| `tailGeometry` | `estimated` | arms 0.64 m and 0.64 m (vertical set equal to horizontal, the Ranger's convention). 0.56 of the published length, from the Ranger's own arm-to-length ratio 0.58. Cross-checked against the published length: arm + ¾ tailplane chord puts the tail's trailing edge 0.744 m behind the CG and leaves 0.392 m for the nose, which sums to exactly 1.136 m — the published length *can* house this arm, unlike the Ranger's 0.55 m (airframe-fidelity L2) |
+| `mass` | `published` | flying weight 2.100 kg, CG 0.080–0.085 m, nominal 0.0825 m (the range's midpoint, the only arithmetic in the group) |
+| `pointMasses` | `estimated` | seven points summing to exactly 2.100 kg: wing 2 × 0.22 kg at y = ±0.49 m (b/√12, so roll inertia matches a rod of the published span to 0.4 %), fuselage 0.62, tail 0.13 (including the tail wheel), motor 0.21, battery 0.28, systems 0.42 (gear and balloon tyres included). The centroid lands 6 mm behind the published CG. Settled by a bifilar or pendulum test |
+| `lift` | `estimated` | CL0 0.25, CLα 4.4 /rad, CLmax 1.40, α_stall 0.26 rad, post-stall slope −1.2. CL0 + CLα·α_stall = 1.394, so the wing reaches CLmax exactly where it stalls; stall speed 7.56 m/s at sea level. Flaps are deliberately *not* folded in — that is the missing channel (F2) |
+| `drag` | `estimated` | CD0 0.048 (the Ranger's 0.04 plus a fifth for 0.159 m balloon tyres, struts and flap hinges), e 0.75. Bounded by the consequence: best L/D 9.2:1, the Ranger's own order |
+| `lateral` | `estimated` | Cl_β −0.10, Cn_β 0.10, roll damping −0.50, pitch damping −7.0, yaw damping −0.12: the Ranger's textbook values shifted for a longer arm, a bigger fin and a larger span, with yaw damping keeping the Ranger's ≈1.2×Cn_β ratio. Each shift is stated as a direction, not a measurement |
+| `control` | `estimated` | **nothing is published**: throws 11/14, 14/21, 17/21 mm are the Ranger's published dual-rate table scaled by 1.700/1.220 = 1.39 and rounded; flown rates are the owner's Ranger habit (aileron low, elevator low, rudder high). Chords 0.065 / 0.070 / 0.080 m give 9.7° / 11.5° / 15.2° at the flown rates |
+| `control.flaps` | `estimated` | **the channel the Ranger does not have**: chord 0.070 m (28 % of the mean chord, the one number with a geometric basis), throws 20 mm (takeoff) and 40 mm (landing), i.e. 16.6° and 34.8°, inside the 49 mm the chord allows at 45°. Both throws are **placeholders** |
+| `thrust` | `estimated` | thrust-to-weight 0.90 (placeholder in the Ranger's 0.93 class), designRpm 8300 (750 KV × 14.8 V de-rated by the 0.75 a propeller takes), τ 0.02 s and cruise 0.5 both carried from the Ranger as placeholders. Pitch speed 26.35 m/s and falloff 0.038 /(m/s) are derived from the published prop, never stored |
+| `prop` | `published` | 0.3048 m diameter (12 in), 0.1905 m pitch (7.5 in), two blades |
+| `slipstream` | `estimated` | no number, on purpose, like the Ranger's: the wake is solved from instantaneous thrust, the 0.0730 m² disc and the airspeed. The tailplane sits 0.34 + 0.64 = 0.98 m behind the disc, **3.2 disc diameters**, just past the three this repository already pins as the far-field bound. The only estimate it inherits is the motor's 0.34 m station |
+| `gear` | `estimated` | **taildragger**: mains 0.09 m **ahead** of the CG, tail wheel 0.68 m **behind** it, tail wheel radius 0.020 m, half-track 0.175 m, main tyre radius 0.0794 m (the published 6.25 in tyre halved), axle 0.12 m below the CG, μ 0.6, rolling resistance 0.04, brake 0.20 N·m/wheel, steer limit 0.35 rad. Consequences, derived: 11.7 % of the weight on the tail wheel, 2.5 N of braking under the 5.45 N of grip, CG 0.199 m above the strip and the axle line 4.4° nose-up |
+| `derivatives` | `estimated` | tail lift slope 3.5 /rad, downwash reduction 0.6, quarter-chord AC 0.25, effectiveness 0.5 / 0.4 / 0.45, aileron span fraction 0.40 (the flap takes the inboard 60 %), CY_β −0.35. The published CG sits at 33.4 % of the mean chord, 8.4 % of it behind the AC — the static margin this estimate leaves |
+
+**The three fields the schema does not have.** This is the first real finding of the feature, and it is
+recorded rather than worked around:
+
+- **F1 — `Geometry` carries one provenance for six numbers, three of which FMS publishes and three of
+  which nobody does.** The file's `geometry` group is therefore labelled `estimated` (the conservative
+  error) with an `assumption` that names the published three. Splitting it needs a nested sourced
+  sub-group, the way `ControlSurfaceChords` already works for the chords; the type has none for geometry.
+- **F2 — there is no flap channel.** `ControlChannel = 'aileron' | 'elevator' | 'rudder'`, and
+  `ControlParams` keys `maxDeflectionMm`, `flownRate` and `controlSurfaceChordM` by it. The file records
+  `control.flaps` with its own throws and chord; the accessors neither reject nor read it — measured,
+  `'flaps' in validated.control` is `true`, `deriveAll(...).flownDeflectionRad` still has exactly three
+  keys, and `flownDeflectionRad(aircraft, 'flaps')` throws
+  `Cannot read properties of undefined (reading 'undefined')`. That is a silent ignore, not a
+  validation error, which is worse: a flap could be added to the file and nobody would notice it never
+  flew.
+- **F3 — the gear cannot be a taildragger. CLOSED (see L3).** `GearParams` declares `mainWheelArmBehindCg` and
+  `noseWheelArmAheadOfCg`, both documented and validated as positive
+  (`invalid aircraft parameters: gear wheel arms must be positive, mains behind the CG and nose ahead of
+  it`), a single `wheelRadius`, and `src/core/ground.ts` fixes the wheel ids as
+  `'mainLeft' | 'mainRight' | 'nose'` with `BRAKED` on the mains and steering on the nose. A taildragger
+  needs the main arm's sign reversed, a third station that is a tail wheel, a radius for it, and a
+  reference point that steers the wheel at the back. Writing the true stations as negative numbers in the
+  tricycle fields would pass nothing and mean nothing, so the file carries
+  `mainWheelArmAheadOfCg`, `tailWheelArmBehindCg` and `tailWheelRadius` instead, and `validateAircraft`
+  rejects the airframe with exactly the message above (the two fields it demands are `undefined`).
+
+**What the accessor check measured.** A throwaway script in `/tmp` (deleted afterwards) imported
+`src/core/aircraft.ts` and `src/core/ground.ts` directly:
+
+- The **Ranger** still loads and derives: AR 5.860, mean chord 0.2082 m, stall 7.27 m/s, static thrust
+  9.94 N, wheelbase 0.143 m, loads 4.48 / 4.48 / 1.72 N, `wheelbase()` and `staticWheelLoads()` unchanged.
+- The **PA-18 as written** is rejected with F3's message above, and nothing before the gear is rejected:
+  in a diagnostic probe that renamed the two gear arms **in memory only** (never written to the file)
+  `validateAircraft` accepted the remaining twelve groups and derived AR 6.881, mean chord 0.2471 m, wing
+  loading 5.00 kg/m², CG 33.4 % MAC, stall 7.56 m/s, static thrust 18.53 N, pitch speed 26.35 m/s, the
+  tail 3.22 disc diameters back, deflection angles 9.7° / 11.5° / 15.2°, I = (0.1065, 0.0724, 0.1771)
+  kg·m², wheelbase 0.770 m and static loads 9.09 / 9.09 / 2.41 N summing to the 20.59 N weight. Every
+  number in the table above is what the accessors actually read, not what the file merely says.
+- So: **everything else in the file is accepted**; the gear arms are the one thing `validateAircraft`
+  rejects, and the flap channel is the one thing it silently ignores.
+
+`npm test` and `npm run typecheck` are green with this file in the tree (it is not imported yet, so no test
+and no type reads it); the second airframe gets a data test of its own in T7, once the selector and the
+gear model can carry it.
+
+**L3** (F3 closed; the commits are the parent's, so the rows stay at `—`).
+
+The gear is one core with two layouts, and the layout is data. `GearParams` gains `layout: 'tricycle' |
+'taildragger'` and keeps **every arm a positive magnitude whose name states its direction** — the Ranger's
+`mainWheelArmBehindCg` 0.023 / `noseWheelArmAheadOfCg` 0.12, the PA-18's `mainWheelArmAheadOfCg` 0.09 /
+`tailWheelArmBehindCg` 0.68 plus its own `tailWheelRadius` 0.02. No measured number of either airframe
+moved; the only data change is the marker (`layout: "tricycle"` in the Ranger's file, `layout:
+"taildragger"` in the PA-18's, whose two gear sentences now state the derived rest pose instead of the gap).
+
+The one rule that removes the sign convention: **`gearStations(aircraft)`**, the single place the two names
+become signed body-axis offsets. It returns three `WheelStation`s — `id`, signed `armX` (positive *ahead* of
+the CG, for both layouts), signed `armY`, `axleDrop`, `tyreRadius`, and the two roles `braked` and `steers` —
+all derived from `layout`, so a reader never has to remember that a number in a field called "behind" means
+ahead. From it: `wheelbase` is `|armX_main − armX_third|`; `contactOffsets`/`clearances`/`gearReach` read
+the stations; the braking torque is divided by **that station's** radius; `steerAngle` turns the station whose
+`steers` is true, through `steeringSign`, which is `+1` when the steering wheel is ahead of the CG and `−1`
+when it is behind it (a right pedal yaws the nose right on both layouts — a tail wheel turned right takes the
+tail right and the nose left, so its linkage turns the other way); `restingPitchRad` solves
+`tan t = (z_main − z_third) / (x_main − x_third)` and is **exactly zero** on a tricycle, so `restHeight` is
+its `-x_main sin t + z_main cos t` — 0.133 m on the Ranger as before, 0.19189 m at 4.4112° nose-up on the
+PA-18. `staticWheelLoads` balances the *vertical* normal forces on their **horizontal** arms
+(`d = x cos t + z sin t`), which is the arm ratio at `t = 0` for a tricycle and 13.6 % on the PA-18's tail
+wheel at its rest attitude, agreeing with the contact solver to five decimals.
+
+Renames and shape changes the app must be read against, none of them a behaviour change for the Ranger:
+
+| before | after |
+|---|---|
+| `WheelId = 'mainLeft' \| 'mainRight' \| 'nose'` | `+ 'tail'`; the third station's id is the layout's (`nose` on a tricycle, `tail` on a taildragger) |
+| `WheelLoads = { mainLeft, mainRight, nose }` | `Readonly<Record<WheelId, number>>`; the wheel an airframe does not have carries **0**, because a wheel that is not there holds up nothing |
+| `contactOffsets`/`clearances` keyed by three ids | keyed by all four, with `NaN` for the wheel the airframe does not have — not 0 (a real station), not a negative (the opposite direction) |
+| `WHEEL_IDS` = every wheel | unchanged value, now documented as the HUD's tricycle trio until the selector lands (T5); the layout-aware list is `wheelIds(aircraft)` |
+| `mainWheelArmBehindCg` / `noseWheelArmAheadOfCg` validation | per-layout sign checks, and a file carrying the *other* layout's station is rejected |
+
+**The arm a layout does not have is `NaN`**, written by `validateAircraft` and never by a file. The type keeps
+both pairs as `number` so `src/render/geometry.ts` and `src/render/airframe.ts` — which read the Ranger's
+`mainWheelArmBehindCg` / `noseWheelArmAheadOfCg` / `wheelRadius` and are not in this slice — keep compiling
+untouched; `NaN` is what makes asking a taildragger for a nose arm fail loudly instead of returning a
+plausible number.
+
+**The Ranger did not move.** A differential probe ran the same 750-step grounded trajectory (0.7 throttle,
+0.3 elevator, 0.5 rudder, brakes on from 1.2 s) plus every derived value against the base commit's core and
+against this one: **all 61 shared numbers identical to 17 significant digits**, and the only difference in
+the whole output is the one `NaN` line the new `tail` clearance adds. The untouched scenario and sign-off
+suites say the same in the units the owner reads: wheelbase 0.143 m, 16.1 % static on the nose
+(1.7192 N of 10.6892 N), rest height 0.133 m, tip-back margin 9.81°, takeoff run 12.88 m, landing roll
+9.81 m, kinematic turn radius 0.392 m — no test of theirs edited.
+
+**The PA-18 loads, rests and settles.** `validateAircraft` accepts the file with the numbers it carries;
+`gearStations` gives `mainLeft`/`mainRight` at `armX` +0.09 (ahead) and `tail` at −0.68 (behind); the derived
+rest pose is 4.4112° nose-up with the CG 0.19189 m above the strip and **all three contacts at 0.000 m**; the
+resting load split is 8.8961 N / 8.8961 N / 2.8018 N on a 20.594 N weight — 13.6 % on the tail wheel at that
+attitude, against the 11.7 % the arms give at zero pitch (0.09 / 0.77), which is the number the file's own
+prose used and has been corrected to state both. Half a second of full right pedal at 3 m/s turns the nose
++0.487 rad and full left −0.487; full brakes from 3 m/s stop it dead while the unbraked roll keeps 0.528
+m/s; dropped from 3° steeper than its rest attitude and 2 cm high it lands the tail wheel first, touches
+down on all three with **no penetration at any step**, and holds still at exactly its derived height and
+pitch.
+
+**The two guards that were silent before** are in `tests/unit/ground.test.ts`: *steers the tail wheel and
+brakes on the mains, read from the layout* and *yaws the nose the way the pedal points, and brakes with the
+pedal held*, both reading `gearStations`/`steerAngle` and both measured through the solver. Against the stage
+of this work in which the geometry was generalised but the steering was still hard-coded to the id `nose`,
+the pedal turned **nothing at all** (3.8e-4 rad) because this airframe has no wheel by that name — that is
+the failure the guard exists for. The tricycle's own guard is the existing *yaws the airframe the way the
+pedal points* plus *steers the nose wheel with the pedal*, which stayed green throughout with the same
+numbers.
+
+Verification, all green: `npx vitest run tests/render` 186 passed / 3 skipped, `npm test` 478 passed / 3
+skipped, `npm run sign-off` 17 passed, `npm run typecheck` exit 0.

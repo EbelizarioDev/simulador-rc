@@ -1,0 +1,140 @@
+{
+  "name": "FMS PA-18 Super Cub 1700 mm (owner's second aircraft, 4S 2200-2600)",
+  "notes": "Second airframe alongside the Ranger, not a replacement of it. Group provenance per docs/adr/0004: published facts, derived arithmetic, or labelled estimates. Never present an estimate as published. Two structural differences from the Ranger are recorded here and in odd/tasks/pa18-super-cub.md: this aircraft is a taildragger (two mains ahead of the CG, one small tail wheel behind it) and it has flaps (a control channel the Ranger does not have). The taildragger gear is expressible now: `gear.layout` selects the pair of arms and the core derives the stations, the brakes and the steering from it (F3 closed). Flaps are still a channel the typed accessors do not read, so `control.flaps` is recorded and named as F2 rather than hidden in `aileron`; the mixed-provenance `Geometry` group is F1. Neither of those two is bent into a field that means something else. Floats (published as an option) are not modelled, so no float station is recorded.",
+  "geometry": {
+    "provenance": "estimated",
+    "assumption": "MIXED GROUP, LABELLED WITH ITS WEAKEST MEMBER. The wingspan 1.700 m, the wing area 0.420 m2 (42 dm2) and the overall length 1.136 m are FMS's published figures for the PA-18 Super Cub 1700 mm and are used verbatim. The tailplane span 0.44 m, its area 0.061 m2 and the fin area 0.044 m2 are ESTIMATES, because FMS publishes no tail dimensions for this model. They are scaled from the Ranger's own tail proportions in src/data/aircraft/ranger-v2-1220.json: its tail volume coefficients Vh = Sh * lh / (S * c) = 0.374 and Vv = Sv * lv / (S * b) = 0.039 are carried over unchanged and solved against this airframe's 0.420 m2 area, 0.247 m mean chord (S/b), 1.700 m span and the longer 0.64 m tail arm estimated below, and the tailplane's span follows from a tail aspect ratio of 3.2 (span 0.44 m, mean chord 0.139 m). The whole group is labelled `estimated` rather than `published` because the schema's `Geometry` carries one provenance for all six numbers, so the three published figures inherit the estimate label; that is the conservative error. Splitting them into a published core and an estimated tail sub-group needs a code change and is recorded as finding F1 in odd/tasks/pa18-super-cub.md. Settled by the Piper PA-18 three-view the owner has offered (requested, not yet received) or by measuring the model's tail with a ruler.",
+    "wingspan": 1.7,
+    "wingArea": 0.42,
+    "overallLength": 1.136,
+    "horizontalTailSpan": 0.44,
+    "horizontalTailArea": 0.061,
+    "verticalTailArea": 0.044
+  },
+  "tailGeometry": {
+    "provenance": "estimated",
+    "assumption": "FMS publishes no moment arms. The horizontal arm 0.64 m is 0.56 of the published 1.136 m length, taken from the Ranger's own estimated-arm-to-length ratio (0.55 / 0.947 = 0.58) and shortened slightly because this airframe's published CG sits at 33 % of the mean chord rather than the Ranger's 26 %, which moves the wing's lift aft of the CG. The vertical arm is set equal to the horizontal one, the Ranger's own convention, because nothing in hand distinguishes the fin's centroid from the tailplane's quarter chord. Cross-check that bounds the estimate: with a 0.061 m2 tailplane whose mean chord is 0.139 m, the arm plus three quarters of that chord puts the tail's trailing edge 0.744 m behind the CG, and the published 1.136 m length then leaves 0.392 m ahead of the CG for the spinner - a plausible nose for a 1.7 m bush plane, so the published length can house this arm (unlike the Ranger's own 0.55 m arm, odd/tasks/airframe-fidelity.md L2). Settled by the three-view's own CG-to-tailplane measurement or by a tape measure on the model.",
+    "horizontalTailMomentArm": 0.64,
+    "verticalTailMomentArm": 0.64
+  },
+  "mass": {
+    "provenance": "published",
+    "assumption": "Flying weight 2.100 kg and CG 80-85 mm behind the leading edge are FMS's published figures, stored as given with 0.0825 m as their nominal midpoint - the midpoint of a published range, not a measured station, and the only derived number in this group. The pack the owner may fit (4S 2200-2600 mAh) is not re-weighed here: the published 2.100 kg is the figure the model is held to, and the pack choice moves it by tens of grams, well inside the estimate's own error. Settled by weighing the model on a kitchen scale and by a balance test on the published CG range.",
+    "allUpMass": 2.1,
+    "cgFromLeadingEdge": {
+      "min": 0.08,
+      "max": 0.085,
+      "nominal": 0.0825
+    }
+  },
+  "pointMasses": {
+    "provenance": "estimated",
+    "assumption": "No published inertia: FMS gives a total, not a distribution. Seven points summing exactly to the published 2.100 kg, offsets in body axes (x forward, y right, z down) from the CG, and the shares are the owner's Ranger distribution (ranger-v2-1220.json) re-weighted for a bush plane: more mass in the wing (0.44 kg, two halves plus the struts, ailerons and flaps), a bigger motor and prop (0.21 kg for a 3541 outrunner with its mount, spinner and 12x7.5), a heavier pack (0.28 kg, 4S 2600) and 0.42 kg of systems, which on this airframe includes the CNC gear and the two 6.25 in balloon tyres. The wing halves sit at y = +/-0.49 m, which is b / sqrt(12): two point masses there reproduce a uniform rod of the published 1.700 m span to within 0.4 %, the same construction the Ranger's file uses (0.35 m for 1.22 m). The `tail` point carries the tail wheel as well as the tail surfaces. The distribution's own centroid lands 6 mm behind the published CG, the residual this estimate carries rather than a correction to the published figure. z is negative above the CG: the wing sits 0.03 m above it, which is what a high wing does to the CG slung under it, and the motor's 0.03 m is the thrust line. Settled by a bifilar or pendulum test on the real airframe.",
+    "items": [
+      { "label": "wingLeft", "mass": 0.22, "offset": { "x": -0.02, "y": -0.49, "z": -0.03 } },
+      { "label": "wingRight", "mass": 0.22, "offset": { "x": -0.02, "y": 0.49, "z": -0.03 } },
+      { "label": "fuselage", "mass": 0.62, "offset": { "x": -0.01, "y": 0.0, "z": 0.0 } },
+      { "label": "tail", "mass": 0.13, "offset": { "x": -0.6, "y": 0.0, "z": -0.01 } },
+      { "label": "motor", "mass": 0.21, "offset": { "x": 0.34, "y": 0.0, "z": -0.03 } },
+      { "label": "battery", "mass": 0.28, "offset": { "x": 0.0, "y": 0.0, "z": 0.02 } },
+      { "label": "systems", "mass": 0.42, "offset": { "x": 0.02, "y": 0.0, "z": 0.02 } }
+    ]
+  },
+  "lift": {
+    "provenance": "estimated",
+    "assumption": "No published coefficients. A thick, flat-bottomed bush-plane section with a little washout, flaps up: CL0 0.25 and a lift slope of 4.4 per radian, which is the Ranger's 2-D slope of 5.7 reduced by this wing's aspect ratio of 6.88 (a = a0 / (1 + a0 / (pi AR e))). CLmax 1.40 at alphaStall 0.26 rad (14.9 deg) is self-consistent with those two: CL0 + CLalpha * alphaStall = 1.394, so the wing reaches its maximum exactly where it stalls instead of one number contradicting the other. Bounded by the stall-speed consequence: 1.40 over the published 0.420 m2 at 2.100 kg gives 7.56 m/s at sea level, in the same class as the Ranger's 7.27 m/s for a lighter trainer. Flaps are NOT in these numbers: a flap CL increment belongs to the flap channel that does not exist yet (F2), and inventing one here would be a guess with nothing behind it. Settled by the three-view's airfoil note or by the owner's own stall observation.",
+    "cl0": 0.25,
+    "clAlphaPerRad": 4.4,
+    "clMax": 1.4,
+    "alphaStall": 0.26,
+    "postStallSlopePerRad": -1.2
+  },
+  "drag": {
+    "provenance": "estimated",
+    "assumption": "No published drag. CD0 0.048 is the Ranger's 0.04 plus about a fifth for the things that make a bush plane dirty: two 0.159 m balloon tyres whose frontal area is some forty times the Ranger's 0.056 m wheels, the strut pair, the flap hinges and the larger 0.305 m propeller disc. Bounded by the glide-ratio consequence: with AR 6.88, e 0.75 and k = 1 / (pi AR e) = 0.0617, the best L/D is 0.5 * sqrt(1 / (CD0 k)) = 9.2:1, the same order as the Ranger's own ~9:1 target, which is what a draggy STOL airframe with a good wing should give. Oswald efficiency 0.75 is the Ranger's value: a rectangular wing of this aspect ratio would carry 0.8 clean, and the struts and the fuselage intersection take it down. Settled by a gliding test with the motor stopped, timed over a known height.",
+    "cd0": 0.048,
+    "oswaldEfficiency": 0.75
+  },
+  "lateral": {
+    "provenance": "estimated",
+    "assumption": "No published stability derivatives. Carried across from the Ranger's textbook values and shifted for this airframe's geometry: the longer 0.64 m tail arm and the 0.044 m2 fin raise weathercock stability Cn_beta from 0.09 to 0.10; the deeper high-wing fuselage raises the dihedral effect Cl_beta from -0.09 to -0.10; a 39 % larger span and a heavier wing raise roll damping from -0.45 to -0.50; the longer arm and the larger tailplane raise pitch damping from -6.0 to -7.0; and yaw damping -0.12 keeps the Ranger's ratio (about 1.2 times Cn_beta), which is the ratio a light aircraft carries. Every one of those is a shift in the right direction, not a measurement, and the provisional sideslip, turn-radius and spiral targets the Ranger's values are set against are themselves invented pending the owner's real-aircraft measurements. Settled by a flight-test identification pass on the real model, which does not exist yet.",
+    "clBetaPerRad": -0.1,
+    "cnBetaPerRad": 0.1,
+    "rollDampingPerRad": -0.5,
+    "pitchDampingPerRad": -7.0,
+    "yawDampingPerRad": -0.12
+  },
+  "control": {
+    "provenance": "estimated",
+    "assumption": "NOTHING HERE IS PUBLISHED. FMS does not print a throw table for this model in the material in hand, so the throws are placeholders scaled from the Ranger's published dual-rate table (aileron 8/10, elevator 10/15, rudder 12/15 mm) by the ratio of the two aircraft's linear size, 1.700 / 1.220 = 1.39, rounded to the millimetre: 11/14, 14/21, 17/21 mm. They are linear trailing-edge throws in millimetres, exactly as the Ranger's are, and the deflection ANGLES are derived from them and the estimated chords below, never stored. The flown rates are the owner's own habit on the Ranger (aileron and elevator low rate, rudder high rate) carried across unchanged, because that is his preference rather than the airframe's property, and he has said nothing about how he will fly this one. The flap channel this aircraft really has is recorded in `flaps` below and is NOT read by the typed accessors: `ControlChannel` in src/core/aircraft.ts is 'aileron' | 'elevator' | 'rudder', so the key is an extra field the core ignores (finding F2 in odd/tasks/pa18-super-cub.md), recorded rather than hidden. Settled by the FMS PA-18 manual, which the owner may be able to supply, or by measuring each surface's throw with a ruler.",
+    "maxDeflectionMm": {
+      "aileron": { "low": 11, "high": 14 },
+      "elevator": { "low": 14, "high": 21 },
+      "rudder": { "low": 17, "high": 21 }
+    },
+    "flownRate": {
+      "aileron": "low",
+      "elevator": "low",
+      "rudder": "high"
+    },
+    "controlSurfaceChordM": {
+      "provenance": "estimated",
+      "assumption": "Control-surface chords are not published. The mean wing chord is 0.420 / 1.700 = 0.247 m; a bush wing's aileron runs about 26 % of it (0.065 m) and its flap about 28 % (0.070 m, recorded under `flaps`), a tailplane of mean chord 0.139 m carries an elevator of about half that (0.070 m), and the rudder is 0.080 m over a fin whose own chord is unmeasured. These chords convert the millimetre throws above into the angles the core uses: asin(throw / chord) gives 12.4 deg on aileron high rate, 17.5 deg on elevator high rate and 15.2 deg on rudder high rate; at the flown rates 9.7 deg, 11.5 deg and 15.2 deg. Settled by measuring the surfaces on the model.",
+      "aileron": 0.065,
+      "elevator": 0.07,
+      "rudder": 0.08
+    },
+    "flaps": {
+      "provenance": "estimated",
+      "assumption": "The airframe HAS functional flaps - that is published - but the FMS material in hand gives no throws, so every number here is a PLACEHOLDER with nothing behind it, not a measured or derived value. The chord 0.070 m (28 % of the 0.247 m mean chord) is the one number with a geometric basis, a bush wing's flap being roughly aileron-sized. The throws are chosen so the geometry is achievable and the deflections land where a Cub's flaps live: 20 mm at the trailing edge is 16.6 deg (takeoff) and 40 mm is 34.8 deg (landing) against that chord, both inside the 49 mm the chord allows at 45 deg. Nothing in the core reads this group: `ControlChannel` has no flaps member and `ControlParams` has no flap fields, so the channel needs a code change (F2). When it exists it will also need a flap CL increment for `lift`, which is deliberately absent here rather than guessed. Settled by the FMS manual's flap table or by the owner's ruler.",
+      "controlSurfaceChordM": 0.07,
+      "takeoffDeflectionMm": 20,
+      "landingDeflectionMm": 40
+    }
+  },
+  "thrust": {
+    "provenance": "estimated",
+    "assumption": "The power system is published - a 3541-750KV outrunner on a 45 A ESC turning a 12x7.5 two-blade - but no thrust figure is, and the owner has not flown this model for the record. thrustToWeightRatio 0.90 is a placeholder in the same class as the Ranger's owner-reported 0.93 (a model of this size that cannot hover), chosen a little lower because the airframe is heavier for a similar swept disc area; it is not a measurement. designRpm 8300 is DERIVED as arithmetic from published numbers plus one standard assumption: 750 KV x 14.8 V (4S nominal) = 11100 rpm unloaded, de-rated by the 0.75 a propeller's load typically takes off an outrunner's no-load speed. Its reciprocal times the published 0.1905 m pitch is the thrust falloff the core uses, so a different prop cannot keep the old falloff. responseTimeConstantSeconds 0.02 is the Ranger's value: a 45 A ESC and a 3541 outrunner spool at the same order, and nothing measured says otherwise. cruiseThrottleFraction 0.5 is the Ranger's owner requirement (S9 of odd/tasks/flight-core.md) carried across as a placeholder - this owner has said nothing about where this model cruises. Settled by a static-thrust pull test against a luggage scale and a tachometer reading, then by the owner's own level-flight observation at half throttle.",
+    "thrustToWeightRatio": 0.9,
+    "responseTimeConstantSeconds": 0.02,
+    "designRpm": 8300,
+    "cruiseThrottleFraction": 0.5
+  },
+  "prop": {
+    "provenance": "published",
+    "diameter": 0.3048,
+    "pitch": 0.1905,
+    "blades": 2
+  },
+  "slipstream": {
+    "provenance": "estimated",
+    "assumption": "No number belongs in this group, and none is written, exactly as in the Ranger's file: the wake is solved from the thrust the motor is making at this instant, the disc area from the published 0.3048 m propeller (0.0730 m2), the airspeed, and geometry this file already declares. Two choices are stated rather than hidden, and both are geometry, not estimates. First, the tailplane sits motor.x + horizontalTailMomentArm = 0.34 + 0.64 = 0.98 m behind the disc, which is 3.2 disc diameters - just past the three diameters this repository already pins as the point where the far-field actuator-disc result is the right reading (tests/unit/aircraft.test.ts, written for the Ranger). Second, the tailplane is 0.44 m wide and the contracted tube about 0.28 m across at low speed, so roughly two thirds of the span sits in the stream; the model averages stream and freestream over the span, an area-weighted average that assumes the tail's lift and the elevator's power are spread evenly across it. Not modelled, deliberately: the same slipstream over the wing and the fuselage, the swirl it carries, the reduced angle of attack a blown tail would see, and the vertical fin. The estimate this group inherits is only the motor's station, which is an estimated 0.34 m. Settled by a static pull test (which fixes the induced velocity directly) and by the owner's own takeoff run."
+  },
+  "gear": {
+    "provenance": "estimated",
+    "assumption": "TAILDRAGGER, AND THE FILE SAYS SO. The airframe is a taildragger on a CNC metal gear with 6.25 in balloon tyres and a small tail wheel; only the tyre size and the layout are published, every station is estimated. `layout: \"taildragger\"` is the marker the core reads to pick which pair of arms this airframe has, so the two truthful stations are written under their own names, in this file's convention of positive magnitudes with a named direction: mainWheelArmAheadOfCg 0.09 (mains AHEAD of the CG) and tailWheelArmBehindCg 0.68, with a small tail wheel of its own radius of 0.020 m. The tricycle's two names are ABSENT rather than negative: `validateAircraft` refuses a file that carries the other layout's station, so writing a negative in a field whose name means the opposite is not an option. This is finding F3 of odd/tasks/pa18-super-cub.md, closed: src/core/ground.ts derives the stations, the contact names, which wheels brake and which wheel steers from the layout, and the same core flies the Ranger's tricycle unchanged. Where the stations come from: a taildragger carries about a tenth of its weight on the tail wheel, and the load split of two contacts either side of the CG is mainArm : tailArm, so 0.09 : 0.68 puts 11.7 % on the tail and 44.2 % on each main - the range a bush plane's gear is rigged to. That is the arm ratio at a LEVEL attitude; the airframe does not rest level. At its own 4.4112 deg nose-up attitude the normal forces are vertical, so their arms are the horizontal ones - 0.09 cos + 0.1994 sin = 0.10507 m to the mains and -0.68 cos + 0.14 sin = -0.66722 m to the tail wheel - and the derived resting split is 13.6 % on the tail and 43.2 % on each main. Both readings come from the same two stations and neither is stored: `staticWheelLoads` in src/core/ground.ts derives the second, and it agrees with the contact solver to five decimals. The 0.09 m arm also places the main axles 0.30 m behind the spinner, which is 0.26 of the published length, where the three-view should show them. halfTrack 0.175 m is a 0.350 m track, 20.6 % of the published span, the Ranger's own ratio (21 %) and what a STOL gear's splay looks like. wheelRadius 0.0794 m is the published 6.25 in tyre taken as a diameter and halved; tailWheelRadius 0.020 m is a placeholder, a 0.8 in wheel. axleHeightBelowCg 0.12 m is the axle line's drop below the CG; the rest pose is DERIVED from it and the two tyre radii in src/core/ground.ts (`restingPitchRad`, `restHeight`), not stored: the airframe rests 4.4112 deg nose-up over the 0.77 m wheelbase with its CG 0.1919 m above the strip, not the 0.1994 m a level airframe would show, because sitting nose-up lifts the CG. Tyre friction 0.6 sits between rubber on dry asphalt (0.7-0.9) and a mown grass strip (0.35-0.5); rolling resistance 0.04 is the grass figure, at which big balloon tyres roll better than foam wheels. The brake makes 0.20 N m / 0.0794 m = 2.52 N at each main contact patch, under the 5.34 N the tyre can take at rest (mu * N on the 8.90 N main the resting split gives each). steeringLimitRad 0.35 is the Ranger's linkage stop carried across as a placeholder: this airframe steers its tail wheel (or brakes differentially), which is a different mechanism, and 0.35 rad is neither measured nor published. The pedal is linked the other way round on a tail wheel, so a right pedal still yaws the nose right - `steeringSign` derives that from the station, it is not a stored convention. Wheelbase, contact points, resting attitude, rest height and the static load split are DERIVED in src/core/aircraft.ts and src/core/ground.ts, never stored. Settled by the three-view, then by a tape measure: CG to each main axle and to the tail wheel, the track, and the CG height with a plumb line.",
+    "layout": "taildragger",
+    "mainWheelArmAheadOfCg": 0.09,
+    "tailWheelArmBehindCg": 0.68,
+    "halfTrack": 0.175,
+    "wheelRadius": 0.0794,
+    "tailWheelRadius": 0.02,
+    "axleHeightBelowCg": 0.12,
+    "tyreFrictionCoefficient": 0.6,
+    "rollingResistanceCoefficient": 0.04,
+    "brakeTorquePerWheelNm": 0.2,
+    "steeringLimitRad": 0.35
+  },
+  "derivatives": {
+    "provenance": "estimated",
+    "assumption": "No published derivative, and none is stored: the factors here are the textbook values the Ranger's file uses, and src/core/derivatives.ts derives the coefficients from them plus this airframe's own geometry. Tail lift slope 3.5 per radian and a downwash reduction of 0.6 are unchanged: a tailplane of aspect ratio 3.2 at this Reynolds number is the same textbook case. aerodynamicCentreFraction 0.25 is the classic quarter chord, which is what the published CG is measured against, and it makes the published CG (33.4 % of the 0.247 m mean chord) sit 8.4 % of the chord behind the aerodynamic centre - the static margin this estimate leaves. Whether a 5 mm published CG range is the real aeroplane's range or FMS's simplification of it is not something this file can settle, and no attempt was made to move the quarter chord to make it look better. Elevator, aileron and rudder effectiveness 0.5 / 0.4 / 0.45 are the Ranger's, since a flapped bush wing's aileron is the same outboard panel; aileronSpanFraction rises to 0.40 because on this wing the flap takes the inboard 60 % of the semi-span and the aileron only the outboard part; sideForcePerRad -0.35 is unchanged. Settled by a flight-test identification pass, which needs the aircraft to fly first.",
+    "tailLiftSlopePerRad": 3.5,
+    "downwashReduction": 0.6,
+    "aerodynamicCentreFraction": 0.25,
+    "elevatorEffectiveness": 0.5,
+    "aileronEffectiveness": 0.4,
+    "rudderEffectiveness": 0.45,
+    "aileronSpanFraction": 0.4,
+    "sideForcePerRad": -0.35
+  }
+}

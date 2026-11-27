@@ -116,8 +116,9 @@ export function initialState(conditions: InitialConditions = {}): FlightState {
  * `brakes` is the wheel brake, 0 = rolling free and 1 = full pedal. It is not on
  * the pilot's stick — an RC transmitter has no brake channel — so it stays off
  * unless a caller asks for it, which is exactly what a rollout, a landing and a
- * test of the ground model need. The nose wheel steers with `controls.rudder`,
- * because that is the same pedal a pilot uses on the strip.
+ * test of the ground model need. The wheel the gear's layout steers — the nose
+ * wheel on a tricycle, the tail wheel on a taildragger — steers with
+ * `controls.rudder`, because that is the same pedal a pilot uses on the strip.
  */
 export function step(
   aircraft: Aircraft,

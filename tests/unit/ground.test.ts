@@ -1,7 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { validateAircraft, weight, wheelbase, type Aircraft } from '../../src/core/aircraft';
+import {
+  gearStations,
+  validateAircraft,
+  weight,
+  wheelbase,
+  wheelIds,
+  type Aircraft,
+} from '../../src/core/aircraft';
 import { STILL_AIR } from '../../src/core/atmosphere';
 import { stabilityDerivatives } from '../../src/core/derivatives';
 import { NEUTRAL_CONTROLS, thrustForce, type ControlInputs } from '../../src/core/forces';
@@ -29,6 +36,7 @@ import {
   contactOffsets,
   resolveGround,
   restHeight,
+  restingPitchRad,
   staticWheelLoads,
   steerAngle,
   type GroundInputs,
@@ -51,8 +59,18 @@ const RAW = readFileSync(
   'utf8',
 );
 
+/** The second airframe: a taildragger, which this contact model had to learn (F3). */
+const TAILDRAGGER_RAW = readFileSync(
+  new URL('../../src/data/aircraft/pa18-super-cub-1700.json', import.meta.url),
+  'utf8',
+);
+
 function load(): Aircraft {
   return validateAircraft(JSON.parse(RAW));
+}
+
+function loadTaildragger(): Aircraft {
+  return validateAircraft(JSON.parse(TAILDRAGGER_RAW));
 }
 
 const STEPS_PER_SECOND = Math.round(1 / FIXED_STEP_SECONDS);
@@ -106,16 +124,71 @@ function rollingState(aircraft: Aircraft, speedMs = 0): FlightState {
   });
 }
 
-/** The lowest of the three contact points, in metres above the plane. */
+/** The lowest of the airframe's own contact points, in metres above the plane. */
 function lowestClearance(aircraft: Aircraft, state: FlightState): number {
   const heights = clearances(aircraft, state);
-  return Math.min(...WHEEL_IDS.map((id) => heights[id]));
+  return Math.min(...wheelIds(aircraft).map((id) => heights[id]));
 }
 
 /** The plane's own height at each wheel, for a readable failure message. */
 function clearanceReport(aircraft: Aircraft, state: FlightState): string {
   const heights = clearances(aircraft, state);
-  return WHEEL_IDS.map((id) => `${id} ${heights[id].toFixed(9)}`).join(', ');
+  return wheelIds(aircraft)
+    .map((id) => `${id} ${heights[id].toFixed(9)}`)
+    .join(', ');
+}
+
+/**
+ * A nose-up attitude about body +Y by `radians`. Positive pitch is nose-up in
+ * this repository's frames (see `units.ts`), which is the pose a taildragger
+ * rests in.
+ */
+function noseUp(radians: number): Quat {
+  return quatFromAxisAngle(vec3(0, 1, 0), radians);
+}
+
+/** The pose the gear's own geometry rests in: level on a tricycle, nose-up on a taildragger. */
+function restingState(aircraft: Aircraft): FlightState {
+  return initialState({
+    position: vec3(0, 0, -restHeight(aircraft)),
+    attitude: noseUp(restingPitchRad(aircraft)),
+  });
+}
+
+/**
+ * A nose-up pose whose **lowest contact** is `clearanceM` above the plane, so the
+ * airframe is dropped onto the strip from a chosen attitude rather than placed on
+ * it. The CG height that puts that contact exactly on the plane is the largest
+ * `-armX sin(p) + z cos(p)` over the stations — the same expression `restHeight`
+ * uses for the resting pitch, read at `pitch`.
+ */
+function noseUpAbove(aircraft: Aircraft, pitch: number, clearanceM: number): FlightState {
+  const sin = Math.sin(pitch);
+  const cos = Math.cos(pitch);
+  const lowest = Math.max(
+    ...gearStations(aircraft).map(
+      (station) => -station.armX * sin + (station.axleDrop + station.tyreRadius) * cos,
+    ),
+  );
+  return initialState({
+    position: vec3(0, 0, -(lowest + clearanceM)),
+    attitude: noseUp(pitch),
+  });
+}
+
+/** The resting pose rolling forward at `speedMs` along the airframe's own nose. */
+function restingRollingState(aircraft: Aircraft, speedMs: number): FlightState {
+  const attitude = noseUp(restingPitchRad(aircraft));
+  return initialState({
+    position: vec3(0, 0, -restHeight(aircraft)),
+    velocity: rotateBodyToWorld(attitude, vec3(speedMs, 0, 0)),
+    attitude,
+  });
+}
+
+/** Horizontal ground speed, m/s: what a rollout's roll is measured against. */
+function groundSpeedMs(state: FlightState): number {
+  return Math.hypot(state.velocity.x, state.velocity.y);
 }
 
 /** Angle of a rotation quaternion, sign ignored: 0 is level, pi is inverted. */
@@ -681,7 +754,7 @@ describe('an airborne airframe is not touched by any of this', () => {
       FIXED_STEP_SECONDS,
     );
     expect(contact.inContact).toBe(false);
-    expect(contact.loads).toEqual({ mainLeft: 0, mainRight: 0, nose: 0 });
+    expect(contact.loads).toEqual({ mainLeft: 0, mainRight: 0, nose: 0, tail: 0 });
     expect(contact.velocity).toBe(air.velocity);
     expect(contact.rates).toEqual(vec3(0, 0, 0));
     const wheels: readonly WheelId[] = WHEEL_IDS;
@@ -709,7 +782,7 @@ describe('an airborne airframe is not touched by any of this', () => {
     // And the next airborne step still reports the same zeros, by value and by
     // reference: nothing a caller did in between could have reached them.
     const second = resolveGround(aircraft, motion, ground(), FIXED_STEP_SECONDS);
-    expect(second.loads).toEqual({ mainLeft: 0, mainRight: 0, nose: 0 });
+    expect(second.loads).toEqual({ mainLeft: 0, mainRight: 0, nose: 0, tail: 0 });
     expect(second.loads).toBe(first.loads);
   });
 });
@@ -1132,5 +1205,177 @@ describe('a wheel with no axis left to roll on', () => {
     for (const number of numbers) {
       expect(Number.isFinite(number)).toBe(true);
     }
+  });
+});
+
+/**
+ * The second layout on the strip (F3): a taildragger's two mains ahead of the CG
+ * and its small tail wheel behind it.
+ *
+ * Nothing here is a new physics rule. The same solver, the same unilateral
+ * normal impulses and the same tangent friction basis meet a contact set that is
+ * now derived from signed wheel stations, so the only thing the layout changes is
+ * where the three points are, which wheel the pedal steers and which radius the
+ * brake's torque is divided by.
+ */
+describe('a taildragger on the strip', () => {
+  it('rests its three contacts on the plane at the nose-up attitude its own geometry gives', () => {
+    const aircraft = loadTaildragger();
+    const pitch = restingPitchRad(aircraft);
+
+    // The resting attitude is derived, not typed: the mains' contact points hang
+    // 0.1994 m below the CG and the tail wheel's 0.14 m, so over the 0.77 m
+    // wheelbase the airframe has to sit atan(0.0594 / 0.77) = 4.41 deg nose-up.
+    expect(pitch).toBeCloseTo((4.4112 * Math.PI) / 180, 3);
+    expect(pitch).toBeGreaterThan(0);
+    // A tricycle's two tyres of one radius put it at exactly zero: the same two
+    // stations, one expression, no layout special case. (Zero to the last digit,
+    // which is what keeps every Ranger number where it was.)
+    expect(restingPitchRad(load())).toBeCloseTo(0, 12);
+
+    const state = restingState(aircraft);
+    const heights = clearances(aircraft, state);
+    for (const id of wheelIds(aircraft)) {
+      expect(heights[id], `wheel ${id}`).toBeCloseTo(0, 12);
+    }
+    expect(wheelIds(aircraft)).toEqual(['mainLeft', 'mainRight', 'tail']);
+    // The CG sits 0.1919 m above the strip in that pose: the axle drop plus the
+    // main tyre, rotated back by the pitch, which is not the 0.1994 m of a level
+    // airframe. Derived from the same two stations as the pitch.
+    expect(restHeight(aircraft)).toBeCloseTo(0.1919, 4);
+    expect(restHeight(aircraft)).toBeLessThan(
+      aircraft.gear.axleHeightBelowCg + aircraft.gear.wheelRadius,
+    );
+  });
+
+  it('carries the tail wheel light: 11.7 % of the arms at level, 13.6 % at its rest attitude', () => {
+    const aircraft = loadTaildragger();
+    const { loads, inContact } = contactStep(aircraft, restingState(aircraft));
+
+    expect(inContact).toBe(true);
+    const total = loads.mainLeft + loads.mainRight + loads.tail;
+    expect(total).toBeCloseTo(weight(aircraft), 5);
+    expect(loads.tail).toBeLessThan(loads.mainLeft);
+    expect(loads.mainLeft).toBeCloseTo(loads.mainRight, 6);
+    // The wheel this airframe does not have carries nothing at all.
+    expect(loads.nose).toBe(0);
+
+    // The file's own rigging figure: 0.09 / 0.77 = 11.7 % on the tail wheel, which
+    // is what the two arms give at a level attitude.
+    const [main, , third] = gearStations(aircraft);
+    const levelShare = main.armX / (main.armX - third.armX);
+    expect(levelShare).toBeCloseTo(0.1169, 3);
+
+    // At the attitude it actually rests at, the normal forces are vertical and
+    // their arms are the *horizontal* ones: 0.09 cos(4.41 deg) + 0.1994 sin(4.41
+    // deg) = 0.10507 m to the mains against -0.66722 m to the tail wheel. The
+    // split that balances those is 13.6 %, and the solver and the analytic answer
+    // agree to five decimals — one geometry, two readings of it.
+    const sin = Math.sin(restingPitchRad(aircraft));
+    const cos = Math.cos(restingPitchRad(aircraft));
+    const mainArm = main.armX * cos + (main.axleDrop + main.tyreRadius) * sin;
+    const thirdArm = third.armX * cos + (third.axleDrop + third.tyreRadius) * sin;
+    const restShare = mainArm / (mainArm - thirdArm);
+    expect(restShare).toBeCloseTo(0.1361, 3);
+    expect(restShare).toBeGreaterThan(levelShare);
+    expect(loads.tail / total).toBeCloseTo(restShare, 4);
+
+    const expected = staticWheelLoads(aircraft);
+    expect(loads.tail).toBeCloseTo(expected.tail, 5);
+    expect(loads.mainLeft).toBeCloseTo(expected.mainLeft, 5);
+    expect(loads.mainRight).toBeCloseTo(expected.mainRight, 5);
+    expect(expected.nose).toBe(0);
+  });
+
+  it('steers the tail wheel and brakes on the mains, read from the layout', () => {
+    const aircraft = loadTaildragger();
+    const stations = gearStations(aircraft);
+    expect(stations.filter((station) => station.steers).map((station) => station.id)).toEqual([
+      'tail',
+    ]);
+    expect(stations.filter((station) => station.braked).map((station) => station.id)).toEqual([
+      'mainLeft',
+      'mainRight',
+    ]);
+    // The wheel that steers is behind the CG, so the pedal is linked the other way
+    // round: a right pedal turns the tail wheel left and the nose still goes right.
+    expect(stations[2].armX).toBeLessThan(0);
+    expect(steerAngle(aircraft, 1)).toBeCloseTo(-aircraft.gear.steeringLimitRad, 12);
+    expect(steerAngle(aircraft, -1)).toBeCloseTo(aircraft.gear.steeringLimitRad, 12);
+  });
+
+  it('yaws the nose the way the pedal points, and brakes with the pedal held', () => {
+    const aircraft = loadTaildragger();
+    const start = restingRollingState(aircraft, 3);
+    const right = roll(aircraft, start, controls({ rudder: 1 }), NO_BRAKES, 0.5);
+    const left = roll(aircraft, start, controls({ rudder: -1 }), NO_BRAKES, 0.5);
+    const straight = roll(aircraft, start, controls(), NO_BRAKES, 0.5);
+
+    // The premise: the pedal is actually on a wheel. A solver that still steers
+    // the tricycle's `nose` id finds no such wheel here and does not turn at all —
+    // measured 3.8e-4 rad, which is the residual a steered wheel of the wrong
+    // airframe leaves. With the pedal on the tail wheel: half a second of full
+    // pedal at 3 m/s turns the nose 0.487 rad (27.9 deg) to the right and 0.487 to
+    // the left — symmetric, the sign right, and the same order as the Ranger's
+    // 0.43 rad, which is what a right pedal should do on any gear.
+    expect(noseHeading(right.final)).toBeCloseTo(0.487, 2);
+    expect(noseHeading(left.final)).toBeCloseTo(-0.487, 2);
+    expect(noseHeading(straight.final)).toBeCloseTo(0, 5);
+
+    // And the brakes are on the mains: full pedal from 3 m/s stops it dead
+    // (measured 0.000 m/s after 6 s) while the unbraked roll keeps going (0.528
+    // m/s, rolling resistance and drag alone).
+    const braked = roll(aircraft, start, controls(), 1, 6);
+    const rolling = roll(aircraft, start, controls(), NO_BRAKES, 6);
+    expect(groundSpeedMs(braked.final)).toBeLessThan(0.05);
+    expect(groundSpeedMs(rolling.final)).toBeGreaterThan(0.5);
+  });
+
+  it('settles onto its wheels from a nose-up attitude, and then holds still', () => {
+    const aircraft = loadTaildragger();
+    const restPitch = restingPitchRad(aircraft);
+    // Three degrees steeper than its own rest attitude and 2 cm high: the tail
+    // wheel comes down first and the mains follow, which is a taildragger's own
+    // arrival on the strip rather than a hand-placed pose.
+    const start = noseUpAbove(aircraft, restPitch + (3 * Math.PI) / 180, 0.02);
+
+    let state = start;
+    let lowest = Number.POSITIVE_INFINITY;
+    for (let tick = 0; tick < 3 * STEPS_PER_SECOND; tick += 1) {
+      state = step(aircraft, state, controls(), STILL_AIR, NO_BRAKES);
+      lowest = Math.min(lowest, lowestClearance(aircraft, state));
+    }
+
+    // It never goes through the plane on the way down (measured: 0.000 m, no
+    // penetration at any step)...
+    expect(lowest).toBeGreaterThan(-PENETRATION_TOLERANCE_M);
+    // ...and it comes to rest on all three, at its own attitude, with the weight
+    // carried by the wheels: measured 0.1919 m of CG height at 4.4112 deg, the two
+    // numbers `restHeight` and `restingPitchRad` derive, to thirteen digits.
+    const heights = clearances(aircraft, state);
+    for (const id of wheelIds(aircraft)) {
+      expect(Math.abs(heights[id]), `wheel ${id}`).toBeLessThan(1e-4);
+    }
+    expect(state.position.z).toBeCloseTo(-restHeight(aircraft), 3);
+    expect(magnitude(state.velocity)).toBeLessThan(0.01);
+    expect(Math.abs(rotationAngle(state.attitude) - restPitch)).toBeLessThan(0.01);
+    const contact = contactStep(aircraft, state);
+    const total = contact.loads.mainLeft + contact.loads.mainRight + contact.loads.tail;
+    expect(total).toBeCloseTo(weight(aircraft), 4);
+  });
+
+  it('reports the wheels it does not have as not-a-number and carries no load on them', () => {
+    const aircraft = loadTaildragger();
+    const heights = clearances(aircraft, restingState(aircraft));
+    // `nose` is the tricycle's third wheel. This airframe has none, so the answer
+    // to "how high is it" is not a number rather than a plausible one.
+    expect(Number.isNaN(heights.nose)).toBe(true);
+    const offsets = contactOffsets(aircraft);
+    expect(Number.isNaN(offsets.nose.x)).toBe(true);
+    expect(offsets.tail.x).toBeCloseTo(-0.68, 12);
+    expect(contactStep(aircraft, restingState(aircraft)).loads.nose).toBe(0);
+    // And the tricycle's own answer is unchanged: it has no tail wheel.
+    const tricycle = load();
+    expect(Number.isNaN(clearances(tricycle, rollingState(tricycle)).tail)).toBe(true);
   });
 });

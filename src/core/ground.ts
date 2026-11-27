@@ -2,11 +2,20 @@
  * Ground contact: an infinite flat plane and three rigid wheels.
  *
  * The owner chose the minimal honest ground model (T6c): one infinite flat plane,
- * three rigid wheels with rolling friction, brakes on the mains and a nose wheel
- * steered by the rudder. No suspension, no tyre compliance, no damage and no
+ * three rigid wheels with rolling friction, brakes on the mains and the third
+ * wheel steered by the rudder. No suspension, no tyre compliance, no damage and no
  * tipping model. Without it the takeoff run, the rollout and the landing cannot
  * be measured at all, which is why §7.8 of the calibration document has been
  * waiting.
+ *
+ * **One model, two layouts.** Which wheel is third, which side of the CG each axle
+ * sits on and how big each tyre is are data: `gearStations` in `aircraft.ts` turns
+ * the airframe's declared layout — a tricycle's nose wheel ahead of the CG and
+ * mains behind it, or a taildragger's mains ahead and a small tail wheel behind —
+ * into three signed stations, and everything here reads those. So a taildragger's
+ * rear wheel steers and its mains brake without this file naming a layout: the
+ * steerable wheel is the one its station says steers, and the brake's torque is
+ * divided by that wheel's own radius.
  *
  * Frames (see `units.ts`): the world frame is NED, so the ground is the plane
  * `z = 0`, altitude is `-z`, and "height above the plane" below is `-z` of the
@@ -47,9 +56,10 @@
  *   orthogonality: the other axis is perpendicular to the one that was kept.
  *   The whole longitudinal demand —
  *   rolling resistance plus the brake's `torque / radius` — is bounded by the one
- *   `mu * N` cap of that step rather than by two caps added together. The nose
- *   wheel steers, so its basis rotates by the steer angle and its lateral grip
- *   becomes the yaw moment a pilot feels as nosewheel authority.
+ *   `mu * N` cap of that step rather than by two caps added together. The
+ *   steering wheel — the nose wheel on a tricycle, the tail wheel on a taildragger
+ *   — steers, so its basis rotates by the steer angle and its lateral grip
+ *   becomes the yaw moment a pilot feels as steering authority.
  *
  * Three co-planar contacts couple pitch and roll — load one wheel and the other
  * two change — so the impulses are swept a fixed number of times (Gauss-Seidel)
@@ -93,7 +103,17 @@
  * anything that breaks. If a bad input flips the airframe, it flips.
  */
 
-import { inertiaTensor, weight, wheelbase, type Aircraft } from './aircraft';
+import {
+  gearStations,
+  inertiaTensor,
+  steeringSign,
+  weight,
+  wheelbase,
+  type Aircraft,
+  type WheelId,
+} from './aircraft';
+
+export type { WheelId };
 import {
   FORWARD,
   RIGHT,
@@ -114,27 +134,33 @@ import { solveInertia } from './rigid-body';
 /** The ground: the plane `z = 0` in NED. Height above it is `-z`. */
 export const GROUND_PLANE_Z = 0;
 
-/** The three wheels, in the fixed order the solver visits them. */
-export type WheelId = 'mainLeft' | 'mainRight' | 'nose';
-
-/** Fixed order, so a step is reproducible down to the order of its arithmetic. */
+/**
+ * The three wheels the viewer and the terminal demo iterate: a tricycle's.
+ *
+ * The airframe's own list is `wheelIds(aircraft)` in `aircraft.ts`, and that is
+ * what the contact solver and every layout-aware caller uses — a taildragger's
+ * third wheel is a `tail`, not a `nose`, and its stations are derived from the
+ * layout, not from this constant. What survives here is the HUD's own list while
+ * it is still wired to the Ranger (odd/tasks/pa18-super-cub.md, T5).
+ */
 export const WHEEL_IDS: readonly WheelId[] = ['mainLeft', 'mainRight', 'nose'];
 
-/** Which wheels carry a brake. A tricycle brakes on the mains. */
-const BRAKED: readonly WheelId[] = ['mainLeft', 'mainRight'];
-
-/** Normal load at each wheel, newtons. Never negative: a wheel cannot pull. */
-export interface WheelLoads {
-  readonly mainLeft: number;
-  readonly mainRight: number;
-  readonly nose: number;
-}
+/**
+ * Normal load at each wheel, newtons. Never negative: a wheel cannot pull.
+ *
+ * The record always carries every `WheelId`, so a caller may index it by any of
+ * them; the third wheel an airframe does not have — `nose` on a taildragger,
+ * `tail` on a tricycle — carries exactly zero, because a wheel that is not there
+ * holds up nothing.
+ */
+export type WheelLoads = Readonly<Record<WheelId, number>>;
 
 /** No load anywhere: the answer while airborne, frozen because it is shared. */
 export const NO_LOADS: WheelLoads = Object.freeze({
   mainLeft: 0,
   mainRight: 0,
   nose: 0,
+  tail: 0,
 });
 
 /** What the contact solver needs to know about how the airframe is moving. */
@@ -147,7 +173,7 @@ export interface GroundMotion {
 
 /** The ground's own two inputs, which are not on the pilot's stick. */
 export interface GroundInputs {
-  /** Rudder pedal, -1..+1. The nose wheel steers with it. */
+  /** Rudder pedal, -1..+1. The airframe's steering wheel — `steerAngle` says which. */
   readonly rudder: number;
   /** Wheel brake, 0 = rolling free, 1 = full pedal. The mains only. */
   readonly brakes: number;
@@ -291,13 +317,45 @@ function clamp(value: number, low: number, high: number): number {
 }
 
 /**
- * CG height above the plane with all three wheels resting on it: the axle drop
- * plus one tyre radius. The one definition of how far the gear hangs below the
- * CG — the contact points and the gear's reach are both derived from it — so
- * levelling the gear is a data change and not three numbers to keep in step.
+ * The pitch the airframe rests at, radians, nose-up positive.
+ *
+ * Two rigid wheels of different radius cannot lie on one plane at zero pitch: the
+ * main contact hangs `axleDrop + wheelRadius` below the CG and the third wheel's
+ * `axleDrop + tailWheelRadius`, so the airframe has to rotate until both reach the
+ * plane. Solving `h + x sin(t) - z cos(t) = 0` for the two stations gives
+ *
+ *   `tan(t) = (z_main - z_third) / (x_main - x_third)`
+ *
+ * with the *signed* arms `gearStations` hands out — 0.0594 / 0.77 = 4.41 deg
+ * nose-up on the PA-18, and exactly zero on a tricycle, whose two tyres are one
+ * radius and whose arms are equal and opposite. Nothing here is typed for a
+ * layout: the same expression gives a level tricycle and a nose-up taildragger
+ * from the stations alone.
+ */
+export function restingPitchRad(aircraft: Aircraft): number {
+  const [main, , third] = gearStations(aircraft);
+  const mainDrop = main.axleDrop + main.tyreRadius;
+  const thirdDrop = third.axleDrop + third.tyreRadius;
+  // `atan`, not `atan2`: the ratio already carries both signs, and a tricycle's
+  // arm difference is negative (the third wheel is *ahead* of the mains), which
+  // `atan2` would answer with pi — an upside-down airframe instead of a level one.
+  return Math.atan((mainDrop - thirdDrop) / (main.armX - third.armX));
+}
+
+/**
+ * CG height above the plane with all three wheels resting on it.
+ *
+ * The main contact point, projected by the resting pitch: at rest the airframe is
+ * `restingPitchRad` nose-up, so the contact that hangs lowest at zero pitch comes
+ * up by `-armX sin(t)`. On a tricycle the pitch is exactly zero and this is the
+ * axle drop plus one tyre radius, unchanged; on a taildragger it is 0.1919 m
+ * rather than the 0.1994 m of a level airframe, because sitting nose-up lifts the
+ * CG. Derived from the same stations as the pitch, so the two cannot drift apart.
  */
 export function restHeight(aircraft: Aircraft): number {
-  return aircraft.gear.axleHeightBelowCg + aircraft.gear.wheelRadius;
+  const [main] = gearStations(aircraft);
+  const pitch = restingPitchRad(aircraft);
+  return -main.armX * Math.sin(pitch) + (main.axleDrop + main.tyreRadius) * Math.cos(pitch);
 }
 
 /**
@@ -311,22 +369,42 @@ function pointClearance(position: Vec3, attitude: Quat, offset: Vec3): number {
 }
 
 /**
- * The three contact points in body axes: the axle plus one radius straight down.
+ * A wheel this airframe does not have. `NaN`, not a station: a point that is not
+ * a point cannot be mistaken for the CG, for the other layout's wheel or for a
+ * plausible arm, and nothing in the solver ever iterates it.
+ */
+const NO_SUCH_WHEEL: Vec3 = vec3(Number.NaN, Number.NaN, Number.NaN);
+
+/**
+ * The three contact points in body axes: the signed station, one radius straight
+ * down from its axle.
  *
  * Because the wheels are rigid, a contact point does not move relative to the
  * airframe — no suspension travel, no tyre deflection, no tilt with the body. That
- * is the whole geometry the model needs: three fixed points, and the plane.
+ * is the whole geometry the model needs: three fixed points, and the plane. The
+ * points come from `gearStations`, so a taildragger's mains are ahead of the CG
+ * and its tail wheel is behind it without a sign appearing here.
+ *
+ * The record is keyed by every `WheelId` so a caller may index it by any of them;
+ * the third wheel this airframe does not have is `NaN`.
  */
 export function contactOffsets(
   aircraft: Aircraft,
 ): Readonly<Record<WheelId, Vec3>> {
-  const gear = aircraft.gear;
-  const below = restHeight(aircraft);
-  return {
-    mainLeft: vec3(-gear.mainWheelArmBehindCg, -gear.halfTrack, below),
-    mainRight: vec3(-gear.mainWheelArmBehindCg, gear.halfTrack, below),
-    nose: vec3(gear.noseWheelArmAheadOfCg, 0, below),
+  const offsets: Record<WheelId, Vec3> = {
+    mainLeft: NO_SUCH_WHEEL,
+    mainRight: NO_SUCH_WHEEL,
+    nose: NO_SUCH_WHEEL,
+    tail: NO_SUCH_WHEEL,
   };
+  for (const station of gearStations(aircraft)) {
+    offsets[station.id] = vec3(
+      station.armX,
+      station.armY,
+      station.axleDrop + station.tyreRadius,
+    );
+  }
+  return offsets;
 }
 
 /**
@@ -339,39 +417,85 @@ export function clearances(
   motion: GroundMotion,
 ): Record<WheelId, number> {
   const offsets = contactOffsets(aircraft);
-  const heights = {} as Record<WheelId, number>;
-  for (const id of WHEEL_IDS) {
-    heights[id] = pointClearance(motion.position, motion.attitude, offsets[id]);
+  const heights: Record<WheelId, number> = {
+    mainLeft: Number.NaN,
+    mainRight: Number.NaN,
+    nose: Number.NaN,
+    tail: Number.NaN,
+  };
+  for (const station of gearStations(aircraft)) {
+    heights[station.id] = pointClearance(
+      motion.position,
+      motion.attitude,
+      offsets[station.id],
+    );
   }
   return heights;
 }
 
 /**
- * Nose-wheel steer angle in radians, positive to the right. The pedal is held
- * inside +-1 the same way `forces.ts` holds the stick, and the linkage's stop is
- * the airframe's own limit rather than a number the caller can exceed.
+ * The steering wheel's own angle in radians: which wheel, and which way round it
+ * turns, follow the layout.
+ *
+ * The pedal is held inside +-1 the same way `forces.ts` holds the stick, and the
+ * linkage's stop is the airframe's own limit rather than a number the caller can
+ * exceed. Which wheel the pedal is on is the airframe's third station — the nose
+ * wheel ahead of the CG on a tricycle, the tail wheel behind it on a taildragger —
+ * and `steeringSign` carries the one consequence: a wheel turned right ahead of
+ * the CG takes the nose right, and the same wheel turned right behind the CG takes
+ * the tail right and the nose left. So the sign is negative on a taildragger and a
+ * right pedal still yaws the nose right, which is what `tests/unit/ground.test.ts`
+ * measures on both layouts.
  */
 export function steerAngle(aircraft: Aircraft, rudder: number): number {
-  return clamp(rudder, -1, 1) * aircraft.gear.steeringLimitRad;
+  return clamp(rudder, -1, 1) * aircraft.gear.steeringLimitRad * steeringSign(aircraft);
 }
 
 /**
- * Static load split from the wheel arms alone.
+ * Static load split from the wheel stations alone.
  *
- * The CG is the fulcrum on the wheelbase, so the nose carries
- * `mainArm / wheelbase` of the weight and the two mains the rest, half each:
- * 0.094 / 0.550 = 17.1 % on the nose, 41.5 % on each main. That is the Cessna
- * 152's own split, and the reason a tricycle gear exists — the nose wheel is
- * deliberately the light one, so it can steer without carrying the aeroplane.
+ * The CG is a fulcrum: with the two mains carrying `2m` and the third wheel `t`,
+ * `2m + t = W`, and the normal forces are vertical, so each one's moment about the
+ * CG's pitch axis is its **horizontal** distance from the CG times its load:
+ *
+ *   `2m d_main + t d_third = 0`, `d_i = armX_i cos(t) + (axleDrop + tyreRadius_i) sin(t)`
+ *
+ * with `t` the resting pitch from `restingPitchRad` — the airframe rests on a
+ * plane, so its contacts are rotated by that much. Substituting `2m = W - t` gives
+ * `t = W d_main / (d_main - d_third)`: the arm on the far side divided by the
+ * horizontal wheelbase, one expression for both layouts because both arms are
+ * signed.
+ *
+ * On a tricycle the pitch is exactly zero, so `d` *is* `armX` and nothing about
+ * the Ranger moves: -0.023 / (-0.023 - 0.12) = 16.1 % on the nose and 42.0 % on
+ * each main, the light steering wheel a tricycle is built around. On the PA-18 the
+ * arms alone give 0.09 / 0.77 = 11.7 % on the tail wheel, and its 4.41 deg of
+ * nose-up rest attitude moves the horizontal arms to 0.10507 m and -0.66722 m, so
+ * the resting split is 13.6 % on the tail and 43.2 % on each main. The difference
+ * is the pitch, not a second model: both numbers come from the same stations, and
+ * the arm ratio is the level-attitude answer.
  *
  * An analytic answer, used to check the solver's; the loads a step reports come
  * from the impulses, not from this.
  */
 export function staticWheelLoads(aircraft: Aircraft): WheelLoads {
+  const [main, , third] = gearStations(aircraft);
+  const pitch = restingPitchRad(aircraft);
+  const sin = Math.sin(pitch);
+  const cos = Math.cos(pitch);
+  const mainArm = main.armX * cos + (main.axleDrop + main.tyreRadius) * sin;
+  const thirdArm = third.armX * cos + (third.axleDrop + third.tyreRadius) * sin;
   const total = weight(aircraft);
-  const nose = (total * aircraft.gear.mainWheelArmBehindCg) / wheelbase(aircraft);
-  const main = (total - nose) / 2;
-  return { mainLeft: main, mainRight: main, nose };
+  const thirdLoad = (total * mainArm) / (mainArm - thirdArm);
+  const eachMain = (total - thirdLoad) / 2;
+  const loads: Record<WheelId, number> = {
+    mainLeft: eachMain,
+    mainRight: eachMain,
+    nose: 0,
+    tail: 0,
+  };
+  loads[third.id] = thirdLoad;
+  return loads;
 }
 
 /** The part of `direction` the plane leaves: zero when the axis *is* the normal. */
@@ -436,8 +560,8 @@ interface TyreAxes {
  * 1.4 % across the tyre.
  *
  * The handedness is the one that keeps the existing sign conventions: at zero
- * attitude `forward x normal` is exactly the body's RIGHT, and for the nose wheel
- * exactly the steered lateral, so a positive pedal still yaws the nose right — the
+ * attitude `forward x normal` is exactly the body's RIGHT, and for the steering
+ * wheel exactly the steered lateral, so a right pedal still yaws the nose right — the
  * same direction `stabilityDerivatives(aircraft).rudderYawPerRad > 0` pins for the
  * rudder itself.
  *
@@ -447,7 +571,7 @@ interface TyreAxes {
  * other one lies in the plane and does not degenerate: the kept axis meets the
  * derived one at exactly a right angle. Scanned over every pitch-and-bank cell
  * from -100 to +100 degrees at 5 and 10 degree steps, for the mains and for the
- * steered nose wheel, 4244 bases including 128 that take the fallback and every
+ * steered third wheel, 4244 bases including 128 that take the fallback and every
  * 90/90 pose: no basis is further than 2.2e-16 from perpendicular. What the
  * fallback does cost is this: the kept axis runs along the **normal**, so that
  * tyre's friction has a component along it, bounded by `mu * N` like any other
@@ -502,17 +626,17 @@ function response(
  * repository, and it must not pay for the ground it is not touching.
  */
 function gearReach(aircraft: Aircraft): number {
-  const gear = aircraft.gear;
-  const below = restHeight(aircraft);
-  const main = Math.sqrt(
-    gear.mainWheelArmBehindCg * gear.mainWheelArmBehindCg +
-      gear.halfTrack * gear.halfTrack +
-      below * below,
-  );
-  const nose = Math.sqrt(
-    gear.noseWheelArmAheadOfCg * gear.noseWheelArmAheadOfCg + below * below,
-  );
-  return Math.max(main, nose);
+  let reach = 0;
+  for (const station of gearStations(aircraft)) {
+    const below = station.axleDrop + station.tyreRadius;
+    reach = Math.max(
+      reach,
+      Math.sqrt(
+        station.armX * station.armX + station.armY * station.armY + below * below,
+      ),
+    );
+  }
+  return reach;
 }
 
 /**
@@ -556,8 +680,9 @@ export function resolveGround(
   // contact-point rates, and the result is rotated back out at the end.
   const up = rotateWorldToBody(motion.attitude, UP);
   // A wheel rolls along its own heading and refuses to slide across it. The mains
-  // point straight ahead; the nose wheel points where the pedal put it, which is
-  // the whole of the steering model. `tyreAxes` builds both directions as one
+  // point straight ahead; the steering wheel — whichever station the layout says
+  // the pedal is on — points where the pedal put it, which is the whole of the
+  // steering model. `tyreAxes` builds both directions as one
   // tangent basis for the plane this step's normal defines, so the tyre resists
   // slip along two perpendicular lines that a tyre can actually act along.
   const steeredHeading = vec3(Math.cos(steer), Math.sin(steer), 0);
@@ -569,7 +694,8 @@ export function resolveGround(
   const wheels: WheelContact[] = [];
   const tensor = inertiaTensor(aircraft);
   const inverseMass = 1 / aircraft.mass.allUpMass;
-  for (const id of WHEEL_IDS) {
+  for (const station of gearStations(aircraft)) {
+    const id = station.id;
     const offset = offsets[id];
     const height = pointClearance(motion.position, motion.attitude, offset);
     if (height < -CONTACT_ENVELOPE_M) {
@@ -585,10 +711,12 @@ export function resolveGround(
     if (height + dt * dot(point, up) > 0) {
       continue;
     }
+    // A wheel rolls along its own heading: the steered one where the layout put
+    // the pedal, straight ahead for the two mains.
     const axes = tyreAxes(
       up,
-      id === 'nose' ? steeredHeading : FORWARD,
-      id === 'nose' ? steeredLateral : RIGHT,
+      station.steers ? steeredHeading : FORWARD,
+      station.steers ? steeredLateral : RIGHT,
     );
     wheels.push({
       id,
@@ -597,7 +725,7 @@ export function resolveGround(
       normal: response(tensor, inverseMass, offset, up),
       heading: response(tensor, inverseMass, offset, axes.forward),
       lateral: response(tensor, inverseMass, offset, axes.lateral),
-      brakeForce: BRAKED.includes(id) ? gear.brakeTorquePerWheelNm / gear.wheelRadius : 0,
+      brakeForce: station.braked ? gear.brakeTorquePerWheelNm / station.tyreRadius : 0,
       normalImpulse: 0,
       forwardImpulse: 0,
       lateralImpulse: 0,
@@ -662,8 +790,8 @@ export function resolveGround(
       wheel.forwardImpulse = forward;
 
       // Lateral: the tyre's own cap, and nothing else. A rolling tyre refuses to
-      // slide sideways; the nose wheel's sideways is rotated by the pedal, which
-      // is where nosewheel authority comes from.
+      // slide sideways; the steering wheel's sideways is rotated by the pedal,
+      // which is where steering authority comes from.
       const sliding = add(velocity, cross(rates, wheel.offset));
       const sidewaysSlip = dot(sliding, wheel.lateral.direction);
       const lateralCap = gear.tyreFrictionCoefficient * wheel.normalImpulse;
@@ -699,7 +827,7 @@ export function resolveGround(
   // and what a resting step reports is exactly the zero an untouched trajectory
   // has. The comment on `REST_SPEED_M` is where the size of it and the nine
   // nanometres of height residue it exists to absorb are written down.
-  if (wheels.length === WHEEL_IDS.length) {
+  if (wheels.length === gearStations(aircraft).length) {
     let resting = true;
     for (const wheel of wheels) {
       const point = add(velocity, cross(rates, wheel.offset));
@@ -714,24 +842,15 @@ export function resolveGround(
     }
   }
 
-  let mainLeft = 0;
-  let mainRight = 0;
-  let nose = 0;
+  const loads: Record<WheelId, number> = { mainLeft: 0, mainRight: 0, nose: 0, tail: 0 };
   for (const wheel of wheels) {
-    const load = wheel.normalImpulse / dt;
-    if (wheel.id === 'mainLeft') {
-      mainLeft = load;
-    } else if (wheel.id === 'mainRight') {
-      mainRight = load;
-    } else {
-      nose = load;
-    }
+    loads[wheel.id] = wheel.normalImpulse / dt;
   }
 
   return {
     velocity: rotateBodyToWorld(motion.attitude, velocity),
     rates,
-    loads: { mainLeft, mainRight, nose },
+    loads,
     inContact: true,
   };
 }
