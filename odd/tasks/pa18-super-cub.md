@@ -1173,3 +1173,140 @@ box is no longer the fin's height now that its base follows the spine.
 
 Verification, all green: `npx tsc --noEmit` exit 0; `npx vitest run` **626 passed | 3 skipped (629)**
 across 33 files, exit 0; `npm run sign-off` **17 passed**, exit 0, its 8 rows unchanged.
+
+**L12** (S5's instrument: the drawing became a measurement; no shape changed).
+
+The owner's words, verbatim:
+
+> "Ya te agregué el plano, se llama piper pa 18 super cub, es un JPG. Haz lo que dijiste que sería lo
+> mejor"
+
+and the file: **`Reference/piper_pa_18_super_cub.jpg`**, 977 × 1237, greyscale line art — two mirrored
+side views and a top view with the wing planform and the stabiliser. It is **git-ignored and stays
+that way**.
+
+Every fidelity round before this one was judged by the owner's eye, because nothing in the repository
+could measure how close the drawn mesh is to the drawing: the render tests assert *our reading* of the
+numbers, so they can be green while the shape is wrong. This unit builds the **instrument, not the
+shape** — a reference contour in metres, a silhouette of the built mesh, and an error in millimetres per
+station — and nothing under `src/` changed. What it produces is a baseline: from here a reshape is
+measured instead of argued.
+
+**The four pieces.**
+
+| file | what it is |
+|---|---|
+| `tools/fit/pa18-reference.json` | the committed extraction: five curves in metres, the two views' own pixels-per-metre, and the provenance (source, threshold, exclusions, limits). Readable without the JPG — every number is already in metres |
+| `tools/fit/extract-reference.mjs` | the one-time extraction, kept so the JSON is reproducible. It needs `sharp`, installed into a throwaway `/tmp` directory (`PA18_SHARP_BASE`) and **never** added to this repository; it is `.mjs`, so `tsc` does not read it and the repo takes no dependency |
+| `tools/fit/silhouette.ts` | the built model, projected orthographically onto the side and top planes and rasterised into masks at one pixel per millimetre — Node only, no GPU, no dependency |
+| `tools/fit/compare.ts` | reference against silhouette: per-station error in millimetres, per-curve and overall RMS, the worst station, and the overlay PNG. `tools/fit/png.ts` writes the PNG with `zlib` and draws its labels with a 5 × 7 bitmap font |
+| `tests/fit.test.ts` | the baseline: today's error, pinned curve by curve to a tenth of a millimetre, in the test's own message |
+
+**The calibration, and the fact that the two views disagree.** Each view is scaled by **one** published
+figure, exactly as the prompt requires and as `L7` scaled the DWG — never by an average of the two.
+
+| view | pixels | dimension that fixes it | px/m |
+|---|---|---|---|
+| side (rows 0–259; the second copy at 305–567) | 678 | overall length, published 1.136 m (spinner apex → rudder trailing edge) | **596.83** |
+| top (rows 615–1236) | 953 | wingspan, published 1.700 m (tip to tip) | **560.59** |
+
+They **disagree by −6.07 %**, and both numbers are reported and none is averaged:
+* at the side view's 596.83 px/m the drawn airframe would span **1.5968 m**, not 1.700;
+* at the top view's 560.59 px/m its own length is **1.0988 m**, not 1.136 — so that view is drawn 3.3 %
+short *within itself*, and every longitudinal station taken from it carries that, in the JSON and here.
+
+The two side views are one drawing **mirrored about x = 467.5 px** with a vertical offset of 308.5 px,
+and over the fuselage's whole top line they agree to **0.73 px** — that agreement is what says the
+mirror is right, and it is asserted.
+
+**The extraction, and how the rest of the drawing is excluded.** The drawing is line art: the outline
+lines are 1–3 px thick and the things that would capture a read are solid blocks (the tyres, the
+registration number, the glazing) or other structures (the propeller, the gear, the stabiliser). So:
+
+- the **fuselage's top line** is the airframe's uppermost ink in the side view's columns between the
+  cowl and the fin's leading edge — the propeller, the spinner and the fin are outside that window, and
+  the number, the livery band and the window frames are inside the silhouette and never above it;
+- the **belly line** is tracked from a seed under the rear fuselage on the running median of the last
+  fifteen columns, accepting only thin runs within 3 px of it. The gear's strut **meets** the belly at
+  the wheel and both are continuous from there, so continuity alone cannot choose; the median can,
+  because the belly stays put while the strut diverges. The tyre, the step, the fittings and the tail
+  wheel are excluded by that window, and the read stops at 1.07 m rather than inventing the tailpost;
+- the **fin and rudder outline** is the same top-of-column read in the fin's window, taken from the
+  **second** side view because the first one's fin is **cropped by the image's top edge**, and mirrored
+  back through the axis and the offset above. Its top profile is the whole outline the drawing gives:
+  the leading edge's arc, the rounded top and the rudder's bowed trailing edge;
+- the **wing and tailplane planforms** are read row by row in the top view, the outermost ink of a row
+  being the outline, with every column within 34 px (wing) and 32 px (tailplane) of the centreline
+  refused because the hull's lines run the full length of that view. Inverting the half-span profile
+  gives the leading and trailing edge at each spanwise station; the rib, spar and hinge lines never
+  reach the outline, and the watermark is excluded by row.
+
+**What the extraction cannot capture, written down rather than smoothed over:** the fin's **bottom
+edge** (the stabiliser is drawn across it, so its base is hidden at every station); the first view's fin
+above the image's edge (hence the second view); **±1 px ≈ ±1.7 mm** per station, the read taking the
+outermost pixel of a 1–3 px line; and — the largest — the fact that **the drawing states no dimensions
+at all** and is a *different* PA-18 from the FMS airframe, so every curve is a proportion carried onto
+the published 1.700 m and 1.136 m and **no pixel of it is a published figure**. All of that is in the
+JSON's `limits` and `measuredFrom`, and the exclusions are in `exclusions`.
+
+**The silhouette is the mesh, not the dimensions.** `buildSilhouettes` builds the airframe the way the
+viewer builds it (`buildAirframe`), walks its world matrices, and fills each triangle into a mask in the
+**drawing's** frame (`x` aft of the spinner tip, `y` up from the thrust line, `z` out from the
+centreline). 4,332 triangles are rasterised; the masks measure a **1.699 m** span and a **1.135 m**
+length, which is the pixel grid of a 1.700 m span, not a shortage. Gear, wheels, the propeller and the
+external hardware are outside the silhouette because the drawing's belly line is above them, and the
+parts that are inside are listed in the report (`hull`, `wing`, `tailplane`, `fin`, `structure`).
+
+**Today's error, and the baseline is literally today's error.** 613 stations over seven curves:
+
+| curve | RMS (mm) | worst (mm) | where | what it is |
+|---|---|---|---|---|
+| side top line | 35.4 | **71.5** | 0.560 m | the drawing's wing-root fairing has blended into the spine; the model's wing still stands on the roof at 0.166 m above the thrust line |
+| side belly line | 32.8 | **52.4** | 0.064 m | the drawing's blunt cowl is already full depth 64 mm behind the spinner; the model's hull is still the spinner's base ring |
+| fin top line | 50.4 | **128.2** | 1.131 m | the drawing's rudder closes its top with one long bowed edge; the model's is the flat top of two plates |
+| wing leading edge | 27.0 | 76.9 | 0.846 m | the drawing's tip cap is one big ellipse; the model's is a cornered tip |
+| wing trailing edge | 18.5 | 44.9 | 0.850 m | the same tip |
+| tailplane leading edge | 80.8 | 91.9 | 0.000 m | the drawing's stabiliser sits 0.903–1.072 m aft of the nose with a 0.170 m root chord; the data puts a 0.142 m chord flush with the tailpost |
+| tailplane trailing edge | 34.7 | 63.4 | 0.000 m | the same |
+| **all stations** | **35.9** | **128.2** | 1.131 m | |
+
+Two stations of the tailplane's planform have **no model edge at all** — the drawing's stabiliser is
+0.457 m across and the data's 0.432 m — and they are counted as unmeasured, never as a pass.
+
+The four findings worth carrying into a reshape, none acted on here: the **wing's leading edge is 25 mm
+aft** of the drawing's and its chord 0.2471 m against the drawing's 0.2587 m; the drawing's **fin is
+shorter than the model's** — its top peaks 0.235 m above the thrust line where the model's reaches
+0.279 m, and its own height above its own spine is 0.150 m against the data's declared 0.2212 m; the
+drawing's **stabiliser is 0.457 m across with a 0.170 m root chord**, 28 mm of chord and ~90 mm of
+station away from the data; and the **cabin's rear edge is a vertical step** at 0.607 m where the
+drawing's roof runs into the spine as a curve. Every one of those is a proportion of *another* Cub, so
+the instrument says where the mesh and the drawing differ — the owner's eye still decides which is
+right.
+
+**The overlay is the picture this tool exists for.** `comparePa18({ overlayPath })` writes one PNG with
+both views on **calibrated axes at one scale (600 px/m)**, the drawing in blue and the mesh in red,
+gridded and labelled every 0.1 m, with the numbers above the top panel. The test writes it into a fresh
+temp directory and reports the path; `PA18_FIT_OUT=<path> npx vitest run tests/fit.test.ts` puts it
+where a human will look. The extraction was accepted by **looking at its own working overlay**:
+`tools/fit/extract-reference.mjs` draws the five curves back over the JPG at the drawing's own pixel
+scale (`/tmp/pa18-fit-side.png`, `/tmp/pa18-fit-top.png`) and each one sits on the line it was read
+from.
+
+**The guards.** `tests/fit.test.ts`, five tests: the calibration (both px/m, both published dimensions,
+the −6.07 % disagreement, the 1.0988 m in-view length, the 0.73 px mirror agreement, and that the
+source is not in git and the curves are *not* the FMS airframe's); the extraction (station counts 171 /
+190 / 48 / 81 / 23, the planform reaching the tip, and the exclusions and limits saying what they must);
+that the silhouette is the mesh (1.699 m span, 1.135 m length, 4,332 triangles, gear and propeller
+outside); the pinned error table above; and the overlay (PNG signature, its IHDR equal to the reported
+size, 600 px/m, both panels). The RED was observed before the tooling existed — `npx vitest run
+tests/fit.test.ts` → **`Cannot find module '../tools/fit/compare' … Does the file exist?`, no tests** —
+and green after it with the observed values pinned in place of the placeholders: **5 passed**. Two
+harness errors were corrected on the way to green and are named as such: the first version listed one
+entry per *vertex* where the rasteriser expected one per *triangle* (nothing filled at all), and the
+first planform read had the leading and trailing edge inverted, because rows in that view run toward
+the nose.
+
+Verification, all green: `npx tsc --noEmit` exit 0; `npx vitest run` **631 passed | 3 skipped (634)**
+across 34 files, exit 0; `npm run sign-off` **17 passed**, exit 0, its 8 rows unchanged. Nothing under
+`src/`, no data file and no `package.json` entry changed: the tool is `tools/fit/` and its baseline is
+`tests/fit.test.ts`.
