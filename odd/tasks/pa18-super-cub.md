@@ -1715,3 +1715,192 @@ mains are on −0.120 m. The RED was observed **against the base commit**: those
 `git archive 86bd686` tree → **11 failed | 280 passed | 3 skipped (294)**, failing on the absent field, the
 4.411223° stance, the 0.105070 m horizontal arm, the 0.140 m tail contact, the demo's 4.4° assumption and the
 `NaN` stations. Green after it, on the four focused files: **277 passed | 3 skipped (280)**.
+
+**L16** (T4's breadth: the hull's plan view is traced, and every fuselage section is measured; the commits are the parent's, so the row stays at `—`).
+
+**The defect, and why every refit since `L12` could not see it.** The fidelity rounds were measured
+against the owner's three-view with seven error curves over five traced ones — the side view's top line,
+its belly line, the fin's outline and two planforms, each read along its own edges — and every one of them
+lies **in the side plane or along it**. The hull's *breadth* was never among them, so it could keep matching the drawing to 15.8 mm while
+the aircraft still read wrong beside it, exactly as the parent diagnosed: a side silhouette cannot see
+width. What the width actually was:
+
+- one scalar — 118 plan-view units, **0.1339 m**, from a single cota in the DWG (`L7`);
+- times `CUB_FUSELAGE_STATIONS`, whose section proportions are the **Cessna 150's** (`FUSELAGE_STATIONS`,
+  read off the AeroBrat plan's formers F1–F10).
+
+So the cowl's widening, the cabin's breadth and the tail's taper were a trainer's, scaled. Measured
+against the three-view's own plan outline, the mesh that flew until this entry reads **18.3 mm RMS**, and
+**17.4 mm of it behind the cowl** (worst 27.8 mm at 0.753 m): the hull keeps its cabin's full 0.0665 m a
+side where the drawing has already tapered to 0.041 m at the cabin's rear and 0.009 at the tailpost, so
+the whole aft body is 19–28 mm too wide a side from 0.55 m aft — and 6.7 mm too wide at the windshield's
+shoulder, which the drawing narrows to 0.060.
+
+**The trace: the drawing's widest clean central body line, and the sentence that says so.**
+`tools/fit/pa18-reference.json` gains a sixth curve, `fuselagePlanWidth`: 176 stations from 0.0357 m aft
+of the nose to 1.0043 m, in metres of half width. Reading it is not the job reading a planform is,
+because the top view draws the hull **through** the aircraft — and that is the assumption this entry
+commits to in the JSON's own `hullRead`:
+
+| what the row carries | why one rule cannot read it |
+|---|---|
+| the wing's and the stabiliser's ribs | they are longitudinal lines at a fixed spanwise station — ±35 px in the tail, 0.0625 m half width — so an "outermost ink" read follows a rib, not a hull |
+| the cabin's lining, 27 px from the axis | inside the hull where the cabin is widest |
+| the cowl's cheeks, 21 px | inside the hull at the nose |
+| the spars, the hinges, the wing's and the windshield's leading edges | **chordwise** lines: they appear as one long ink run in a row, and the 3 px thickness filter drops the row rather than inventing a station there |
+
+So the read is: the outermost thin ink within 48 px of the view's axis, **seeded** on the value the rows
+agree on — the cabin, **39.5 px over 141 consecutive rows**, the one section whose interior lines are all
+unambiguously inboard of it — and **tracked** from there aft and forward on the running median of the last
+seven rows within 10 px, both sides averaged so a half-pixel axis error cancels. Three noise rules, each
+stated: a row must agree with a neighbour within 3 px (a JPEG speck is not a line), a row is replaced by
+its three-row median, and a row that departs from **both** of its far neighbourhoods (8–14 rows, 14–25 mm)
+by more than 2.5 px while those agree with each other is a crossing fitting and is dropped. And the read
+**stops at its own minimum**: at 1.0043 m the drawing's hull closes on its centreline, and everything aft
+of that is the fin, the rudder's horn and the tail light, which the track follows as readily.
+
+What comes out is the drawing's outline, steps and all: the cowl **0.0660 m** a side, the windshield's
+shoulder **0.0571–0.0598**, the cabin's box **0.0696** — 0.139 m across, its widest — a **+0.0107 m step**
+where the box begins at the wing's trailing edge (0.0589 → 0.0696 m), a **−0.0054 m** one where the cowl's
+rear ends at 0.145 m, and the taper to **0.0238 m at 0.8 L** and **0.0071 at the read's stop**. The
+section table carries the widths at its own stations on the published length: 0.0419 m at the cabin's
+rear (0.625 L), 0.0101 at 0.9 L and 0.0086 at the tailpost, where the drawing has closed. Nothing is smoothed into a
+curve by hand; the station table below is those values at a 10 mm pitch, and the panel between two of its
+rows is within 1.5 mm of the trace everywhere.
+
+**The sections, and what each one is now fitted to.** `FuselageStation` splits into two families, because
+an airframe whose sections nobody has drawn and an airframe whose box *has* been traced cannot share one:
+
+| family | what it declares | who |
+|---|---|---|
+| `FractionalFuselageStation` | half width over the fuselage's half width, top and bottom over its half height — one width, one height, the section's proportions station by station | the Ranger, unchanged to the last vertex; and the Cub's three **spinner rings**, because the drawing draws the spinner as a solid block and its cone is a declared shape |
+| `MeasuredFuselageStation` | `halfWidthToLength`, `topToLength`, `bottomToLength`: the box itself, each over the **published length** | the Cub, from the cowl's face to the tailpost |
+
+One dimension scales all three axes, so a published length edited in a data file still moves the whole
+measured hull with it, and the two corner radii stay shares of the section's own half width — that is the
+section's *character* and not a measurement of it: a **round cowl** (0.98–1.0, so the engine sits inside
+it), **slab sides** under the cabin (0.34/0.46) and a **cone that gets rounder aft** (0.34+0.56 s^1.1 over
+0.48+0.44 s^1.1), which `L7`/`L10` read off the two drawings and this entry keeps exactly.
+
+Where each column comes from:
+
+| column | source | what is *not* it |
+|---|---|---|
+| `halfWidthToLength` | the new plan trace, **carried onto the published length** (the top view draws the aircraft 1.0988 m long, so its stations are 3.3 % short — the same correction the stabiliser's trailing edge takes, `L14`) | a scalar width; the data's 0.1339 m is now the *unit of the spinner's rings* and nothing else |
+| `topToLength` | the traced `sideTopLine` from the cowl to the windshield's base, and from the cabin's rear ramp aft | under the cabin the wing is that view's top line (its upper surface, 0.128–0.142 m), so the hull's top through the greenhouse is the deck `L13` fitted (`CUB_CABIN_TOP`) — a declared shape, labelled as one |
+| `bottomToLength` | the traced `sideBellyLine` the whole length, clamped at the thrust line once the read reaches it | — |
+
+`cubAftStations()` keeps its method — twenty-four explicit samples between the cabin's rear and the
+tailpost, no smoothing, no normal pass, no second sweep over the vertices — and is now fed **the measured
+curves** instead of three formulas: the plan's taper, the belly's rise and the spine. The samples are the
+same twenty-four stations and the same explicit construction; what changed is that every number in them is
+the drawing's.
+
+**A new arbiter curve, so this cannot be argued about again.** `compare.ts` gains its sixth measurement
+and its first **across the span**: `fuselage half width`, the drawing's plan half width at 176 stations
+against the built model's plan silhouette at the same stations (`Mask.halfWidthAt`, new: the largest `|z|`
+of a covered pixel in a column). It carries a floor like the planforms, computed **exactly** rather than
+from a slope: the top view's station `x` is the aircraft's `x / carry`, so the width the drawing puts at
+`x / carry` is what a mesh on the published length should read at `x` — which also models the two steps,
+where a slope cannot. The overlay's plan panel draws both outlines, blue over red, so a cowl that is too
+narrow or a tail that tapers like another aircraft's is a picture as well as a table
+(`/tmp/pa18-fit-overlay-l16.png`, 1166 × 1350, 4,938 triangles rasterised).
+
+**Before and after, the same instrument on both.** "Before" is `aa658a9`'s mesh measured through this
+entry's own tooling (a `git archive` tree with `tools/fit` copied in):
+
+| curve | before: RMS / worst (mm) | after: RMS / worst (mm) |
+|---|---|---|
+| **fuselage half width** | **18.3 / −45.5 at 0.046** (the nose; 27.8 mm behind the cowl) | **6.8 / −45.5 at 0.046** |
+| — of which the drawing's carry | 3.0 | 3.0 |
+| — of which the mesh's shape | 16.4 | **6.2** |
+| — behind the cowl's face (171 stations) | 17.4 / 27.8 | **2.7 / 15.0** |
+| side top line | 9.7 / 25.1 (0.534) | 9.9 / 25.8 (0.534) |
+| side belly line | 2.1 / 10.8 (0.255) | **1.5 / 6.7** (0.124) |
+| fin top line | 1.0 / 3.4 (1.136) | 1.2 / −3.8 (1.035) |
+| wing leading edge | 27.0 / 76.9 | 27.0 / 76.9 |
+| wing trailing edge | 18.5 / 44.9 | 18.5 / 44.9 |
+| tailplane leading / trailing | 31.6 / 35.3 | 31.6 / 35.3 |
+| **all stations** | **16.4 over 790** | **14.3 over 790** |
+
+The top line's 0.1–0.7 mm and the fin's 0.2 mm are not a shape that got worse: the mask's one-millimetre
+grid is anchored on the **model's own bounding box**, whose top moved 0.9 mm when the fin's base line
+became the traced spine, so every station's reading shifts by up to a pixel. The belly halves because it
+is now the drawing's own line rather than `L10`'s formula through it.
+
+**What the width touched, and how each was re-seated.** The three parts the task named all read the
+fuselage's width, and none of them is on a scalar any more:
+
+| part | before | after |
+|---|---|---|
+| the **struts**' roots | z = ±0.066929, the data's half width for every station | **±0.069570**, the hull's own half width at each root's station: the brace is back on the skin it is bolted to (2.6 mm out a side). On the Ranger that station's share is exactly 1.0, so its roots are the same two points they have always been |
+| the **cabin greenhouse** | one width for the whole cabin, 0.98 × the hull's at its middle station: **0.065590 m** a side | the hull's own half width at its own front and rear stations, interpolated: **0.059310 at the windshield's base, 0.068178 at the middle, 0.041126 at the cabin's rear** — a greenhouse that follows the hull it sits on, instead of one that overhangs the windshield by 9 mm a side and hangs 11 mm out over the tapered rear. Declared as `cabin.widthFrom: 'deck' \| 'hull'`; the Ranger keeps `'deck'`, whose front and rear are the middle's number to the last bit |
+| the **wing's seat** | the cabin's crown, `roofY` 0.12779 | unchanged to 1e-7: the crown is the deck plus the greenhouse's height, and the deck at the cabin's middle did not move. The wing still peaks at the drawing's 0.1423 m |
+
+Everything else that reads a section follows it: the livery stripe's slab, the panel lines, the
+greenhouse's glazing (lofted over the same ring), the fin's base line and the deck. Two readers were left
+alone **on purpose** and are reported: the main gear legs' inboard ends (`fuselageWidth * 0.4`) and the
+exhaust (`* 0.3`) are external hardware hung off the airframe's centre, both well inside either hull, and
+moving them would have been a change nobody asked for.
+
+**The Ranger did not move a single vertex, and the differential is exact zeros.** An `aa658a9` tree and
+this working tree (with `node_modules` symlinked) each built the Ranger's assembled model, walked every
+world matrix and dumped every mesh's vertices and colours at 17 significant digits plus every number in
+`airframeDimensions`: **18,560 position lines, 8,232 colour lines, 30 mesh headers — 0 differing**, and
+the dimension dump differs only by the **three keys this entry adds** (`cabin.halfWidthFront`,
+`cabin.halfWidthRear`, both 0.0663558, and `profile.cabin.widthFrom` `deck`): 353 keys became 356, and no
+existing number changed.
+
+**Two findings, both measured, neither bent.**
+
+- **The nose is the plan curve's worst station, and it is a length, not a breadth.** Five stations read
+  −34.5 to −45.5 mm between 0.036 m and 0.052 m: the drawing's cowl is already 0.058–0.066 m a side
+  **36 mm behind the tip**, while the model's spinner is a 50 mm cone 0.017–0.031 m wide there. That is
+  `nose.spinnerLengthToPropRadius` (0.33 of the prop radius — `L13`'s declared shape), not the hull's
+  breadth, and it is reported rather than tuned with the width's ruler. Behind the cowl's face the curve
+  is 2.7 mm RMS; its 15.0 mm worst is the cabin's box step arriving 17 mm aft, which is the carry.
+- **F6 — the greenhouse's base is a line the hull does not follow.** `cabinDeckAt` interpolates a straight
+  deck from the cabin's front to its rear, and the hull's own crown under it dips: at 0.273 m aft of the
+  nose the greenhouse's floor is **16.77 mm above the hull's crown**, so a slit of that height runs under
+  the cabin's glazing between two surfaces that should meet. It is not a width effect (the Ranger's is
+  exactly 0.00 mm, because its deck *is* its hull's top) and it is not new — it has been there since the
+  deck became a line — but this entry is the first that can measure it. **Open.** The cure is a
+  declaration beside `base: 'skin'`: a `deckFrom: 'line' | 'skin'` whose `'skin'` makes the greenhouse's
+  floor `fuselageTopAt` station by station — which also lowers the greenhouse's height by 16.8 mm at the
+  cabin's middle and takes the windshield's rake with it, and that rake is pinned (`35.7°`). So it is a
+  shape decision for the owner's eye, not a number to bend in this unit.
+
+**The guards are tests, through the public interface** (`tests/fit.test.ts`, `tests/render/geometry.test.ts`):
+the new curve's provenance (`hullRead`: its window, centre, tolerance, the seed's 39.5 px over 141 rows,
+568 rows read, and the assumption's own sentences — *widest clean central body line*, *neither step is
+smoothed*, *NOT separable from the wing*); the exclusions naming the ribs and the limits naming the
+spanwise value and the centreline stop; the curve's 176 stations, its first and last, and its three
+plateaus with the steps between them (0.0660 / 0.0598 / 0.0696, the cabin's +0.0125 m step); **every row of
+the four measured tables against the JSON unit for unit** (the plan table carried, the two side tables not,
+and the cabin's two ends on the trace's own top line); the sections **being** that box — 0.0696 m a side at
+the wing's chord, 0.0660 at the cowl, 0.0605 at the windshield's base, 0.0520 at 0.5 L, 0.0490 at 0.55 L,
+0.0101 at 0.9 L, with their ratios that no single width times a share could give — and the Ranger's hull still
+exactly the data's half width at that station; the new error curve's own pins (6.8 mm RMS, 3.0 of it the
+carry, 6.2 the shape, 45.5 mm at 0.046, 171 stations behind the cowl at 2.7 mm); and the re-pinned table
+above. Six pins moved for reasons this entry caused and each says so in place: the side top line's 9.7 →
+9.9 (the mask's grid anchor), the belly's worst 10.8 → 6.7 at a different station (the belly is the
+drawing's line), the fin's 3.4 → −3.8 (it stands on the measured spine), the hood's 4 mm bound → 5 mm (the
+line is now a sampled measurement, 1.5 mm of chord error at a 10 mm pitch), the aft body's "drops at every
+sample" → "never rises, and falls 10.9 mm" (the drawing's spine has a three-pixel plateau), and the fin's
+drawn area ratio `toBeCloseTo(1, 4)` → `|ratio − 1| < 2e-4` (0.99990: the plate's base moved 1.1 mm with
+the spine). The RED was observed **against the base commit**: `tests/fit.test.ts` and
+`tests/render/geometry.test.ts` copied into an `aa658a9` tree (with this entry's `tools/fit` and JSON) →
+**3 failed | 78 passed (81)**, failing on `CUB_PLAN_HALF_WIDTH is not iterable`, on the Cub's cabin being
+the data's 0.066929 m instead of the measured 0.069569, and on the pinned top line. Green after it:
+**81 passed** across those two files, and the full suite below.
+
+Verification, all green: `npx tsc --noEmit` exit 0; `npx vitest run` **645 passed | 3 skipped (648)**
+across 34 files (646 → 648: the two new tests), exit 0; `npm run sign-off` **17 passed**, exit 0, its 8
+rows unchanged. Nothing under `src/core/`, `src/data/` or `src/app/` was touched, and no data field moved:
+the two numbers a later unit could argue with are `nose.spinnerLengthToPropRadius` (the 50 mm spinner the
+plan read now puts at 36 mm) and F6's deck.
+
+**What is still not drawn, and named.** The **deck under the greenhouse** (F6) and the **spinner's
+length** against the drawing's blunter cowl mouth are the two shapes this entry measured and did not
+change. The `fuselageWidth` the data file carries is now only the spinner's ring scale and the anchor the
+gear and exhaust are hung from; the hull's breadth is the trace's, at every station.

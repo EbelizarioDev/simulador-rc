@@ -21,6 +21,11 @@
  * - `wing leading edge`, `wing trailing edge`, `tailplane leading edge`, `tailplane trailing edge`
  *   — metres aft of the nose at a spanwise station, from the drawing's top view against the model's
  *   plan silhouette.
+ * - `fuselage half width` — **metres out from the centreline** at a station aft of the nose: the
+ *   drawing's plan-view outline against the model's plan silhouette. This is the one measurement the
+ *   side views cannot make and the reason a hull can match a side view to 16 mm and still read as the
+ *   wrong aircraft: every other curve here is a length in the side plane or a station in the plan
+ *   plane, and none of them is breadth.
  *
  * Every error is `model - reference`, so a positive number means the mesh sits **higher** (side
  * curves) or **further aft** (planform curves) than the drawing. An RMS is over the stations a
@@ -52,7 +57,13 @@ import {
   type Canvas,
   type Colour,
 } from './png';
-import { pa18Reference, type Pa18Reference, type PlanformStation, type SideStation } from './reference';
+import {
+  pa18Reference,
+  type Pa18Reference,
+  type PlanWidthStation,
+  type PlanformStation,
+  type SideStation,
+} from './reference';
 import {
   DEFAULT_PX_PER_METRE,
   SILHOUETTE_GROUPS,
@@ -242,6 +253,72 @@ function measurePlanform(
   // length: that carry is the floor, and the mesh is charged for it only in `rmsMm`.
   const carry = carryFactor();
   return curveError(name, 'z', stations, skipped, (station) => station.reference * (carry - 1) * 1000);
+}
+
+/**
+ * The hull's plan width: the reference's own stations, against the plan mask's half width there.
+ *
+ * The residual is `model - reference`, and its **floor** is the drawing's own scale error, measured
+ * rather than assumed: the top view is calibrated by the span and draws the aircraft 3.3 % short in
+ * length, so the trace's station `x` is the aircraft's `x / carry`. A mesh on the published length
+ * therefore reads the hull of `x * carry` at station `x`, which at the taper's own slope is
+ * `slope * x * (1 / carry - 1)` wider than the trace — that is the floor, and what is left after it
+ * is the shape.
+ */
+function measurePlanWidth(
+  name: string,
+  reference: readonly PlanWidthStation[],
+  read: (x: number) => number | null,
+): CurveError {
+  const stations: StationError[] = [];
+  let skipped = 0;
+  for (const point of reference) {
+    const model = read(point.x);
+    if (model === null) {
+      skipped += 1;
+      continue;
+    }
+    stations.push({
+      station: point.x,
+      reference: point.halfWidth,
+      model,
+      errorMm: (model - point.halfWidth) * 1000,
+    });
+  }
+  const carry = carryFactor();
+  /**
+   * The trace's own curve at an arbitrary station, interpolated between its rows.
+   *
+   * The floor is then **exact** rather than a slope: the top view's station `x` is the aircraft's
+   * `x / carry`, so the width the drawing puts at `x / carry` is what a mesh sitting on the published
+   * length should read at `x`. That holds at the two steps the read has, which a slope cannot model
+   * and which are worth the most of any station here.
+   */
+  const at = (x: number): number => {
+    const first = reference[0];
+    const last = reference[reference.length - 1];
+    if (first === undefined || last === undefined) {
+      return 0;
+    }
+    if (x <= first.x) {
+      return first.halfWidth;
+    }
+    if (x >= last.x) {
+      return last.halfWidth;
+    }
+    for (let index = 0; index < reference.length - 1; index += 1) {
+      const a = reference[index] as PlanWidthStation;
+      const b = reference[index + 1] as PlanWidthStation;
+      if (x <= b.x) {
+        const run = b.x - a.x;
+        return run === 0 ? a.halfWidth : a.halfWidth + ((b.halfWidth - a.halfWidth) * (x - a.x)) / run;
+      }
+    }
+    return last.halfWidth;
+  };
+  return curveError(name, 'x', stations, skipped, (station) =>
+    (at(station.station / carry) - at(station.station)) * 1000,
+  );
 }
 
 /** A mask **row** read at a fixed step, as a polyline to draw: a planform's outline. */
@@ -543,6 +620,9 @@ function drawOverlay(
     readonly tailTrailing: readonly { x: number; y: number }[];
     readonly hullLeading: readonly { x: number; y: number }[];
     readonly hullTrailing: readonly { x: number; y: number }[];
+    /** The hull's plan outline as (span, station) points, both sides, drawing and model. */
+    readonly hullWidthReference: readonly { x: number; y: number }[];
+    readonly hullWidthModel: readonly { x: number; y: number }[];
   },
   numbers: readonly string[],
 ): {
@@ -589,6 +669,8 @@ function drawOverlay(
       ...plan.tailTrailing,
       ...plan.hullLeading,
       ...plan.hullTrailing,
+      ...plan.hullWidthReference,
+      ...plan.hullWidthModel,
     ]),
     0.03,
   );
@@ -666,6 +748,10 @@ function drawOverlay(
     plot(canvas, planPanel, scale, flip(plan.tailLeading), MODEL_RED);
     plot(canvas, planPanel, scale, flip(plan.tailTrailing), MODEL_RED);
   }
+  // The hull's breadth, in the plan view, in both colours: the drawing's outline and the model's, so a
+  // cowl that is too narrow or a tail that tapers like another aircraft's is a picture and not a table.
+  plot(canvas, planPanel, scale, plan.hullWidthReference, REFERENCE_BLUE);
+  plot(canvas, planPanel, scale, plan.hullWidthModel, MODEL_RED);
   drawPlanAnnotations(
     canvas,
     planPanel,
@@ -764,6 +850,10 @@ export function comparePa18(options: CompareOptions = {}): FitReport {
       (z) => plan.tailplane.trailingAt(z),
       'trailingX',
     ),
+    // The hull's breadth, in the plan plane: the drawing's outline against the model's silhouette.
+    measurePlanWidth('fuselage half width', pa18Reference.curves.fuselagePlanWidth, (x) =>
+      plan.hull.halfWidthAt(x),
+    ),
   ];
 
   const allErrors = curves.flatMap((curve) => curve.stations.map((station) => station.errorMm));
@@ -788,7 +878,7 @@ export function comparePa18(options: CompareOptions = {}): FitReport {
     // that is the drawing's, not the mesh's. Stated here so nobody re-tunes the airframe to it.
     `TOP VIEW'S LONGITUDINAL STATIONS ARE 3.3% SHORT (DRAWN LENGTH ${pa18Reference.provenance.calibration.topViewLength.metres.toFixed(4)} M AGAINST ${pa18Reference.provenance.carriedOnto.length} M, CARRY ${carryFactor().toFixed(4)}): EACH PLANFORM CURVE'S FLOOR IS LISTED BESIDE ITS RESIDUAL`,
     ...curves
-      .filter((curve) => curve.axis === 'z')
+      .filter((curve) => curve.floorRmsMm > 0)
       .map(
         (curve) =>
           `${curve.name.toUpperCase()}: ${curve.floorRmsMm.toFixed(1)} MM OF ITS ${curve.rmsMm.toFixed(1)} MM RMS IS THE DRAWING'S CARRY, ${curve.shapeRmsMm.toFixed(1)} MM IS THE MESH`,
@@ -814,6 +904,37 @@ export function comparePa18(options: CompareOptions = {}): FitReport {
       tailTrailing: maskCurve(plan.tailplane, (mask, z) => mask.trailingAt(z), 2 / pxPerMetre),
       hullLeading: maskRowCurve(plan.hull, (mask, z) => mask.leadingAt(z), 2 / pxPerMetre),
       hullTrailing: maskRowCurve(plan.hull, (mask, z) => mask.trailingAt(z), 2 / pxPerMetre),
+      // Both sides of the hull's outline: the reference's own stations, and the model's plan mask
+      // read at the same pitch. `x` is the span here, `y` the station, which is the plan panel's frame.
+      hullWidthReference: [
+        ...pa18Reference.curves.fuselagePlanWidth.map((point) => ({
+          x: point.halfWidth,
+          y: point.x,
+        })),
+        ...[...pa18Reference.curves.fuselagePlanWidth]
+          .reverse()
+          .map((point) => ({ x: -point.halfWidth, y: point.x })),
+      ],
+      hullWidthModel: [
+        ...maskCurve(
+          plan.hull,
+          (mask, x) => {
+            const half = mask.halfWidthAt(x);
+            return half === null ? null : half;
+          },
+          2 / pxPerMetre,
+        ).map((point) => ({ x: point.y, y: point.x })),
+        ...[...maskCurve(
+          plan.hull,
+          (mask, x) => {
+            const half = mask.halfWidthAt(x);
+            return half === null ? null : half;
+          },
+          2 / pxPerMetre,
+        )]
+          .reverse()
+          .map((point) => ({ x: -point.y, y: point.x })),
+      ],
     },
     summaryLines.slice(3),
   );

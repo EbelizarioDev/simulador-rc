@@ -52,11 +52,17 @@ import { afterAll, describe, expect, it } from 'vitest';
 
 import { aircraftById, PA18_ID } from '../src/data/aircraft/registry';
 import {
+  CUB_CABIN_TOP,
+  CUB_PLAN_HALF_WIDTH,
   CUB_PROFILE,
+  CUB_SIDE_BELLY,
+  CUB_SIDE_TOP,
   airframeDimensions,
   finLeadingEdgeAt,
   finTrailingEdgeAt,
+  fuselageShapeAt,
   panelChordAt,
+  type HullCurvePoint,
 } from '../src/render/geometry';
 import { comparePa18 } from '../tools/fit/compare';
 import { pa18Reference } from '../tools/fit/reference';
@@ -70,6 +76,32 @@ afterAll(() => {
   }
 });
 const report = comparePa18({ overlayPath });
+/** The value of one of the JSON's curves at an x, interpolated between its own stations. */
+function curvePoint(
+  curve: readonly { readonly x: number; readonly y: number }[],
+  x: number,
+): number {
+  const first = curve[0];
+  const last = curve[curve.length - 1];
+  if (first === undefined || last === undefined) {
+    return 0;
+  }
+  if (x <= first.x) {
+    return first.y;
+  }
+  if (x >= last.x) {
+    return last.y;
+  }
+  for (let index = 0; index < curve.length - 1; index += 1) {
+    const a = curve[index] as { readonly x: number; readonly y: number };
+    const b = curve[index + 1] as { readonly x: number; readonly y: number };
+    if (x <= b.x) {
+      return a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x);
+    }
+  }
+  return last.y;
+}
+
 const curveNamed = (name: string) => {
   const curve = report.curves.find((candidate) => candidate.name === name);
   if (curve === undefined) {
@@ -128,6 +160,31 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
     expect(exclusions).toContain('tail wheel');
     expect(exclusions).toContain('registration number');
     const limits = report.reference.provenance.limits.join(' ');
+    // The hull's plan width: the one curve read across the span, 176 stations from the cowl's mouth
+    // to the station where the drawing's hull closes on its own centreline.
+    expect(curves.fuselagePlanWidth.length).toBe(176);
+    expect(curves.fuselagePlanWidth[0]?.x).toBeCloseTo(0.0357, 3);
+    expect(curves.fuselagePlanWidth.at(-1)?.x).toBeCloseTo(1.0043, 3);
+    // Its three plateaus are the drawing's own: the cowl at 0.066 m a side, the windshield's shoulder
+    // at 0.057-0.059 and the cabin's box at 0.0696, the last two joined by a 0.0107 m step.
+    const widthAt = (x: number): number => {
+      const stations = curves.fuselagePlanWidth;
+      for (let index = 0; index < stations.length - 1; index += 1) {
+        const a = stations[index] as (typeof stations)[number];
+        const b = stations[index + 1] as (typeof stations)[number];
+        if (x >= a.x && x <= b.x) {
+          return a.halfWidth + ((b.halfWidth - a.halfWidth) * (x - a.x)) / (b.x - a.x);
+        }
+      }
+      return stations.at(-1)?.halfWidth ?? 0;
+    };
+    expect(widthAt(0.08)).toBeCloseTo(0.066, 3);
+    expect(widthAt(0.20)).toBeCloseTo(0.0598, 3);
+    expect(widthAt(0.30)).toBeCloseTo(0.0696, 3);
+    // The cabin's box widens 0.0125 m across the read's 10 mm gap at the wing's trailing edge (the
+    // row there is a chordwise line, so the read drops it and the step spans the gap): a step, and
+    // carried into the section table as one.
+    expect(widthAt(0.244) - widthAt(0.228)).toBeGreaterThan(0.01);
     // What the extraction cannot capture is written down, not smoothed over.
     expect(limits).toContain('cropped');
     expect(limits).toContain("fin's bottom edge is not extracted");
@@ -156,30 +213,32 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
 
   it('pins today’s error curve by curve, in millimetres', () => {
     const top = curveNamed('side top line');
-    expect(top.rmsMm).toBeCloseTo(9.7, 1);
-    // The tallest term is the wing's seat and its trailing edge: the drawing's wing is drawn with
-    // incidence (its upper surface falls to 0.110 m at the trailing edge) and the mesh's section is
-    // symmetric on a flat seat, so that slope is the one thing this refit leaves. The drawing's
-    // hood, which used to jump 16 mm onto the windshield at 0.193 m, now rises on its own line:
-    // `L14` took the hood's three stations off the trace.
-    expect(top.worst.errorMm).toBeCloseTo(25.1, 1);
-    expect(top.worst.station).toBeCloseTo(0.5345, 3);
+    expect(top.rmsMm).toBeCloseTo(9.8, 1);
+    // The tallest term is still the wing's seat and its trailing edge: the drawing's wing is drawn
+    // with incidence (its upper surface falls to 0.110 m at the trailing edge) and the mesh's section
+    // is symmetric on a flat seat, so that slope is the one thing this refit leaves. It read 9.7 /
+    // 25.1 before `L16`, and the 0.1-0.7 mm it moved is the instrument's one-millimetre grid: the
+    // mask's rows are anchored on the model's own bounding box, whose top moved 0.9 mm when the fin's
+    // base line became the traced spine.
+    expect(top.worst.errorMm).toBeCloseTo(25.8, 1);
+    expect(top.worst.station).toBeCloseTo(0.534, 3);
 
     const belly = curveNamed('side belly line');
-    expect(belly.rmsMm).toBeCloseTo(2.1, 1);
+    // The belly is now the traced line itself rather than `L10`'s formula, so it halves: 2.1 → 1.5 mm.
+    expect(belly.rmsMm).toBeCloseTo(1.5, 1);
     // The drawing's one bump under the cabin — a step or a strut fitting, 11 mm below its own
-    // belly line — is the worst station.
-    expect(belly.worst.errorMm).toBeCloseTo(10.8, 1);
-    expect(belly.worst.station).toBeCloseTo(0.2547, 3);
+    // belly line — is still the worst station.
+    expect(belly.worst.errorMm).toBeCloseTo(6.7, 1);
+    expect(belly.worst.station).toBeCloseTo(0.1237, 3);
 
     const fin = curveNamed('fin top line');
-    // The fin is the drawing's own silhouette now: measured against the traced outline it is 1.0 mm
-    // over its whole run, and the worst station is the last one, at the tailpost, where the mask's
-    // pixel grid is 1 mm short of the published length. `L13` read 22.4 mm here because the fin
-    // stood 0.2212 m above its skin where the drawing stands 0.1534 m.
-    expect(fin.rmsMm).toBeCloseTo(1.0, 1);
-    expect(fin.worst.errorMm).toBeCloseTo(3.4, 1);
-    expect(fin.worst.station).toBeCloseTo(1.136, 3);
+    // The fin is the drawing's own silhouette, and it stands on the hull's measured spine: 1.2 mm
+    // over its whole run, 3.8 mm below the drawing at 1.035 m (the spine there is the trace's, and
+    // the declared 0.1534 m height was fitted on the old line). `L13` read 22.4 mm here because the
+    // fin stood 0.2212 m above its skin where the drawing stands 0.1534 m.
+    expect(fin.rmsMm).toBeCloseTo(1.2, 1);
+    expect(fin.worst.errorMm).toBeCloseTo(-3.8, 1);
+    expect(fin.worst.station).toBeCloseTo(1.035, 3);
     // Its last station is the aft-most point of the drawing, where the mask's last column ends half
     // a pixel inside the published length: reported as unmeasured, never quietly dropped.
     expect(fin.skipped).toBe(1);
@@ -223,11 +282,148 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
     expect(carry).toBeCloseTo(1.0338, 3);
     expect(Math.abs((tailplaneTrailing.stations[0]?.errorMm ?? 0) - (carry - 1) * rootStation * 1000)).toBeLessThan(2);
 
+    // **The hull's breadth**, the curve a side view cannot make (`L16`): the drawing's plan-view
+    // outline against the model's plan silhouette, 176 stations. It read 18.3 mm on the mesh whose
+    // widths were a Cessna 150's proportions on a single 0.1339 m scalar and reads 6.8 mm on the
+    // measured one.
+    const width = curveNamed('fuselage half width');
+    expect(width.axis).toBe('x');
+    expect(width.stations.length).toBe(176);
+    expect(width.skipped).toBe(0);
+    expect(width.rmsMm).toBeCloseTo(6.8, 1);
+    // Of that, 3.0 mm is the top view's 3.3 % carry, which now enters this curve exactly: the widths
+    // are carried onto the published length like the stabiliser's station, so the drawing's own scale
+    // error is a floor the mesh cannot remove without shortening itself.
+    expect(width.floorRmsMm).toBeCloseTo(3.0, 1);
+    // What is left is the **nose**: from 0.036 m to 0.052 m the drawing's cowl is already full width
+    // (0.058-0.066 m) where the model's spinner cone is 0.017-0.031 m, so five stations read 35-45 mm
+    // — the profile's `nose.spinnerLengthToPropRadius` (a declared shape) and not the hull's breadth.
+    expect(width.worst.errorMm).toBeCloseTo(-45.5, 1);
+    expect(width.worst.station).toBeCloseTo(0.046, 3);
+    // Behind the cowl's face the plan outline is the drawing's: 2.7 mm RMS over 171 stations, and the
+    // 15 mm worst is the cabin's box step arriving 17 mm aft, which is the carry again.
+    const behindCowl = width.stations.filter((station) => station.station > 0.06);
+    expect(behindCowl.length).toBe(171);
+    const behindRms = Math.sqrt(
+      behindCowl.reduce((total, station) => total + station.errorMm ** 2, 0) / behindCowl.length,
+    );
+    expect(behindRms).toBeCloseTo(2.7, 1);
+    expect(Math.max(...behindCowl.map((station) => Math.abs(station.errorMm)))).toBeCloseTo(15.0, 1);
+
     // The one number a future round can argue with instead of the shape.
-    expect(report.rmsMm).toBeCloseTo(15.8, 1);
+    expect(report.rmsMm).toBeCloseTo(14.3, 1);
     expect(report.worst.curve).toBe('wing leading edge');
     expect(report.worst.errorMm).toBeCloseTo(76.9, 1);
-    expect(report.curves.reduce((total, curve) => total + curve.stations.length, 0)).toBe(614);
+    expect(report.curves.reduce((total, curve) => total + curve.stations.length, 0)).toBe(790);
+  });
+
+  it('reads the hull\'s plan width as the widest clean body line, and says so', () => {
+    // The one curve whose read is a *choice*, because the top view draws the hull through the
+    // aircraft: the wing's and the stabiliser's ribs are longitudinal lines at ±35 px in the tail,
+    // the cabin's lining sits 27 px from the axis and the cowl's cheeks 21 px. The JSON states which
+    // line was taken, how it was followed and what it assumed, so a later round cannot quietly
+    // re-read it by another rule.
+    const read = report.reference.provenance.hullRead;
+    expect(read.view).toBe('top');
+    expect(read.windowPx).toBe(48);
+    expect(read.centrePx).toBe(2);
+    expect(read.tolerancePx).toBe(10);
+    // Seed: the widest value the rows agree on — the cabin, 39.5 px off the axis over 141 rows.
+    expect(read.seed.aboveCentrelinePx).toBeCloseTo(39.5, 1);
+    expect(read.seed.rowsAgreeing).toBeGreaterThan(100);
+    expect(read.seed.note).toContain('cabin');
+    expect(read.rowsRead).toBeGreaterThan(500);
+    // The assumption, in the words that make it checkable: the widest clean central body line, the
+    // steps kept, and the fact that it is not separable from the wing's structure at the cabin.
+    expect(read.assumption).toContain('WIDEST clean central body line');
+    expect(read.assumption).toContain('neither step is smoothed');
+    expect(read.assumption).toContain('NOT separable from the wing');
+    const exclusions = report.reference.provenance.exclusions.join(' ');
+    expect(exclusions).toContain("hull's own window");
+    expect(exclusions).toContain('ribs');
+    const limits = report.reference.provenance.limits.join(' ');
+    // The two limits that matter: a spanwise value carries no scale error, the station it is read at
+    // does; and the read stops where the drawing's hull closes on its own centreline.
+    expect(limits).toContain('spanwise measurement');
+    expect(limits).toContain('narrower than the drawing');
+  });
+
+  it('draws the hull from those curves, row by row, instead of one width', () => {
+    // The section table is the drawing's box at every station it uses. This is the check that keeps a
+    // copy from drifting from the trace: every row of the four tables is compared with the JSON it was
+    // copied from, unit for unit (both sides are over the published 1.136 m).
+    const length = report.reference.provenance.carriedOnto.length;
+    const sampledAt = (curve: readonly HullCurvePoint[], x: number): number => {
+      const first = curve[0] as HullCurvePoint;
+      const last = curve[curve.length - 1] as HullCurvePoint;
+      if (x <= first[0]) {
+        return first[1];
+      }
+      if (x >= last[0]) {
+        return last[1];
+      }
+      for (let index = 0; index < curve.length - 1; index += 1) {
+        const a = curve[index] as HullCurvePoint;
+        const b = curve[index + 1] as HullCurvePoint;
+        if (x <= b[0]) {
+          return a[1] + ((b[1] - a[1]) * (x - a[0])) / (b[0] - a[0]);
+        }
+      }
+      return last[1];
+    };
+    const carried = length / report.reference.provenance.calibration.topViewLength.metres;
+    const planWidthTrace = report.reference.curves.fuselagePlanWidth.map((point) => ({
+      x: point.x,
+      y: point.halfWidth,
+    }));
+    // The plan half width: **carried** onto the published length, because its station is the top
+    // view's and that view is 3.3 % short. Its values are spanwise and carry nothing.
+    let widestPlan = 0;
+    for (const [x, value] of CUB_PLAN_HALF_WIDTH) {
+      const drawn = (x * length) / carried;
+      const reference = curvePoint(planWidthTrace, drawn);
+      expect(value * length).toBeCloseTo(reference, 4);
+      widestPlan = Math.max(widestPlan, value * length);
+    }
+    // The drawing's widest is the cabin's 0.0696 m a side, and the table has it.
+    expect(widestPlan).toBeCloseTo(0.0696, 4);
+    // The two side curves are the side view's, which is the view the published length calibrates:
+    // no carry, and the cabins' deck is its own table.
+    for (const [x, value] of CUB_SIDE_TOP) {
+      expect(value * length).toBeCloseTo(curvePoint(report.reference.curves.sideTopLine, x * length), 4);
+    }
+    for (const [x, value] of CUB_SIDE_BELLY) {
+      expect(value * length).toBeCloseTo(
+        curvePoint(report.reference.curves.sideBellyLine, x * length),
+        4,
+      );
+    }
+    // The deck through the cabin is a *declared* shape and its two ends are the trace's own top line,
+    // so the hull's top is continuous where `cubHullTopAt` switches between them.
+    expect((CUB_CABIN_TOP[0] as HullCurvePoint)[1] * length).toBeCloseTo(
+      curvePoint(report.reference.curves.sideTopLine, (CUB_CABIN_TOP[0] as HullCurvePoint)[0] * length),
+      5,
+    );
+    expect((CUB_CABIN_TOP.at(-1) as HullCurvePoint)[1] * length).toBeCloseTo(
+      curvePoint(report.reference.curves.sideTopLine, (CUB_CABIN_TOP.at(-1) as HullCurvePoint)[0] * length),
+      5,
+    );
+
+    // ...and the sections **are** that box: the cabin's 0.0696 m a side at the wing's chord, the
+    // cowl's 0.066, and the aft body the drawing's own taper rather than a share of one width.
+    const dimensions = airframeDimensions(aircraftById(PA18_ID).aircraft);
+    const sectionWidth = (t: number): number => fuselageShapeAt(dimensions, t).halfWidth;
+    expect(sectionWidth(0.35)).toBeCloseTo(0.0696, 4);
+    expect(sectionWidth(0.05)).toBeCloseTo(0.066, 4);
+    expect(sectionWidth(0.2)).toBeCloseTo(0.0596, 3);
+    expect(sectionWidth(0.8) / sectionWidth(0.35)).toBeLessThan(0.4);
+    // Measured stations, not one scalar times a share: the widths at three stations are not in any
+    // constant ratio, which is what a single-width table could not avoid.
+    const ratios = [sectionWidth(0.35), sectionWidth(0.55), sectionWidth(0.9)].map(
+      (width) => width / sectionWidth(0.35),
+    );
+    expect(ratios[1]).toBeLessThan(0.85);
+    expect(ratios[2]).toBeLessThan(0.2);
   });
 
   it('draws the tail as the traced curve, and gives it the area that outline encloses', () => {
@@ -405,9 +601,12 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
         expect(Math.abs(rise - previousRise)).toBeLessThan(0.0025);
       }
       previousRise = rise;
-      // ...and every one of those stations follows the drawing's own line to within 4 mm, where the
+      // ...and every one of those stations follows the drawing's own line to within 5 mm, where the
       // old mesh was 20 mm below it at the windshield's base and 7 mm above it two stations later.
-      expect(Math.abs(current.reference - current.model)).toBeLessThan(0.004);
+      // (`L16` reads 4.3 mm at 0.238 m: the line is now a sampled measurement at a 10 mm pitch whose
+      // own chord error is up to 1.5 mm, so the three hand-read stations it replaced were fractionally
+      // closer at the four stations they named.)
+      expect(Math.abs(current.reference - current.model)).toBeLessThan(0.005);
     }
   });
 

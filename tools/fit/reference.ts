@@ -23,6 +23,12 @@ export interface PlanformStation {
   readonly trailingX: number;
 }
 
+/** One station of the hull's plan outline: metres aft of the nose, half width out from the axis. */
+export interface PlanWidthStation {
+  readonly x: number;
+  readonly halfWidth: number;
+}
+
 export interface ReferenceCalibration {
   readonly pxPerMetre: number;
   readonly from: {
@@ -53,6 +59,7 @@ export interface Pa18Reference {
       readonly curves: string;
       readonly stationStepMm: number;
       readonly planformStepMm: number;
+      readonly hullStepMm: number;
     };
     readonly calibration: {
       readonly side: {
@@ -82,6 +89,26 @@ export interface Pa18Reference {
       readonly topViewLength: { readonly pixels: number; readonly metres: number };
       readonly note: string;
     };
+    /**
+     * How the hull's plan width was read: the one curve whose extraction is a *choice*, because the
+     * top view draws the hull through the wing and the stabiliser.
+     */
+    readonly hullRead: {
+      readonly view: string;
+      readonly windowPx: number;
+      readonly centrePx: number;
+      readonly thinPx: number;
+      readonly tolerancePx: number;
+      readonly historyRows: number;
+      readonly seed: {
+        readonly row: number;
+        readonly aboveCentrelinePx: number;
+        readonly rowsAgreeing: number;
+        readonly note: string;
+      };
+      readonly rowsRead: number;
+      readonly assumption: string;
+    };
     readonly exclusions: readonly string[];
     readonly limits: readonly string[];
     readonly verifiedBy: string;
@@ -92,6 +119,13 @@ export interface Pa18Reference {
     readonly finTopLine: readonly SideStation[];
     readonly wingPlanform: readonly PlanformStation[];
     readonly tailplanePlanform: readonly PlanformStation[];
+    /**
+     * The fuselage's plan-view half width, row by row: the widest clean central body line.
+     *
+     * A **spanwise** measurement (the axis the top view is calibrated on), read at that view's own
+     * stations — so its values carry no scale error and its stations carry the view's 3.3 %.
+     */
+    readonly fuselagePlanWidth: readonly PlanWidthStation[];
   };
 }
 

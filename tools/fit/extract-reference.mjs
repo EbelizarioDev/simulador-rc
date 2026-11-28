@@ -344,6 +344,237 @@ const PLAN_STEP_PX = Math.max(1, Math.round((PLANFORM_STEP_MM / 1000) * PPM_TOP)
 const wingPlanform = planform(wingPanel, PLAN_STEP_PX);
 const tailplanePlanform = planform(tailplanePanel, PLAN_STEP_PX);
 
+/* ----------------------------------------------- the hull's plan-view width */
+
+/**
+ * The fuselage's half width, row by row, in the top view.
+ *
+ * This is the one curve the first extraction (`L12`) did not read, and its absence is why the hull
+ * could be measured in length and height and never in breadth: the sections were a Cessna 150's
+ * proportions on a single width. Reading it is not the same job as reading a planform, because the
+ * top view's hull is drawn **through** the aircraft:
+ *
+ * - the wing's and the stabiliser's ribs are longitudinal lines too (a rib is one spanwise station,
+ *   so it crosses every row of that panel): the ones inside the hull's window are at ±35 px and
+ *   would read as the widest hull line there;
+ * - the drawing puts longerons, the cabin's lining, the windshield's shoulder and the cowl's cheeks
+ *   inside the hull: at the nose that makes the **inner** line the hull's and the outermost a
+ *   cheek, while at the cabin the outer line is the hull's and the inner one is lining;
+ * - the spars, the elevator's hinge, the wing's and the windshield's leading edges are **chordwise**
+ *   lines, so they appear as long ink runs in a row and the 3 px thickness filter drops the whole row
+ *   they cross (the row is then simply unmeasured, never invented).
+ *
+ * So the read is seeded on the widest *clean* body line and tracked from it, exactly as the belly
+ * line is tracked from its own seed: the outermost thin ink within `HULL_WINDOW_PX` of the hull's
+ * axis, taken at the value the most rows agree on, is the hull at the cabin — the drawing's own
+ * widest section, with every interior line inside it. Aft and forward of that seed the hull is the
+ * candidate nearest the running median of the last seven accepted rows, within `HULL_TOLERANCE_PX`:
+ * that follows the taper and the two steps the drawing draws — the cabin's box widening 9 px at the
+ * wing's trailing edge, and the cowl widening 4 px at the firewall — and it refuses the ribs and the
+ * cheeks, which sit further from the hull than the hull's own line does.
+ *
+ * Both sides of the row are read and averaged, so the half width does not inherit the half pixel by
+ * which the drawing's own centreline misses the wing box's centre.
+ */
+const HULL_WINDOW_PX = 48;
+const HULL_CENTRE_PX = 2;
+const HULL_THIN_PX = 3;
+const HULL_TOLERANCE_PX = 10;
+const HULL_MIN_PX = 3;
+const HULL_HISTORY = 7;
+
+/**
+ * One row's thin ink, as the distance of each run's **outer** edge from the view's centreline.
+ *
+ * A run within `HULL_CENTRE_PX` of the centreline is refused: the drawing draws its own centreline
+ * as a pair of dotted lines through the middle of the hull, and near the tailpost the hull is
+ * narrower than that pair, so a row there has no hull to read rather than a zero.
+ */
+function hullCandidates(y) {
+  const list = [];
+  let start = null;
+  for (let x = 0; x <= W; x += 1) {
+    const on = x < W && ink(x, y);
+    if (on && start === null) start = x;
+    if (!on && start !== null) {
+      list.push({ from: start, to: x - 1 });
+      start = null;
+    }
+  }
+  const out = [];
+  for (const run of list) {
+    if (run.to - run.from > HULL_THIN_PX) continue;
+    if (run.from > centrelinePx + HULL_CENTRE_PX && run.to - centrelinePx <= HULL_WINDOW_PX) {
+      // Right of the axis: the outer edge is the run's last column.
+      out.push({ right: true, value: run.to - centrelinePx });
+    } else if (run.to < centrelinePx - HULL_CENTRE_PX && centrelinePx - run.from <= HULL_WINDOW_PX) {
+      out.push({ right: false, value: centrelinePx - run.from });
+    }
+  }
+  return out;
+}
+
+/** The widest ink of a row: the outermost candidate there is, or null for a row with none. */
+function hullOuter(y) {
+  const list = hullCandidates(y);
+  if (list.length === 0) return null;
+  return Math.max(...list.map((candidate) => candidate.value));
+}
+
+/**
+ * The seed row: the widest value the rows of the view agree on.
+ *
+ * On this drawing that is the cabin, 39 px from the axis over 141 consecutive rows — the hull's own
+ * widest section, and the one place where every interior line the drawing puts inside the hull
+ * (the lining at 27 px, the longeron at 35 px away at the tail) is unambiguously inboard of it.
+ */
+const hullSeed = (() => {
+  const counts = new Map();
+  for (let y = BANDS.top.y0; y <= BANDS.top.y1; y += 1) {
+    const value = hullOuter(y);
+    if (value === null) continue;
+    const key = Math.round(value * 2) / 2;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  let mode = null;
+  let best = -1;
+  for (const [key, count] of counts) {
+    if (count > best) {
+      best = count;
+      mode = key;
+    }
+  }
+  const rows = [];
+  for (let y = BANDS.top.y0; y <= BANDS.top.y1; y += 1) {
+    const value = hullOuter(y);
+    if (value !== null && Math.abs(value - mode) < 0.25) rows.push(y);
+  }
+  return { mode, row: rows[Math.floor(rows.length / 2)], rows: best };
+})();
+
+/** Track the hull's own line away from the seed, on the running median of the last rows read. */
+function trackHull(step) {
+  const accepted = new Map();
+  const seed = hullOuter(hullSeed.row);
+  if (seed === null) return accepted;
+  accepted.set(hullSeed.row, seed);
+  const history = [seed];
+  for (let y = hullSeed.row + step; y >= BANDS.top.y0 && y <= BANDS.top.y1; y += step) {
+    const baseline = median(history.slice(-HULL_HISTORY));
+    const list = hullCandidates(y);
+    let pick = null;
+    for (const candidate of list) {
+      const distance = Math.abs(candidate.value - baseline);
+      if (distance > HULL_TOLERANCE_PX) continue;
+      if (pick === null || distance < Math.abs(pick - baseline)) pick = candidate;
+    }
+    if (pick === null) continue;
+    // The other side of the same line, when the row reads it: the two edges average out the half
+    // pixel by which the drawing's own hull axis misses the wing box's centre.
+    const other = list.find(
+      (candidate) =>
+        candidate.right !== pick.right && Math.abs(candidate.value - pick.value) < 2,
+    );
+    const value = other === undefined ? pick.value : (pick.value + other.value) / 2;
+    // The read stops where the hull is narrower than the drawing's own centreline: past that there
+    // is no line to tell from the centreline, and a station there would be the drawing's dash rather
+    // than its hull.
+    if (value < HULL_MIN_PX) break;
+    accepted.set(y, value);
+    history.push(value);
+  }
+  return accepted;
+}
+
+const hullTrack = new Map([...trackHull(-1), ...trackHull(1)]);
+/**
+ * The rows that survive: a row its neighbours do not support is the drawing's ink, not its hull.
+ *
+ * Two filters, both of them noise rejection rather than smoothing, and neither of them changes a
+ * row the drawing draws: a row that disagrees with **both** neighbours by more than 3 px is a
+ * speck of the JPEG, and a row is replaced by the **three-row median** — so a single row where a
+ * rib, a longeron or a fitting crosses the hull's own line (the read picks the crossing 5 mm out)
+ * cannot become a station of the hull. That is the same running-median rejection the belly line has
+ * always used, applied to a read that walks a row at a time.
+ */
+const hullClean = new Map();
+for (const [y, value] of hullTrack) {
+  const near = [hullTrack.get(y - 1), hullTrack.get(y + 1)].filter((other) => other !== undefined);
+  if (near.length === 0 || near.some((other) => Math.abs(other - value) <= 3)) {
+    const triple = [hullTrack.get(y - 1), value, hullTrack.get(y + 1)].filter(
+      (other) => other !== undefined,
+    );
+    triple.sort((a, b) => a - b);
+    hullClean.set(y, triple[Math.floor(triple.length / 2)]);
+  }
+}
+
+/**
+ * A bump is not a hull: where a row departs from **both** of its far neighbourhoods (8 to 14 rows
+ * away, 14-25 mm, which is wider than any crossing line in this drawing) by more than 2.5 px while
+ * those two neighbourhoods agree with each other to 3 px, the row is a crossing
+ * structure (the tail wheel's spring, a longeron's end, the fin's dorsal fairing) and the read
+ * drops it rather than following it. A **step** survives by construction: at the cabin's 9 px step
+ * the two neighbourhoods disagree by the step itself, which is what says the step is real.
+ */
+const hullDespiked = new Map();
+for (const [y, value] of hullClean) {
+  const far = (direction) => {
+    const window = [];
+    for (let step = 8; step <= 14; step += 1) {
+      const other = hullClean.get(y + direction * step);
+      if (other !== undefined) window.push(other);
+    }
+    return window.length < 3 ? null : median(window);
+  };
+  const ahead = far(1);
+  const behind = far(-1);
+  if (
+    ahead !== null &&
+    behind !== null &&
+    Math.abs(ahead - behind) <= 3 &&
+    Math.abs(value - ahead) > 2.5 &&
+    Math.abs(value - behind) > 2.5
+  ) {
+    continue;
+  }
+  hullDespiked.set(y, value);
+}
+
+/**
+ * The stations: whole rows of the drawing on the same grid the side curves use, in the **top
+ * view's** frame. `halfWidth` is a spanwise measurement, taken along the axis that view is
+ * calibrated by the published span on, so it carries none of the view's longitudinal scale error —
+ * only the station it is read at does, and that is stated where it is compared.
+ */
+const HULL_STEP_PX = Math.max(1, Math.round((STATION_STEP_MM / 1000) * PPM_TOP));
+const fuselagePlanWidth = (() => {
+  const ys = [...hullDespiked.keys()].sort((a, b) => a - b);
+  const out = [];
+  if (ys.length === 0) return out;
+  // Stations run nose first, the way every other curve in this file is ordered, and one row is one
+  // read: the grid is whole rows from the drawing, so no two stations are the same row twice.
+  for (let y = ys[ys.length - 1]; y >= ys[0]; y -= HULL_STEP_PX) {
+    const value = hullDespiked.get(y);
+    if (value === undefined) continue;
+    out.push({ x: (noseRow - y) / PPM_TOP, halfWidth: value / PPM_TOP });
+  }
+  /**
+   * The read ends where the hull is **narrowest**: the drawing's plan closes on its own centreline
+   * there, and everything aft of that closure is the fin, the rudder's horn and the tail light, which
+   * the track follows as readily as the hull (they are 20-30 px out where the hull is 3-5). So the
+   * curve is cut at its own minimum instead of carrying that structure, and the section table's own
+   * tail stations clamp to the last measured width — a limit, not an invented taper.
+   */
+  let narrowest = 0;
+  for (let index = 1; index < out.length; index += 1) {
+    if ((out[index]?.halfWidth ?? Infinity) < (out[narrowest]?.halfWidth ?? Infinity)) {
+      narrowest = index;
+    }
+  }
+  return out.slice(0, narrowest + 1);
+})();
+
 /* ------------------------------------------------------------------- output */
 
 const reference = {
@@ -371,7 +602,8 @@ const reference = {
       curves: 'metres',
       stationStepMm: (SIDE_STEP_PX / PPM_SIDE) * 1000,
       planformStepMm: (PLAN_STEP_PX / PPM_TOP) * 1000,
-      stationStepPx: { side: SIDE_STEP_PX, planform: PLAN_STEP_PX },
+      hullStepMm: (HULL_STEP_PX / PPM_TOP) * 1000,
+      stationStepPx: { side: SIDE_STEP_PX, planform: PLAN_STEP_PX, hull: HULL_STEP_PX },
     },
     calibration: {
       side: {
@@ -421,6 +653,40 @@ const reference = {
         'longitudinal station taken from the top view carries that view\'s own 3.3% shortening. ' +
         'That is reported, not corrected: correcting it would be inventing a third scale.',
     },
+    /**
+     * How the hull's plan width was read, because it is the one curve whose read is a *choice*:
+     * the widest clean central body line, seeded on the section the rows agree on and tracked from
+     * it. `assumption` is the sentence a later unit must not lose.
+     */
+    hullRead: {
+      view: 'top',
+      windowPx: HULL_WINDOW_PX,
+      centrePx: HULL_CENTRE_PX,
+      thinPx: HULL_THIN_PX,
+      tolerancePx: HULL_TOLERANCE_PX,
+      historyRows: HULL_HISTORY,
+      seed: {
+        row: hullSeed.row,
+        aboveCentrelinePx: hullSeed.mode,
+        rowsAgreeing: hullSeed.rows,
+        note:
+          'the cabin: the widest value the rows of the top view agree on, and the one section ' +
+          'whose interior lines are all unambiguously inboard of the hull',
+      },
+      rowsRead: hullDespiked.size,
+      assumption:
+        'The top view draws the hull through the aircraft, so its half width cannot be read by one ' +
+        'rule on every row: the wing\'s and the stabiliser\'s ribs are longitudinal lines at ±35 px ' +
+        'in the tail, the cabin\'s lining sits 27 px from the axis, and the cowl\'s cheeks 21 px. ' +
+        'The curve is therefore the WIDEST clean central body line — the outermost thin ink within ' +
+        `${HULL_WINDOW_PX} px of the axis — seeded on the value the most rows agree on (the cabin, ` +
+        `${hullSeed.mode} px, ${hullSeed.rows} rows) and tracked aft and forward on the running median of the ` +
+        `last ${HULL_HISTORY} rows within ${HULL_TOLERANCE_PX} px. It is the drawing\'s own outline, ` +
+        'steps and all: the cabin widens 9 px at the wing\'s trailing edge and the cowl 4 px at the ' +
+        'firewall, and neither step is smoothed. It is NOT separable from the wing\'s structure at ' +
+        'the cabin, where the hull\'s widest is drawn across exactly one wing chord; the read takes ' +
+        'that line because it is the widest clean body line and says so here.',
+    },
     exclusions: [
       'the propeller and spinner: outside the side-view column window (x >= 150 px) the top ' +
         'line and the belly are read in, so the propeller bar at x = 138 px cannot be one of them',
@@ -439,6 +705,11 @@ const reference = {
       'the blueprintbox.com watermark: excluded by row, since it is drawn over the aircraft region',
       'solid ink blocks (the tyres, the registration number, the canopy glazing): the side reads ' +
         'accept only runs 4 px thick or less, which is what an outline line is',
+      'the hull\'s own window, in the top view: the wing\'s and the stabiliser\'s ribs (which are ' +
+        'longitudinal lines at a fixed spanwise station), the cabin\'s lining, the cowl\'s cheeks ' +
+        'and the engine details are all refused by tracking the hull\'s own line rather than ' +
+        'taking a row\'s outermost or innermost ink; and a row whose outline ink is one chordwise ' +
+        'run (a spar, a hinge, the wing\'s leading edge) is dropped, not guessed',
     ],
     limits: [
       'the first side view\'s fin is cropped by the image edge, so the fin is read from the ' +
@@ -455,6 +726,16 @@ const reference = {
         'published span and length, so this is a measurement of a proportion, not a measurement',
       'the aircraft is drawn level, so the side view says nothing about the resting attitude; ' +
         'the thrust line is the vertical datum and the drawing does not dimension it',
+      'the hull\'s plan width is a spanwise measurement, taken along the axis the top view is ' +
+        'calibrated on by the published span, so it carries no scale error of its own — but the ' +
+        'station it is read at is that view\'s, and the view draws the aircraft 3.3 % short in ' +
+        'length, so the curve is sampled at stations that are 3.3 % short of the published length',
+      'the hull\'s plan read stops where the hull is narrower than the drawing\'s own centreline ' +
+        `(±${HULL_CENTRE_PX} px, ${((2 * HULL_CENTRE_PX) / PPM_TOP * 1000).toFixed(1)} mm across): the first station is ` +
+        `${(fuselagePlanWidth[0]?.x ?? 0).toFixed(3)} m aft of the nose and the last ` +
+        `${(fuselagePlanWidth[fuselagePlanWidth.length - 1]?.x ?? 0).toFixed(3)} m, so the read covers the cowl, ` +
+        'the cabin and the aft taper but neither the spinner\'s solid block nor the last centimetres ' +
+        'to the tailpost, where the hull closes on its own centreline',
     ],
     verifiedBy:
       'tools/fit/extract-reference.mjs draws these curves back over the JPG at the drawing\'s own ' +
@@ -462,7 +743,9 @@ const reference = {
       'drawing\'s lines: the top line follows the cowl, the windshield, the roof, the wing\'s upper ' +
       'surface and the spine to the fin; the belly follows the hull through the gear and up to the ' +
       'tail wheel; the fin curve follows the leading edge, the rounded top and the rudder\'s ' +
-      'trailing edge; both planforms trace the panels\' outlines and their rounded tips.',
+      'trailing edge; both planforms trace the panels\' outlines and their rounded tips; the hull\'s ' +
+      'plan width traces the top view\'s own side line from the cowl to the tail taper, and the ' +
+      'magenta line on `/tmp/pa18-fit-top.png` is that read drawn back over it.',
   },
   curves: {
     sideTopLine,
@@ -470,6 +753,7 @@ const reference = {
     finTopLine,
     wingPlanform,
     tailplanePlanform,
+    fuselagePlanWidth,
   },
 };
 
@@ -514,10 +798,26 @@ const planPolyline = (planform, colour) => {
   ];
   return polyline(points, colour);
 };
+const hullPolyline = (colour) =>
+  polyline(
+    fuselagePlanWidth.map((point) => ({
+      px: centrelinePx + point.halfWidth * PPM_TOP,
+      py: noseRow - point.x * PPM_TOP,
+    })),
+    colour,
+  ) +
+  polyline(
+    fuselagePlanWidth.map((point) => ({
+      px: centrelinePx - point.halfWidth * PPM_TOP,
+      py: noseRow - point.x * PPM_TOP,
+    })),
+    colour,
+  );
 const topSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">
 <rect width="${W}" height="${H}" fill="white" opacity="0.55"/>
 ${planPolyline(wingPlanform, '#ff0000')}
-${planPolyline(tailplanePlanform, '#0000ff')}</svg>`;
+${planPolyline(tailplanePlanform, '#0000ff')}
+${hullPolyline('#ff00ff')}</svg>`;
 await sharp(SOURCE)
   .composite([{ input: Buffer.from(topSvg), top: 0, left: 0 }])
   .png()
@@ -527,5 +827,6 @@ console.log(
   `wrote ${OUTPUT}: side ${PPM_SIDE.toFixed(2)} px/m, top ${PPM_TOP.toFixed(2)} px/m, ` +
     `disagreement ${(100 * (PPM_TOP / PPM_SIDE - 1)).toFixed(2)} %, ` +
     `stations top=${sideTopLine.length} belly=${sideBellyLine.length} fin=${finTopLine.length} ` +
-    `wing=${wingPlanform.length} tailplane=${tailplanePlanform.length}`,
+    `wing=${wingPlanform.length} tailplane=${tailplanePlanform.length} hull=${fuselagePlanWidth.length} ` +
+    `(seed row ${hullSeed.row}, ${hullSeed.mode} px over ${hullSeed.rows} rows)`,
 );

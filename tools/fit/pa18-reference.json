@@ -20,9 +20,11 @@
       "curves": "metres",
       "stationStepMm": 5.0265486725663715,
       "planformStepMm": 10.703043022035676,
+      "hullStepMm": 5.351521511017838,
       "stationStepPx": {
         "side": 3,
-        "planform": 6
+        "planform": 6,
+        "hull": 3
       }
     },
     "calibration": {
@@ -67,6 +69,22 @@
       },
       "note": "The two views are not at one scale and neither factor is an average. The top view is drawn 6.1% smaller than the side view, so at one shared scale one of FMS's figures would have to be wrong: at the side view's 596.83 px/m the drawn span is 1.5968 m (not 1.7), and at the top view's 560.59 px/m the drawing's own length is 1.0988 m (not 1.136). Each view therefore keeps the factor its own published dimension fixes, and every longitudinal station taken from the top view carries that view's own 3.3% shortening. That is reported, not corrected: correcting it would be inventing a third scale."
     },
+    "hullRead": {
+      "view": "top",
+      "windowPx": 48,
+      "centrePx": 2,
+      "thinPx": 3,
+      "tolerancePx": 10,
+      "historyRows": 7,
+      "seed": {
+        "row": 1027,
+        "aboveCentrelinePx": 39.5,
+        "rowsAgreeing": 141,
+        "note": "the cabin: the widest value the rows of the top view agree on, and the one section whose interior lines are all unambiguously inboard of the hull"
+      },
+      "rowsRead": 568,
+      "assumption": "The top view draws the hull through the aircraft, so its half width cannot be read by one rule on every row: the wing's and the stabiliser's ribs are longitudinal lines at ±35 px in the tail, the cabin's lining sits 27 px from the axis, and the cowl's cheeks 21 px. The curve is therefore the WIDEST clean central body line — the outermost thin ink within 48 px of the axis — seeded on the value the most rows agree on (the cabin, 39.5 px, 141 rows) and tracked aft and forward on the running median of the last 7 rows within 10 px. It is the drawing's own outline, steps and all: the cabin widens 9 px at the wing's trailing edge and the cowl 4 px at the firewall, and neither step is smoothed. It is NOT separable from the wing's structure at the cabin, where the hull's widest is drawn across exactly one wing chord; the read takes that line because it is the widest clean body line and says so here."
+    },
     "exclusions": [
       "the propeller and spinner: outside the side-view column window (x >= 150 px) the top line and the belly are read in, so the propeller bar at x = 138 px cannot be one of them",
       "the main gear, its wheels, the boarding step and the strut fittings: they are below the belly, and the belly track follows the running median of its own last fifteen columns so a strut that meets the belly and diverges from it cannot capture the track",
@@ -75,16 +93,19 @@
       "the fuselage and everything on it, in the top view: every column within 34 px (wing) or 32 px (tailplane) of the centreline is refused, because the hull's own lines run the full length of that view and would read as a planform edge",
       "the rib, spar and hinge lines, the livery band, the registration number and the window frames: all inside an outline, so a column's or a row's outermost ink is never one of them",
       "the blueprintbox.com watermark: excluded by row, since it is drawn over the aircraft region",
-      "solid ink blocks (the tyres, the registration number, the canopy glazing): the side reads accept only runs 4 px thick or less, which is what an outline line is"
+      "solid ink blocks (the tyres, the registration number, the canopy glazing): the side reads accept only runs 4 px thick or less, which is what an outline line is",
+      "the hull's own window, in the top view: the wing's and the stabiliser's ribs (which are longitudinal lines at a fixed spanwise station), the cabin's lining, the cowl's cheeks and the engine details are all refused by tracking the hull's own line rather than taking a row's outermost or innermost ink; and a row whose outline ink is one chordwise run (a spar, a hinge, the wing's leading edge) is dropped, not guessed"
     ],
     "limits": [
       "the first side view's fin is cropped by the image edge, so the fin is read from the second, complete view and mirrored back; the mirror and the vertical offset are pinned by the two views' own bounding boxes and their spinner apexes, and checked by the fuselage top line agreeing to 0.73 px across the whole length",
       "the fin's bottom edge is not extracted: the stabiliser is drawn across it, and the fin's base is hidden behind that surface at every station, so a bottom edge read there would be the stabiliser's",
       "the side view's lines are 1-3 px thick and the read takes the outermost pixel of the line, so a station carries ±1 px ≈ ±1.7 mm of quantisation before any modelling",
       "the drawing states no dimensions: the only two numbers it is scaled by are FMS's published span and length, so this is a measurement of a proportion, not a measurement",
-      "the aircraft is drawn level, so the side view says nothing about the resting attitude; the thrust line is the vertical datum and the drawing does not dimension it"
+      "the aircraft is drawn level, so the side view says nothing about the resting attitude; the thrust line is the vertical datum and the drawing does not dimension it",
+      "the hull's plan width is a spanwise measurement, taken along the axis the top view is calibrated on by the published span, so it carries no scale error of its own — but the station it is read at is that view's, and the view draws the aircraft 3.3 % short in length, so the curve is sampled at stations that are 3.3 % short of the published length",
+      "the hull's plan read stops where the hull is narrower than the drawing's own centreline (±2 px, 7.1 mm across): the first station is 0.036 m aft of the nose and the last 1.004 m, so the read covers the cowl, the cabin and the aft taper but neither the spinner's solid block nor the last centimetres to the tailpost, where the hull closes on its own centreline"
     ],
-    "verifiedBy": "tools/fit/extract-reference.mjs draws these curves back over the JPG at the drawing's own pixel scale (/tmp/pa18-fit-side.png and /tmp/pa18-fit-top.png). The curves sit on the drawing's lines: the top line follows the cowl, the windshield, the roof, the wing's upper surface and the spine to the fin; the belly follows the hull through the gear and up to the tail wheel; the fin curve follows the leading edge, the rounded top and the rudder's trailing edge; both planforms trace the panels' outlines and their rounded tips."
+    "verifiedBy": "tools/fit/extract-reference.mjs draws these curves back over the JPG at the drawing's own pixel scale (/tmp/pa18-fit-side.png and /tmp/pa18-fit-top.png). The curves sit on the drawing's lines: the top line follows the cowl, the windshield, the roof, the wing's upper surface and the spine to the fin; the belly follows the hull through the gear and up to the tail wheel; the fin curve follows the leading edge, the rounded top and the rudder's trailing edge; both planforms trace the panels' outlines and their rounded tips; the hull's plan width traces the top view's own side line from the cowl to the tail taper, and the magenta line on `/tmp/pa18-fit-top.png` is that read drawn back over it."
   },
   "curves": {
     "sideTopLine": [
@@ -2251,6 +2272,712 @@
         "z": 0.2283315844700944,
         "leadingX": 1.004302203567681,
         "trailingX": 1.004302203567681
+      }
+    ],
+    "fuselagePlanWidth": [
+      {
+        "x": 0.035676810073452254,
+        "halfWidth": 0.05797481636935991
+      },
+      {
+        "x": 0.04102833158447009,
+        "halfWidth": 0.06421825813221406
+      },
+      {
+        "x": 0.04637985309548793,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.051731374606505766,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.0570828961175236,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.06243441762854145,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.06778593913955928,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.07313746065057712,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.07848898216159496,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.0838405036726128,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.08919202518363063,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.09454354669464847,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.09989506820566631,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.10524658971668414,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.11059811122770198,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.11594963273871982,
+        "halfWidth": 0.06600209863588667
+      },
+      {
+        "x": 0.12130115424973767,
+        "halfWidth": 0.06689401888772298
+      },
+      {
+        "x": 0.1266526757607555,
+        "halfWidth": 0.06689401888772298
+      },
+      {
+        "x": 0.13200419727177334,
+        "halfWidth": 0.06689401888772298
+      },
+      {
+        "x": 0.13735571878279118,
+        "halfWidth": 0.06689401888772298
+      },
+      {
+        "x": 0.14805876180482686,
+        "halfWidth": 0.06154249737670514
+      },
+      {
+        "x": 0.1534102833158447,
+        "halfWidth": 0.06154249737670514
+      },
+      {
+        "x": 0.15876180482686253,
+        "halfWidth": 0.06154249737670514
+      },
+      {
+        "x": 0.16411332633788037,
+        "halfWidth": 0.060650577124868835
+      },
+      {
+        "x": 0.1694648478488982,
+        "halfWidth": 0.060650577124868835
+      },
+      {
+        "x": 0.17481636935991604,
+        "halfWidth": 0.060650577124868835
+      },
+      {
+        "x": 0.18016789087093388,
+        "halfWidth": 0.060650577124868835
+      },
+      {
+        "x": 0.18551941238195171,
+        "halfWidth": 0.060650577124868835
+      },
+      {
+        "x": 0.19087093389296955,
+        "halfWidth": 0.05975865687303253
+      },
+      {
+        "x": 0.1962224554039874,
+        "halfWidth": 0.05975865687303253
+      },
+      {
+        "x": 0.20157397691500523,
+        "halfWidth": 0.05975865687303253
+      },
+      {
+        "x": 0.20692549842602306,
+        "halfWidth": 0.05886673662119622
+      },
+      {
+        "x": 0.2122770199370409,
+        "halfWidth": 0.05886673662119622
+      },
+      {
+        "x": 0.21762854144805874,
+        "halfWidth": 0.05886673662119622
+      },
+      {
+        "x": 0.22298006295907657,
+        "halfWidth": 0.05886673662119622
+      },
+      {
+        "x": 0.2283315844700944,
+        "halfWidth": 0.0570828961175236
+      },
+      {
+        "x": 0.23368310598111228,
+        "halfWidth": 0.05886673662119622
+      },
+      {
+        "x": 0.24438614900314795,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.2497376705141658,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.2550891920251836,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.26044071353620146,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.26579223504721927,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.27114375655823714,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.2818467995802728,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.2871983210912906,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.2925498426023085,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.2979013641133263,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.30325288562434416,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.30860440713536197,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.31395592864637983,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.3193074501573977,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.3246589716684155,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.3300104931794334,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.3353620146904512,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.34071353620146905,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.34606505771248686,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.3514165792235047,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.35676810073452253,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.3621196222455404,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.3674711437565582,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.37282266526757607,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.3781741867785939,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.38352570828961174,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.38887722980062955,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.3942287513116474,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.39958027282266523,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4049317943336831,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4102833158447009,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.41563483735571877,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4209863588667366,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.42633788037775444,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.43168940188877225,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4370409233997901,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4423924449108079,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4477439664218258,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4530954879328436,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.45844700944386146,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4637985309548793,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.46915005246589714,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.474501573976915,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4798530954879328,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4852046169989507,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.4905561385099685,
+        "halfWidth": 0.0695697796432319
+      },
+      {
+        "x": 0.5012591815320042,
+        "halfWidth": 0.05351521511017838
+      },
+      {
+        "x": 0.506610703043022,
+        "halfWidth": 0.05351521511017838
+      },
+      {
+        "x": 0.5119622245540398,
+        "halfWidth": 0.05351521511017838
+      },
+      {
+        "x": 0.5173137460650576,
+        "halfWidth": 0.05351521511017838
+      },
+      {
+        "x": 0.5226652675760756,
+        "halfWidth": 0.05351521511017838
+      },
+      {
+        "x": 0.5280167890870934,
+        "halfWidth": 0.05351521511017838
+      },
+      {
+        "x": 0.5333683105981112,
+        "halfWidth": 0.05351521511017838
+      },
+      {
+        "x": 0.538719832109129,
+        "halfWidth": 0.05262329485834207
+      },
+      {
+        "x": 0.5440713536201469,
+        "halfWidth": 0.05262329485834207
+      },
+      {
+        "x": 0.5494228751311647,
+        "halfWidth": 0.05262329485834207
+      },
+      {
+        "x": 0.5547743966421825,
+        "halfWidth": 0.05262329485834207
+      },
+      {
+        "x": 0.5601259181532003,
+        "halfWidth": 0.051731374606505766
+      },
+      {
+        "x": 0.5654774396642183,
+        "halfWidth": 0.051731374606505766
+      },
+      {
+        "x": 0.5708289611752361,
+        "halfWidth": 0.051731374606505766
+      },
+      {
+        "x": 0.5761804826862539,
+        "halfWidth": 0.051731374606505766
+      },
+      {
+        "x": 0.5815320041972717,
+        "halfWidth": 0.05083945435466946
+      },
+      {
+        "x": 0.5868835257082896,
+        "halfWidth": 0.05083945435466946
+      },
+      {
+        "x": 0.5922350472193074,
+        "halfWidth": 0.049947534102833153
+      },
+      {
+        "x": 0.5975865687303252,
+        "halfWidth": 0.049947534102833153
+      },
+      {
+        "x": 0.602938090241343,
+        "halfWidth": 0.04905561385099685
+      },
+      {
+        "x": 0.608289611752361,
+        "halfWidth": 0.04905561385099685
+      },
+      {
+        "x": 0.6136411332633788,
+        "halfWidth": 0.04816369359916054
+      },
+      {
+        "x": 0.6189926547743966,
+        "halfWidth": 0.04816369359916054
+      },
+      {
+        "x": 0.6243441762854145,
+        "halfWidth": 0.047271773347324235
+      },
+      {
+        "x": 0.6296956977964323,
+        "halfWidth": 0.047271773347324235
+      },
+      {
+        "x": 0.6350472193074501,
+        "halfWidth": 0.04637985309548793
+      },
+      {
+        "x": 0.6403987408184679,
+        "halfWidth": 0.04548793284365162
+      },
+      {
+        "x": 0.6457502623294858,
+        "halfWidth": 0.04548793284365162
+      },
+      {
+        "x": 0.6511017838405037,
+        "halfWidth": 0.044596012591815316
+      },
+      {
+        "x": 0.6564533053515215,
+        "halfWidth": 0.044596012591815316
+      },
+      {
+        "x": 0.6618048268625393,
+        "halfWidth": 0.044596012591815316
+      },
+      {
+        "x": 0.6671563483735572,
+        "halfWidth": 0.04370409233997901
+      },
+      {
+        "x": 0.672507869884575,
+        "halfWidth": 0.04370409233997901
+      },
+      {
+        "x": 0.6778593913955928,
+        "halfWidth": 0.042812172088142704
+      },
+      {
+        "x": 0.6832109129066106,
+        "halfWidth": 0.0419202518363064
+      },
+      {
+        "x": 0.6885624344176285,
+        "halfWidth": 0.0419202518363064
+      },
+      {
+        "x": 0.6939139559286464,
+        "halfWidth": 0.04102833158447009
+      },
+      {
+        "x": 0.6992654774396642,
+        "halfWidth": 0.04102833158447009
+      },
+      {
+        "x": 0.704616998950682,
+        "halfWidth": 0.040136411332633785
+      },
+      {
+        "x": 0.7099685204616999,
+        "halfWidth": 0.040136411332633785
+      },
+      {
+        "x": 0.7153200419727177,
+        "halfWidth": 0.03924449108079748
+      },
+      {
+        "x": 0.7206715634837355,
+        "halfWidth": 0.03924449108079748
+      },
+      {
+        "x": 0.7260230849947533,
+        "halfWidth": 0.03835257082896117
+      },
+      {
+        "x": 0.7313746065057712,
+        "halfWidth": 0.03835257082896117
+      },
+      {
+        "x": 0.736726128016789,
+        "halfWidth": 0.03746065057712487
+      },
+      {
+        "x": 0.7420776495278069,
+        "halfWidth": 0.03746065057712487
+      },
+      {
+        "x": 0.7474291710388247,
+        "halfWidth": 0.03656873032528856
+      },
+      {
+        "x": 0.7527806925498426,
+        "halfWidth": 0.035676810073452254
+      },
+      {
+        "x": 0.7581322140608604,
+        "halfWidth": 0.035676810073452254
+      },
+      {
+        "x": 0.7634837355718782,
+        "halfWidth": 0.03478488982161595
+      },
+      {
+        "x": 0.768835257082896,
+        "halfWidth": 0.03478488982161595
+      },
+      {
+        "x": 0.7741867785939139,
+        "halfWidth": 0.03389296956977964
+      },
+      {
+        "x": 0.7795383001049317,
+        "halfWidth": 0.03389296956977964
+      },
+      {
+        "x": 0.7848898216159496,
+        "halfWidth": 0.033001049317943336
+      },
+      {
+        "x": 0.7902413431269675,
+        "halfWidth": 0.03210912906610703
+      },
+      {
+        "x": 0.7955928646379853,
+        "halfWidth": 0.03210912906610703
+      },
+      {
+        "x": 0.8009443861490031,
+        "halfWidth": 0.031217208814270724
+      },
+      {
+        "x": 0.8062959076600209,
+        "halfWidth": 0.031217208814270724
+      },
+      {
+        "x": 0.8116474291710388,
+        "halfWidth": 0.030325288562434417
+      },
+      {
+        "x": 0.8169989506820566,
+        "halfWidth": 0.02943336831059811
+      },
+      {
+        "x": 0.8223504721930744,
+        "halfWidth": 0.02943336831059811
+      },
+      {
+        "x": 0.8277019937040923,
+        "halfWidth": 0.030325288562434417
+      },
+      {
+        "x": 0.8330535152151102,
+        "halfWidth": 0.033001049317943336
+      },
+      {
+        "x": 0.8491080797481636,
+        "halfWidth": 0.033001049317943336
+      },
+      {
+        "x": 0.8544596012591815,
+        "halfWidth": 0.0285414480587618
+      },
+      {
+        "x": 0.8598111227701993,
+        "halfWidth": 0.025865687303252883
+      },
+      {
+        "x": 0.8651626442812171,
+        "halfWidth": 0.024973767051416577
+      },
+      {
+        "x": 0.870514165792235,
+        "halfWidth": 0.02408184679958027
+      },
+      {
+        "x": 0.8758656873032529,
+        "halfWidth": 0.02408184679958027
+      },
+      {
+        "x": 0.8812172088142707,
+        "halfWidth": 0.023189926547743964
+      },
+      {
+        "x": 0.8865687303252885,
+        "halfWidth": 0.023189926547743964
+      },
+      {
+        "x": 0.8919202518363063,
+        "halfWidth": 0.023189926547743964
+      },
+      {
+        "x": 0.8972717733473242,
+        "halfWidth": 0.021406086044071352
+      },
+      {
+        "x": 0.902623294858342,
+        "halfWidth": 0.021406086044071352
+      },
+      {
+        "x": 0.9079748163693598,
+        "halfWidth": 0.020514165792235046
+      },
+      {
+        "x": 0.9133263378803776,
+        "halfWidth": 0.01962224554039874
+      },
+      {
+        "x": 0.9186778593913956,
+        "halfWidth": 0.01962224554039874
+      },
+      {
+        "x": 0.9240293809024134,
+        "halfWidth": 0.018730325288562433
+      },
+      {
+        "x": 0.9293809024134312,
+        "halfWidth": 0.017838405036726127
+      },
+      {
+        "x": 0.9347324239244491,
+        "halfWidth": 0.017838405036726127
+      },
+      {
+        "x": 0.9400839454354669,
+        "halfWidth": 0.01694648478488982
+      },
+      {
+        "x": 0.9454354669464847,
+        "halfWidth": 0.016054564533053515
+      },
+      {
+        "x": 0.9507869884575025,
+        "halfWidth": 0.015162644281217209
+      },
+      {
+        "x": 0.9561385099685205,
+        "halfWidth": 0.0142707240293809
+      },
+      {
+        "x": 0.9614900314795383,
+        "halfWidth": 0.0142707240293809
+      },
+      {
+        "x": 0.9668415529905561,
+        "halfWidth": 0.013378803777544595
+      },
+      {
+        "x": 0.9721930745015739,
+        "halfWidth": 0.012486883525708288
+      },
+      {
+        "x": 0.9775445960125918,
+        "halfWidth": 0.012486883525708288
+      },
+      {
+        "x": 0.9828961175236096,
+        "halfWidth": 0.010703043022035676
+      },
+      {
+        "x": 0.9882476390346274,
+        "halfWidth": 0.010703043022035676
+      },
+      {
+        "x": 0.9935991605456452,
+        "halfWidth": 0.008919202518363064
+      },
+      {
+        "x": 0.9989506820566632,
+        "halfWidth": 0.008919202518363064
+      },
+      {
+        "x": 1.004302203567681,
+        "halfWidth": 0.00713536201469045
       }
     ]
   }

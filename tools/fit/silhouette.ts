@@ -88,6 +88,14 @@ export interface Mask {
   topAt(x: number): number | null;
   /** The lowest inside pixel of a column, in world units, or `null` for an empty column. */
   bottomAt(x: number): number | null;
+  /**
+   * The largest `|y|` of a covered pixel in a column: the silhouette's **half width**.
+   *
+   * On a plan mask the vertical axis is `z`, the span out from the centreline, so this is how far the
+   * mesh reaches either side of it at a station — which is what the drawing's plan-view outline
+   * measures and the side views cannot see. It is the read the hull's width is compared with.
+   */
+  halfWidthAt(x: number): number | null;
   /** The forward-most inside pixel of a row (smallest `x`), or `null` for an empty row. */
   leadingAt(y: number): number | null;
   /** The aft-most inside pixel of a row (largest `x`), or `null` for an empty row. */
@@ -257,6 +265,23 @@ function maskFrom(frame: {
         }
       }
       return null;
+    },
+    halfWidthAt(x: number): number | null {
+      const column = columnAt(x);
+      if (column < 0 || column >= width) {
+        return null;
+      }
+      let widest: number | null = null;
+      for (let row = 0; row < height; row += 1) {
+        if (data[row * width + column] !== 1) {
+          continue;
+        }
+        const y = Math.abs(maxY - (row + 0.5) / pxPerMetre);
+        if (widest === null || y > widest) {
+          widest = y;
+        }
+      }
+      return widest;
     },
     leadingAt(y: number): number | null {
       const row = rowAt(y);

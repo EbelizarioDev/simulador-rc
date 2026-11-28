@@ -970,8 +970,11 @@ export interface CabinDimensions {
   readonly deckRearY: number;
   readonly roofY: number;
   readonly height: number;
-  /** The greenhouse's half width at its base. */
+  /** The greenhouse's half width at its base, at the cabin's **middle** station. */
   readonly halfWidth: number;
+  /** The same at the cabin's front station (`frontX`) and at its rear (`rearX`). */
+  readonly halfWidthFront: number;
+  readonly halfWidthRear: number;
   /** The greenhouse's roof, flat between its shoulder radii. */
   readonly roofHalfWidth: number;
   readonly corner: number;
@@ -1077,7 +1080,7 @@ export interface AirframeDimensions {
  * half width* the way the plan measures them, so a section that narrows toward the tail
  * keeps the family's shape and the family still scales with the data file.
  */
-export interface FuselageStation {
+export interface FractionalFuselageStation {
   /** Fraction of the published length from the spinner tip. */
   readonly t: number;
   /** Half width, over the fuselage's half width. */
@@ -1091,6 +1094,46 @@ export interface FuselageStation {
   /** The belly's radius, over the section's own half width. */
   readonly corner: number;
 }
+
+/**
+ * One station of a fuselage whose box was **measured off a drawing**, not scaled from one width.
+ *
+ * The fractional family above is one width and one height for the whole hull, with the section's
+ * proportions carried station by station — which is right for an airframe whose sections nobody
+ * has drawn (the Ranger, measured off photographs and the Cessna 150 plan's formers). It cannot
+ * express a fuselage whose **breadth** was traced: a Super Cub's cowl is 0.132 m wide, its
+ * windshield's shoulder 0.118 m, its cabin 0.139 m and its tailpost under 0.02 m, and no single
+ * scalar times a Cessna-derived table gives those numbers (`L16` of `odd/tasks/pa18-super-cub.md`).
+ *
+ * So a measured station carries the box itself: half width, top line and bottom line, each a share
+ * of the **published length** the drawing was carried onto. One dimension scales all three axes, so
+ * a published length edited in a data file still moves the whole measured hull with it, and the two
+ * corner radii stay what they are on the fractional family — *shares of the section's own half
+ * width*, which is the section's character and not a measurement of it.
+ */
+export interface MeasuredFuselageStation {
+  /** Fraction of the published length from the spinner tip. */
+  readonly t: number;
+  /** Half width, over the published length. */
+  readonly halfWidthToLength: number;
+  /** Top line above the thrust line, over the published length: positive is up. */
+  readonly topToLength: number;
+  /** Bottom line below the thrust line, over the published length: negative is down. */
+  readonly bottomToLength: number;
+  /** The crown's (shoulder) radius, over the section's own half width. */
+  readonly shoulder: number;
+  /** The belly's radius, over the section's own half width. */
+  readonly corner: number;
+}
+
+/**
+ * One station of the section family: the fractional family, or a measured one.
+ *
+ * A profile declares one kind throughout, except for the parts of the hull its drawing does not
+ * give — the Super Cub's three spinner rings are the fractional family's, because the spinner is a
+ * declared shape and not a measurement of the hull.
+ */
+export type FuselageStation = FractionalFuselageStation | MeasuredFuselageStation;
 
 /**
  * The station table: the proportions off the photographs, the section family off the plan.
@@ -1109,7 +1152,7 @@ export interface FuselageStation {
  * is the plan's F1 (0.75/0.93) drawn a little tighter, because it is the face the spinner
  * sits in and the blunt step has to stay a step.
  */
-const FUSELAGE_STATIONS: readonly FuselageStation[] = [
+const FUSELAGE_STATIONS: readonly FractionalFuselageStation[] = [
   { t: 0.0, halfWidth: 0.02, top: 0.02, bottom: -0.02, shoulder: 0.35, corner: 0.35 },
   { t: 0.02, halfWidth: 0.2, top: 0.16, bottom: -0.16, shoulder: 0.45, corner: 0.45 },
   { t: 0.067, halfWidth: 0.3, top: 0.26, bottom: -0.26, shoulder: 0.5, corner: 0.5 },
@@ -1130,75 +1173,293 @@ const FUSELAGE_STATIONS: readonly FuselageStation[] = [
 ];
 
 /**
- * The Super Cub's station table: a round cowling over a rounded fabric fuselage.
+ * The Super Cub's hull, **measured**: three curves off the owner's three-view, and the station table
+ * built from them.
  *
- * The owner's drawing is a structure and parts layout, not a three-view, and it draws no
- * dimension text at all (L7 of `odd/tasks/pa18-super-cub.md`): what it does draw is the
- * fuselage's side view at its own scale — spinner apex at x 1152.69, cowl and spinner at
- * 1152, windshield base at 982.9, roof's front corner at 919.73, roof's rear at 617.4
- * (handle `4DB`), rudder's trailing edge at 151.27 — and its plan view, 118 units wide.
- * The **three-view** (`Reference/piper_pa_18_super_cub.jpg`, L12) is what the silhouette is
- * measured against, and where the two disagree the three-view wins for shape: its cowl's
- * full-depth face 64 mm behind the spinner, its low hood, its deck rising through the cabin
- * and its fin's raked trailing edge are the table below's (`L13`). The DWG's `4DB` roof rear
- * is the one station the refit dropped: the roof now ends with the wing it carries.
- * Everything below is those stations carried onto the published length at the drawing's
- * own 1.1344 mm per unit, plus the two section judgements it draws and the values `L7`
- * records: the **round cowling** (a section as deep as it is wide, so the engine sits
- * inside it) and the **cabin in section** (slab sides under the greenhouse, with the corners
- * turned wider than a clipped rectangle's, so the hull reads as a fabric body rather than a
- * box — the owner's correction in `L10`).
+ * `L13` and `L14` fitted this hull's *length* and *height* to `Reference/piper_pa_18_super_cub.jpg`
+ * — the cowl's blunt face, the low hood, the deck through the cabin, the spine to the fin — and left
+ * its **breadth** as one number: 118 plan-view units, 0.1339 m, times a table of section shares
+ * inherited from the Cessna 150 the Ranger is drawn from (`FUSELAGE_STATIONS`). That is why every
+ * refit still left the aircraft reading wrong beside the drawing: a side silhouette cannot see
+ * width, and the cowl's widening, the cabin's breadth and the tail's taper were the trainer's.
+ * `L16` traces the top view's own outline (`pa18-reference.json`'s `fuselagePlanWidth`) and this
+ * table is the drawing's box at every station it uses — cowl, cabin, aft body, tailpost — in metres
+ * on the published 1.136 m, instead of a scalar width times another aircraft's proportions.
  *
- * Two stations are the drawing's own arithmetic rather than a choice: the cowl's front
- * face stands one step out of the spinner's base at 0.065 (the face the spinner sits in
- * the middle of), and the firewall at 0.170 is where the windshield's base is — the deck
- * the glazing rises from. The rear ramp ends 0.09 L aft of the roof's rear, which is the
- * run the Ranger's own layout declares for a rear window; the drawing measures the roof's
- * rear and stops there, so the run below it is a declared shape, not a measurement.
+ * **What is measured, and what is not.**
  *
- * The rule the table is held to: **the span is the published 1.700 m and everything
- * lengthwise is the drawing's.** The drawing would span 2.087 m at its own scale — 22.7 %
- * longer than FMS publishes — while its chord and its length agree with the published
- * figures (0.2469 m against 0.2471 m, 0.1 %), so only the span is compressed, and only
- * the spanwise surfaces ride that second factor (L7). The fuselage's width is a section
- * dimension the side view and the plan draw at the drawing's own scale, so it stays on
- * it: 118 units is the 0.1339 m L7 records, 7.9 % of the published span, against the
- * Ranger's 11.1 %. (Riding the spanwise factor instead would give a 0.109 m hull, and
- * nothing in the drawing says the fuselage is what FMS's span disagrees with: the hull's
- * width and the tail's chord are both measured across the view that gives the length.)
+ * - the **half width** is the traced plan outline: 0.0660 m through the cowl, 0.0571–0.0598 m at the
+ *   windshield's shoulder, 0.0696 m at the cabin (its widest, 0.139 m across) and then the drawing's
+ *   own taper — 0.0419 m at the cabin's rear, 0.0238 m at 0.8 L, and the 0.0071 m the read stops on
+ *   where the hull closes behind the fin's leading edge;
+ * - the **top line** is the traced side view's top wherever the hull *is* that view's top line: from
+ *   the cowl to the windshield's base, and from the cabin's rear ramp aft. Under the cabin the wing
+ *   is the top line — the trace there is its upper surface, 0.128–0.142 m — so the hull's own top
+ *   through the greenhouse is the deck `L13`/`L14` fitted, which `CUB_CABIN_TOP` carries; that is a
+ *   declared shape and is labelled as one;
+ * - the **bottom line** is the traced belly the whole length, clamped at the thrust line where the
+ *   drawing's belly reaches it;
+ * - the two **radii** are the section's *character*, not a measurement: a round cowl (0.98–1.0 of the
+ *   half width, so the engine sits inside it), slab sides under the cabin (0.34/0.46) and a cone
+ *   that gets rounder toward the tail (0.34+0.56 s^1.1 over 0.48+0.44 s^1.1) — the two section
+ *   judgements `L7`/`L10` read off the drawings, kept exactly.
  *
- * **The aft body is sampled from a curve, and that is geometry rather than smoothing.** The owner's
- * second look at the model (`L10`): "es muy cuadrado" — and the reason was visible in the table
- * below, which had five stations between the cabin's rear and the tailpost, so the silhouette from
- * the roof to the fin was four straight panels meeting at four kinks. A Super Cub's rear fuselage
- * is a fabric-covered frame rolled round longerons: its top line drops away from the cabin's roof
- * in one continuous curve and its belly rises to meet it at the tailpost, and its sections get
- * rounder toward the tail as the frame narrows. `cubAftStations` writes that curve as
- * twenty-four stations the loft is drawn through, each one a sample of an explicit formula — no
- * subdivision, no normal smoothing, no second pass over the vertices.
+ * The three spinner rings (0, 0.015, 0.0443) stay the **fractional** family: the drawing draws the
+ * spinner as a solid block, so its cone is a declared shape scaled by the profile's
+ * `widthToWingspan` and not a measurement of the hull.
+ *
+ * Every column of the three tables below is the trace divided by the published 1.136 m it was
+ * carried onto (`pa18-reference.json`'s `carriedOnto.length`), so a published length edited in a
+ * data file scales the whole measured hull with it; `tests/fit.test.ts` compares the tables with
+ * the JSON.
  */
-function cubAftStations(): FuselageStation[] {
+export type HullCurvePoint = readonly [
+  /** Fraction of the published length aft of the nose. */
+  x: number,
+  /** The curve's own value at that station, over the published length. */
+  value: number,
+];
+
+/**
+ * The hull's traced **plan half width**, sampled off `fuselagePlanWidth` at a 10 mm pitch and
+ * **carried onto the published length**: the top view is calibrated by the span and draws the
+ * aircraft 1.0988 m long, so a station read off it is 3.3 % short and is multiplied by that carry
+ * (`carriedOnto.length / calibration.topViewLength.metres`) — the same correction the stabiliser's
+ * trailing edge takes (`L14`). Its *values* are spanwise and carry nothing.
+ *
+ * Both steps the drawing draws are in it, from both sides: the cabin's box widens 0.0107 m where it
+ * begins at the wing's trailing edge (0.0589 → 0.0696 m a side across the read's 10 mm gap there) and
+ * the cowl's rear narrows 0.0054 m at 0.145 m. Nothing is smoothed by hand: the table is the read, at
+ * a pitch fine enough that the panel between two of its stations is within 1.5 mm of the trace
+ * everywhere.
+ */
+export const CUB_PLAN_HALF_WIDTH: readonly HullCurvePoint[] = [
+  [0.032762, 0.051366], [0.039587, 0.057255], [0.041862, 0.057989], [0.046412, 0.0581],
+  [0.053238, 0.0581], [0.060063, 0.0581], [0.066888, 0.0581], [0.073714, 0.0581],
+  [0.080539, 0.0581], [0.087364, 0.0581], [0.09419, 0.0581], [0.101015, 0.0581],
+  [0.10784, 0.058475], [0.114666, 0.058886], [0.121491, 0.058886], [0.124676, 0.058886],
+  [0.128316, 0.057282], [0.134687, 0.054201], [0.135142, 0.054175], [0.141967, 0.054175],
+  [0.148792, 0.05348], [0.155618, 0.05339], [0.162443, 0.05339], [0.169269, 0.053319],
+  [0.176094, 0.052604], [0.182919, 0.052604], [0.189745, 0.051819], [0.19657, 0.051819],
+  [0.203395, 0.051667], [0.20749, 0.050346], [0.210221, 0.051032], [0.212951, 0.052098],
+  [0.217046, 0.05606], [0.222051, 0.060901], [0.223871, 0.061241], [0.230697, 0.061241],
+  [0.237522, 0.061241], [0.244347, 0.061241], [0.251173, 0.061241], [0.257998, 0.061241],
+  [0.264823, 0.061241], [0.271649, 0.061241], [0.278474, 0.061241], [0.285299, 0.061241],
+  [0.292125, 0.061241], [0.29895, 0.061241], [0.305775, 0.061241], [0.312601, 0.061241],
+  [0.319426, 0.061241], [0.326251, 0.061241], [0.333077, 0.061241], [0.339902, 0.061241],
+  [0.346727, 0.061241], [0.353553, 0.061241], [0.360378, 0.061241], [0.367203, 0.061241],
+  [0.374029, 0.061241], [0.380854, 0.061241], [0.38768, 0.061241], [0.394505, 0.061241],
+  [0.40133, 0.061241], [0.408156, 0.061241], [0.414981, 0.061241], [0.421806, 0.061241],
+  [0.428632, 0.061241], [0.435457, 0.061241], [0.442282, 0.061241], [0.446833, 0.060655],
+  [0.449108, 0.057354], [0.455933, 0.047451], [0.462758, 0.047108], [0.469584, 0.047108],
+  [0.476409, 0.047108], [0.483234, 0.047108], [0.49006, 0.046356], [0.496885, 0.046323],
+  [0.50371, 0.046323], [0.510536, 0.045538], [0.517361, 0.045538], [0.524186, 0.045538],
+  [0.531012, 0.044753], [0.537837, 0.044149], [0.544662, 0.043834], [0.551488, 0.043183],
+  [0.558313, 0.042418], [0.565138, 0.042103], [0.571964, 0.041612], [0.578789, 0.040688],
+  [0.585614, 0.040042], [0.59244, 0.039272], [0.599265, 0.039257], [0.606091, 0.038642],
+  [0.612916, 0.038326], [0.619741, 0.037226], [0.626567, 0.036902], [0.633392, 0.036116],
+  [0.640217, 0.035495], [0.647043, 0.03518], [0.653868, 0.034546], [0.660693, 0.033764],
+  [0.667519, 0.033449], [0.674344, 0.032976], [0.681169, 0.032034], [0.687995, 0.031406],
+  [0.69482, 0.030621], [0.701645, 0.030303], [0.708471, 0.029835], [0.715296, 0.028887],
+  [0.722121, 0.028265], [0.728947, 0.02748], [0.735772, 0.027157], [0.742597, 0.026056],
+  [0.749423, 0.026078], [0.756248, 0.028146], [0.763073, 0.02905], [0.769899, 0.02905],
+  [0.776724, 0.025828], [0.783549, 0.022595], [0.790375, 0.021494], [0.7972, 0.021179],
+  [0.804025, 0.020414], [0.810851, 0.020414], [0.817676, 0.018843], [0.824502, 0.018348],
+  [0.831327, 0.017273], [0.838152, 0.016932], [0.844978, 0.015832], [0.851803, 0.015517],
+  [0.858628, 0.014416], [0.865454, 0.013316], [0.872279, 0.012562], [0.879104, 0.011901],
+  [0.88593, 0.010992], [0.892755, 0.009978], [0.89958, 0.009348], [0.906406, 0.007851],
+  [0.910046, 0.007544],
+];
+
+/**
+ * The hull's traced **top line** off `sideTopLine`: the cowl, the hood and the spine to the fin's
+ * leading edge. Over the cabin it is the *wing's* upper surface and is not used (`cubHullTopAt`
+ * switches to `CUB_CABIN_TOP` there).
+ */
+export const CUB_SIDE_TOP: readonly HullCurvePoint[] = [
+  [0.036972, 0.022894], [0.043574, 0.024336], [0.050176, 0.024346], [0.056778, 0.025811],
+  [0.06338, 0.027272], [0.069982, 0.027286], [0.076585, 0.028724], [0.083187, 0.02945],
+  [0.089789, 0.030236], [0.096391, 0.030901], [0.102993, 0.031711], [0.109595, 0.033186],
+  [0.116197, 0.033186], [0.122799, 0.034661], [0.129401, 0.036005], [0.136004, 0.038206],
+  [0.142606, 0.041727], [0.143486, 0.042314], [0.149208, 0.0467], [0.15581, 0.052005],
+  [0.162412, 0.056955], [0.169014, 0.062283], [0.169542, 0.062635], [0.175616, 0.068159],
+  [0.182218, 0.07256], [0.18882, 0.078437], [0.195423, 0.084066], [0.202025, 0.088715],
+  [0.208627, 0.09432], [0.215229, 0.101832], [0.221831, 0.111655], [0.228433, 0.116645],
+  [0.235035, 0.119889], [0.241637, 0.12209], [0.248239, 0.123156], [0.254842, 0.124631],
+  [0.261444, 0.124631], [0.268046, 0.124631], [0.274648, 0.124631], [0.28125, 0.124631],
+  [0.287852, 0.124631], [0.294454, 0.123156], [0.301056, 0.123156], [0.307658, 0.122865],
+  [0.314261, 0.121681], [0.320863, 0.120206], [0.327465, 0.120206], [0.334067, 0.118732],
+  [0.340669, 0.117761], [0.347271, 0.117035], [0.353873, 0.115782], [0.360475, 0.114307],
+  [0.367077, 0.113383], [0.37368, 0.112657], [0.380282, 0.111357], [0.386884, 0.109882],
+  [0.393486, 0.109005], [0.400088, 0.108279], [0.40669, 0.106932], [0.413292, 0.105353],
+  [0.419894, 0.103152], [0.426496, 0.102426], [0.433099, 0.101032], [0.439701, 0.0995],
+  [0.446303, 0.097299], [0.452905, 0.095099], [0.459507, 0.093658], [0.466109, 0.09214],
+  [0.472711, 0.088493], [0.479313, 0.090708], [0.485915, 0.086948], [0.492518, 0.083477],
+  [0.49912, 0.087758], [0.505722, 0.087758], [0.512324, 0.086283], [0.518926, 0.086283],
+  [0.525528, 0.084808], [0.53213, 0.084808], [0.538732, 0.083333], [0.545335, 0.083333],
+  [0.551937, 0.081858], [0.558539, 0.081858], [0.565141, 0.080383], [0.571743, 0.080383],
+  [0.578345, 0.080383], [0.584947, 0.080383], [0.591549, 0.080383], [0.598151, 0.080383],
+  [0.604754, 0.080383], [0.611356, 0.079155], [0.617958, 0.078909], [0.62456, 0.078909],
+  [0.631162, 0.078909], [0.637764, 0.078909], [0.644366, 0.078909], [0.650968, 0.078909],
+  [0.65757, 0.078909], [0.664173, 0.077773], [0.670775, 0.078523], [0.677377, 0.077434],
+  [0.683979, 0.077434], [0.690581, 0.077434], [0.697183, 0.077434], [0.703785, 0.077434],
+  [0.710387, 0.077434], [0.716989, 0.077434], [0.723592, 0.077434], [0.730194, 0.077434],
+  [0.736796, 0.075959], [0.743398, 0.075959], [0.75, 0.075959], [0.756602, 0.075959],
+  [0.763204, 0.075959], [0.769806, 0.075959], [0.776408, 0.075959], [0.783011, 0.075959],
+  [0.788732, 0.074601],
+];
+
+/** The hull's traced **belly line** off `sideBellyLine`, the whole length. */
+export const CUB_SIDE_BELLY: readonly HullCurvePoint[] = [
+  [0.056338, -0.066818], [0.06294, -0.062684], [0.069542, -0.062611], [0.076144, -0.061209],
+  [0.082746, -0.059785], [0.089349, -0.061985], [0.095951, -0.062711], [0.102553, -0.064912],
+  [0.109155, -0.068577], [0.115757, -0.064905], [0.122359, -0.064159], [0.128961, -0.064159],
+  [0.135563, -0.065591], [0.142165, -0.067109], [0.148768, -0.068517], [0.15537, -0.070059],
+  [0.161972, -0.071444], [0.168574, -0.073009], [0.175176, -0.07437], [0.181778, -0.075959],
+  [0.18838, -0.077297], [0.194982, -0.078466], [0.201585, -0.078909], [0.202465, -0.079042],
+  [0.208187, -0.080383], [0.214789, -0.080383], [0.221391, -0.084028], [0.227993, -0.085856],
+  [0.234595, -0.083333], [0.241197, -0.083333], [0.247799, -0.083333], [0.254401, -0.083333],
+  [0.259683, -0.083333], [0.261004, -0.083333], [0.267606, -0.083333], [0.274208, -0.082692],
+  [0.28081, -0.081959], [0.287412, -0.081858], [0.294014, -0.081858], [0.300616, -0.079579],
+  [0.307218, -0.077434], [0.31382, -0.077244], [0.320423, -0.076144], [0.327025, -0.075044],
+  [0.333627, -0.074484], [0.340229, -0.074005], [0.346831, -0.073203], [0.353433, -0.075959],
+  [0.360035, -0.074924], [0.366637, -0.074199], [0.373239, -0.073009], [0.379842, -0.072747],
+  [0.386444, -0.071534], [0.393046, -0.070059], [0.399648, -0.069095], [0.40625, -0.068584],
+  [0.412852, -0.067643], [0.419454, -0.066917], [0.426056, -0.065634], [0.432658, -0.064159],
+  [0.439261, -0.064159], [0.445863, -0.062684], [0.452465, -0.061814], [0.459067, -0.061088],
+  [0.465669, -0.059735], [0.472271, -0.05826], [0.478873, -0.05826], [0.485475, -0.056785],
+  [0.492077, -0.055984], [0.49868, -0.055258], [0.505282, -0.053835], [0.511884, -0.05236],
+  [0.518486, -0.05236], [0.525088, -0.050885], [0.53169, -0.050154], [0.538292, -0.04941],
+  [0.544894, -0.047935], [0.551496, -0.047935], [0.558099, -0.04646], [0.564701, -0.045051],
+  [0.571303, -0.04351], [0.577905, -0.042124], [0.584507, -0.042035], [0.591109, -0.042035],
+  [0.597711, -0.04056], [0.604313, -0.039221], [0.610915, -0.038495], [0.617518, -0.037611],
+  [0.62412, -0.036136], [0.630722, -0.036136], [0.637324, -0.034661], [0.643926, -0.033391],
+  [0.650528, -0.032666], [0.65713, -0.031711], [0.663732, -0.030236], [0.670335, -0.030236],
+  [0.676937, -0.028761], [0.683539, -0.027562], [0.690141, -0.026836], [0.696743, -0.025811],
+  [0.703345, -0.025384], [0.709947, -0.024336], [0.716549, -0.022861], [0.723151, -0.021732],
+  [0.729754, -0.021006], [0.736356, -0.019912], [0.742958, -0.019555], [0.74956, -0.018437],
+  [0.756162, -0.016962], [0.762764, -0.015903], [0.769366, -0.015487], [0.775968, -0.014451],
+  [0.78257, -0.012537], [0.789173, -0.012537], [0.795775, -0.011062], [0.802377, -0.010073],
+  [0.808979, -0.009587], [0.815581, -0.008621], [0.822183, -0.007896], [0.828785, -0.006637],
+  [0.835387, -0.005162], [0.841989, -0.004243], [0.848592, -0.003687], [0.855194, -0.002792],
+  [0.861796, -0.002066], [0.868398, -0.000737], [0.875, 0.000737], [0.881602, 0.000737],
+  [0.888204, 0.002212], [0.894806, 0.003038], [0.901408, -0.000737], [0.908011, 0.000064],
+  [0.914613, 0.000711], [0.921215, -0.000389], [0.927817, -0.000361], [0.934419, 0.000189],
+  [0.941021, 0.000737], [0.945423, 0.000737],
+];
+
+/**
+ * The hull's top through the cabin: **the deck, which the side view cannot show.**
+ *
+ * The wing is drawn across the whole cabin, so the side view's top line there is the wing's upper
+ * surface. These are the deck heights `L13` fitted — 0.0712 m at the windshield's base, dipping to
+ * 0.0572 m at 0.24 L and rising to 0.0893 m at the cabin's rear — and the greenhouse's base
+ * (`cabinDeckAt`) is the straight line between its two ends. A declared shape, named as one.
+ */
+export const CUB_CABIN_TOP: readonly HullCurvePoint[] = [
+  [0.169548, 0.062639], [0.24, 0.05036], [0.28, 0.052969], [0.34, 0.056908],
+  [0.4, 0.060843], [0.47, 0.065437], [0.54, 0.070034], [0.625, 0.078909],
+];
+
+/** A traced curve's value at a fraction of the length: linear between its own stations, clamped. */
+function hullCurveAt(curve: readonly HullCurvePoint[], t: number): number {
+  const first = curve[0] as HullCurvePoint;
+  const last = curve[curve.length - 1] as HullCurvePoint;
+  if (t <= first[0]) {
+    return first[1];
+  }
+  if (t >= last[0]) {
+    return last[1];
+  }
+  for (let index = 0; index < curve.length - 1; index += 1) {
+    const a = curve[index] as HullCurvePoint;
+    const b = curve[index + 1] as HullCurvePoint;
+    if (t <= b[0]) {
+      const run = b[0] - a[0];
+      return run === 0 ? a[1] : a[1] + ((b[1] - a[1]) * (t - a[0])) / run;
+    }
+  }
+  return last[1];
+}
+
+/** The windshield's base: forward of it the traced top line is the hull's own. */
+const CUB_DECK_FRONT_T = 0.169542;
+/** The cabin's rear ramp, from which the traced top line is the hull's spine again. */
+const CUB_DECK_REAR_T = 0.625;
+/** Where the traced top line ends and the fin's own outline begins (0.896 m aft of the nose). */
+const CUB_SPINE_END_T = 0.788732;
+/** The fin outline's aft base, on the skin at the tailpost: 0.078749 m above the thrust line. */
+const CUB_TAIL_TOP_T = 0.069322;
+
+/** The hull's measured plan half width at a fraction of the length, over that same length. */
+function cubHullHalfWidthAt(t: number): number {
+  return hullCurveAt(CUB_PLAN_HALF_WIDTH, t);
+}
+
+/** The station where the drawing's belly line first reaches the thrust line: 1.009 m aft of the nose. */
+const CUB_BELLY_MEETS_AXIS_T = 0.8882;
+
+/**
+ * The hull's measured belly line: the drawing's, never above the thrust line.
+ *
+ * Aft of the station where the read first reaches the axis the hull's bottom **is** the thrust line —
+ * the drawing's line sits on it from there to the tailpost, and its last readings wobble ±0.6 mm
+ * around it (one pixel of a 1-3 px line). That is a rule about the hull, not a smoothing of the
+ * curve: a fuselage's belly cannot rise above the datum its own side view is drawn on, and the
+ * measured bump under the cabin (0.405 m, 1.7 mm) is carried exactly.
+ */
+function cubHullBottomAt(t: number): number {
+  return t >= CUB_BELLY_MEETS_AXIS_T ? 0 : Math.min(0, hullCurveAt(CUB_SIDE_BELLY, t));
+}
+
+/**
+ * The hull's top line at a fraction of the length: the drawing's where the hull is that view's own
+ * top, the fitted deck under the greenhouse, and the fin outline's base line past the trace's end.
+ */
+function cubHullTopAt(t: number): number {
+  if (t > CUB_DECK_FRONT_T && t < CUB_DECK_REAR_T) {
+    return hullCurveAt(CUB_CABIN_TOP, t);
+  }
+  if (t <= CUB_SPINE_END_T) {
+    return hullCurveAt(CUB_SIDE_TOP, t);
+  }
+  // Past the fin's leading edge the side view draws the fin, not the spine: the hull's top is the
+  // line the traced fin outline's two base points give (0.0854 m where it springs from the spine,
+  // 0.0787 m at the tailpost) — `L14`'s reading, and the same line to within 0.3 mm.
+  const end = hullCurveAt(CUB_SIDE_TOP, CUB_SPINE_END_T);
+  return end + ((CUB_TAIL_TOP_T - end) * (t - CUB_SPINE_END_T)) / (1 - CUB_SPINE_END_T);
+}
+
+/**
+ * The aft body: **sampled from the measured curves**, which is geometry rather than smoothing.
+ *
+ * The owner's second look at the model (`L10`): "es muy cuadrado" — and the reason was a table with
+ * five stations between the cabin's rear and the tailpost, so the silhouette from the roof to the fin
+ * was four straight panels meeting at four kinks. A Super Cub's rear fuselage is a fabric-covered
+ * frame rolled round longerons: its top line drops away from the cabin's roof in one continuous
+ * curve and its belly rises to meet it at the tailpost, and its sections get rounder toward the tail
+ * as the frame narrows. `L10` wrote that curve as an explicit formula; `L16` replaces the formula
+ * with **the drawing's own two curves** — the plan's taper and the side view's belly — sampled at
+ * twenty-four stations the loft is drawn through. No subdivision, no normal smoothing, no second pass
+ * over the vertices.
+ */
+function cubAftStations(): MeasuredFuselageStation[] {
   const from = 0.625;
   const to = 1;
   const samples = 24;
-  const stations: FuselageStation[] = [];
+  const stations: MeasuredFuselageStation[] = [];
   for (let index = 1; index <= samples; index += 1) {
     const t = from + ((to - from) * index) / samples;
     const s = (t - from) / (to - from);
     stations.push({
       t,
-      // The frame narrows to a quarter of the cabin's width at the fin.
-      halfWidth: 1 - 0.72 * s ** 1.15,
-      // The top line leaves the cabin's rear along **the drawing's own spine**, which stays high to
-      // the fin: 0.0893 m at the cabin's rear, 0.0855 m where the fin's leading edge springs from it
-      // and 0.0787 m at the tailpost — the line the traced fin outline's two ends sit on (`L14`). The
-      // formula below is that line to within 0.3 mm over the whole run. The belly rises to meet it and
-      // **that rise is the drawing's**: it is already at half depth under the cabin's rear and reaches
-      // the thrust line by 0.98 L. The two lines close on a small round section at the tailpost.
-      top: 1.04 - 0.123 * s ** 1.2,
-      bottom: -0.502 * (1 - Math.min(s / 0.65, 1)) ** 1.15,
-      // Rounder aft: the crown and the belly radii grow toward the tailpost, until the section is
-      // nearly a circle instead of a rectangle with clipped corners.
+      // The plan's own taper: 0.0369 of the length at the cabin's rear, 0.0210 at 0.8 L and the
+      // 0.0063 the read stops on — there the drawing's hull closes on its own centreline, so the last
+      // stations keep the narrowest width the drawing gives instead of inventing a taper.
+      halfWidthToLength: cubHullHalfWidthAt(t),
+      topToLength: cubHullTopAt(t),
+      bottomToLength: cubHullBottomAt(t),
+      // Rounder aft, as the frame narrows: the crown and the belly radii in half widths.
       shoulder: 0.34 + 0.56 * s ** 1.1,
       corner: 0.48 + 0.44 * s ** 1.1,
     });
@@ -1206,44 +1467,49 @@ function cubAftStations(): FuselageStation[] {
   return stations;
 }
 
+/**
+ * The Super Cub's station table: **the drawing's box at every station** (`L16`).
+ *
+ * Three rings are the spinner's and stay the fractional family's; every other row is measured — half
+ * width, top line and bottom line in metres on the published 1.136 m — and the two steps the drawing
+ * draws are rows of their own, so the cabin's box (0.139 m across) and the cowl's (0.132 m) are steps
+ * in the mesh instead of a transition a loft rounds off. The aft body is `cubAftStations`'
+ * twenty-four samples of the same curves.
+ */
 const CUB_FUSELAGE_STATIONS: readonly FuselageStation[] = [
   { t: 0.0, halfWidth: 0.03, top: 0.03, bottom: -0.03, shoulder: 0.35, corner: 0.35 },
   { t: 0.015, halfWidth: 0.22, top: 0.22, bottom: -0.22, shoulder: 0.45, corner: 0.45 },
-  // The spinner's base, where the propeller disc stands: the profile's spinner length behind the
-  // tip, which the drawing draws shorter than the trainer's half a prop radius.
+  // The spinner's base, where the propeller disc stands: the profile's spinner length behind the tip.
   { t: 0.0443, halfWidth: 0.32, top: 0.32, bottom: -0.32, shoulder: 0.6, corner: 0.6 },
-  // The cowl's front face, one step out — the propeller disc a few millimetres ahead of it and the
-  // engine behind it, so the blade roots cannot sink into the cowling. It is **asymmetric about the
-  // thrust line** on this airframe: the spinner sits at the top of the round cowl and the cowl's
-  // lower lip reaches well below it, which is the drawing's own line (0.029 m over the axis, 0.076
-  // under it, 64 mm behind the spinner).
-  { t: 0.0487, halfWidth: 0.95, top: 0.34, bottom: -0.885, shoulder: 0.98, corner: 0.98 },
-  { t: 0.088, halfWidth: 1.0, top: 0.4, bottom: -0.82, shoulder: 1.0, corner: 1.0 },
-  { t: 0.132, halfWidth: 1.0, top: 0.5, bottom: -0.86, shoulder: 1.0, corner: 1.0 },
-  { t: 0.132, halfWidth: 1.0, top: 0.5, bottom: -0.86, shoulder: 1.0, corner: 1.0 },
-  // The hood rises into the windshield's base **along the drawing's smooth line**, not in one step at
-  // the cabin's front edge: the three-view's top line climbs from 0.0427 m at 0.15 m to 0.0712 m where
-  // the windshield starts, and the model used to hold the hood at 0.0519 m until the front edge and
-  // then jump 16 mm onto the glazing. `L14` takes those three readings as stations.
-  { t: 0.1435, halfWidth: 1.0, top: 0.557, bottom: -0.88, shoulder: 1.0, corner: 1.0 },
-  { t: 0.15, halfWidth: 1.0, top: 0.635, bottom: -0.9, shoulder: 1.0, corner: 1.0 },
-  // **The cabin's deck rises aft, and the greenhouse's base rises with it.** The drawing's hood line
-  // is low at the firewall (0.052 m above the thrust line) and its spine reaches 0.086 m at the
-  // cabin's rear; a flat deck at the taller height put the windshield's base 28 mm too high and
-  // buried the greenhouse's lower flank in the hull. This straight ramp is the hull's top under the
-  // cabin, so `cabinDeckAt` is the same line and the glazing's sill follows it.
-  { t: 0.169548, halfWidth: 1.0, top: 0.829, bottom: -0.97, shoulder: 0.34, corner: 0.46 },
-  { t: 0.24, halfWidth: 1.0, top: 0.6664, bottom: -1.06, shoulder: 0.34, corner: 0.46 },
-  { t: 0.28, halfWidth: 1.0, top: 0.7009, bottom: -1.105, shoulder: 0.34, corner: 0.46 },
-  { t: 0.34, halfWidth: 1.0, top: 0.753, bottom: -1.02, shoulder: 0.34, corner: 0.46 },
-  { t: 0.4, halfWidth: 1.0, top: 0.8051, bottom: -0.92, shoulder: 0.34, corner: 0.46 },
-  { t: 0.47, halfWidth: 1.0, top: 0.8659, bottom: -0.79, shoulder: 0.34, corner: 0.46 },
-  { t: 0.54, halfWidth: 1.0, top: 0.9267, bottom: -0.66, shoulder: 0.34, corner: 0.46 },
-  // The cabin's rear: the deck the roof's ramp comes down to, on the drawing's spine (0.0893 m), and
-  // the belly already on its way up.
-  { t: 0.625, halfWidth: 1.0, top: 1.04, bottom: -0.502, shoulder: 0.34, corner: 0.48 },
+  // From the cowl's face aft, the drawing's box. The face is one step out of the spinner's ring and
+  // asymmetric about the thrust line exactly as the side view draws it (0.0276 m over the axis,
+  // 0.0762 m under it, 0.0660 m a side): a round cowl, so its radii are the whole half width.
+  { t: 0.04868, halfWidthToLength: 0.0581, topToLength: 0.024336, bottomToLength: -0.067109, shoulder: 0.98, corner: 0.98 },
+  { t: 0.088028, halfWidthToLength: 0.0581, topToLength: 0.030236, bottomToLength: -0.061545, shoulder: 1, corner: 1 },
+  { t: 0.132042, halfWidthToLength: 0.05548, topToLength: 0.036885, bottomToLength: -0.064417, shoulder: 1, corner: 1 },
+  { t: 0.143486, halfWidthToLength: 0.054175, topToLength: 0.042314, bottomToLength: -0.067109, shoulder: 1, corner: 1 },
+  { t: 0.15, halfWidthToLength: 0.05339, topToLength: 0.047493, bottomToLength: -0.068928, shoulder: 1, corner: 1 },
+  { t: 0.169542, halfWidthToLength: 0.053275, topToLength: 0.062639, bottomToLength: -0.073009, shoulder: 0.34, corner: 0.46 },
+  { t: 0.21294, halfWidthToLength: 0.052088, topToLength: 0.055076, bottomToLength: -0.080383, shoulder: 0.34, corner: 0.46 },
+  { t: 0.222007, halfWidthToLength: 0.060858, topToLength: 0.053496, bottomToLength: -0.084849, shoulder: 0.34, corner: 0.46 },
+  { t: 0.239965, halfWidthToLength: 0.061241, topToLength: 0.050366, bottomToLength: -0.083333, shoulder: 0.34, corner: 0.46 },
+  { t: 0.280018, halfWidthToLength: 0.061241, topToLength: 0.05297, bottomToLength: -0.082047, shoulder: 0.34, corner: 0.46 },
+  { t: 0.339965, halfWidthToLength: 0.061241, topToLength: 0.056905, bottomToLength: -0.073741, shoulder: 0.34, corner: 0.46 },
+  { t: 0.4, halfWidthToLength: 0.061241, topToLength: 0.060843, bottomToLength: -0.068977, shoulder: 0.34, corner: 0.46 },
+  { t: 0.446831, halfWidthToLength: 0.060657, topToLength: 0.063917, bottomToLength: -0.062684, shoulder: 0.34, corner: 0.46 },
+  { t: 0.455898, halfWidthToLength: 0.047502, topToLength: 0.064512, bottomToLength: -0.061209, shoulder: 0.34, corner: 0.48 },
+  { t: 0.469982, halfWidthToLength: 0.047108, topToLength: 0.065436, bottomToLength: -0.058924, shoulder: 0.34, corner: 0.48 },
+  { t: 0.539965, halfWidthToLength: 0.043968, topToLength: 0.070032, bottomToLength: -0.048871, shoulder: 0.34, corner: 0.48 },
+  { t: 0.625, halfWidthToLength: 0.036902, topToLength: 0.078909, bottomToLength: -0.036136, shoulder: 0.34, corner: 0.48 },
   ...cubAftStations(),
 ];
+
+
+
+
+
+
+
 
 /**
  * One airframe's shapes: everything the data file cannot carry, declared once.
@@ -1268,7 +1534,15 @@ export interface ShapeProfile {
     readonly widthToWingspan: number;
     /** Fuselage (cabin) depth as a share of the published wingspan. */
     readonly heightToWingspan: number;
-    /** The section family, station by station, in fractions of the visible length. */
+    /**
+     * The section family, station by station, in fractions of the visible length.
+     *
+     * A profile declares one family throughout: this airframe's own width and height with the
+     * sections' proportions (`FractionalFuselageStation`), or the box itself where a drawing gives it
+     * (`MeasuredFuselageStation`). `airframeDimensions` reads both through one expression, so a
+     * profile that mixes them — the Cub's three spinner rings are declared, its hull measured — is
+     * a table, not a second code path.
+     */
     readonly stations: readonly FuselageStation[];
   };
   readonly wing: {
@@ -1377,6 +1651,16 @@ export interface ShapeProfile {
     readonly riseToFuselageDepth: number;
     /** The cabin's width over the fuselage's width. */
     readonly widthToFuselageWidth: number;
+    /**
+     * Which hull width the greenhouse is as wide as.
+     *
+     * `deck` — one width for the whole greenhouse: the hull's at the cabin's **middle** station, which
+     * is the Ranger's mesh to the last vertex. `hull` — the hull's own half width at the greenhouse's
+     * front and rear stations, interpolated between them (the Super Cub): its hull is 0.0598 m a side
+     * where the glazing begins and 0.0696 m at the cabin's rear, and a single width taken at the middle
+     * would make the windshield overhang the hull by 9 mm a side (`L16`).
+     */
+    readonly widthFrom: 'deck' | 'hull';
     /** The greenhouse's corner radius over its half width. */
     readonly cornerToHalfWidth: number;
     /** The glazing's lower edge above the deck, over the greenhouse's height. */
@@ -1452,6 +1736,8 @@ export const RANGER_PROFILE: ShapeProfile = {
     base: 'deck',
     riseToFuselageDepth: CABIN_RISE_TO_FUSELAGE_DEPTH,
     widthToFuselageWidth: CABIN_WIDTH_TO_FUSELAGE_WIDTH,
+    // One greenhouse width, taken at the cabin's middle: the Ranger's own mesh, unchanged.
+    widthFrom: 'deck',
     cornerToHalfWidth: CABIN_CORNER_TO_HALF_WIDTH,
     sillToHeight: CABIN_SILL_TO_HEIGHT,
     // The Ranger's front ring, unchanged: a sixth of the rise above the deck.
@@ -1679,6 +1965,9 @@ export const CUB_PROFILE: ShapeProfile = {
     // line, which with the 6 % section on it puts the wing's top at the drawing's own 0.1416 m.
     riseToFuselageDepth: 0.343,
     widthToFuselageWidth: 0.98,
+    // The greenhouse follows the hull's own measured width, station by station: 0.117 m across where
+    // the glazing begins, 0.136 m at the cabin's rear, so the windshield cannot overhang the hull.
+    widthFrom: 'hull',
     // A rounded greenhouse: the owner's photograph shows a deep cabin whose glazing wraps a
     // crown that turns into the sides, not the box with 0.12 corners the first Cub was drawn as.
     // Half the half width is a radius the roof flat still lives inside (a 33 mm flat roof on a
@@ -1766,11 +2055,68 @@ export function fuselageSectionRadii(section: FuselageSection): {
   return { shoulder, belly };
 }
 
-/** The station table's entry at a fraction of the length, interpolated. */
+/**
+ * One station as the builder reads it: the box in metres, the two radii still as shares of the
+ * section's own half width.
+ *
+ * The intermediate `fuselageShapeAt` multiplies — nothing else reads it, and it exists so the two
+ * declared families (a ratio of one scalar, or a measured box) come out of one expression.
+ */
+interface InterpolatedStation {
+  readonly t: number;
+  readonly halfWidth: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly shoulder: number;
+  readonly corner: number;
+}
+
+/** Whether a station carries its own measured box. */
+function isMeasuredStation(
+  station: FuselageStation,
+): station is MeasuredFuselageStation {
+  return 'halfWidthToLength' in station;
+}
+
+/** One declared station's box in metres, with its radii as shares. */
+function declaredStationBox(
+  station: FuselageStation,
+  frame: FuselageFrame,
+): InterpolatedStation {
+  if (isMeasuredStation(station)) {
+    return {
+      t: station.t,
+      halfWidth: station.halfWidthToLength * frame.length,
+      top: station.topToLength * frame.length,
+      bottom: station.bottomToLength * frame.length,
+      shoulder: station.shoulder,
+      corner: station.corner,
+    };
+  }
+  return {
+    t: station.t,
+    halfWidth: (frame.fuselageWidth / 2) * station.halfWidth,
+    top: (frame.fuselageHeight / 2) * station.top,
+    bottom: (frame.fuselageHeight / 2) * station.bottom,
+    shoulder: station.shoulder,
+    corner: station.corner,
+  };
+}
+
+/**
+ * The station table's entry at a fraction of the length, interpolated.
+ *
+ * The two families interpolate in their own units, and that is not a detail: a fractional table is
+ * interpolated **as ratios** and multiplied by the airframe's width and height afterwards, which is
+ * the arithmetic this file has always run, so the Ranger's hull is bit-identical to the mesh it had
+ * before a measured family existed. A segment with a measured end is interpolated in metres, which
+ * is what a box measured off a drawing means.
+ */
 function stationAt(
   stations: readonly FuselageStation[],
   t: number,
-): FuselageStation {
+  frame: FuselageFrame,
+): InterpolatedStation {
   const clamped = Math.min(Math.max(t, 0), 1);
   for (let index = 0; index < stations.length - 1; index += 1) {
     const current = stations[index] as FuselageStation;
@@ -1778,17 +2124,30 @@ function stationAt(
     if (clamped <= next.t) {
       const span = next.t - current.t;
       const blend = span > 0 ? (clamped - current.t) / span : 0;
+      const radius = (from: number, to: number): number => from + (to - from) * blend;
+      if (isMeasuredStation(current) || isMeasuredStation(next)) {
+        const a = declaredStationBox(current, frame);
+        const b = declaredStationBox(next, frame);
+        return {
+          t: clamped,
+          halfWidth: radius(a.halfWidth, b.halfWidth),
+          top: radius(a.top, b.top),
+          bottom: radius(a.bottom, b.bottom),
+          shoulder: radius(current.shoulder, next.shoulder),
+          corner: radius(current.corner, next.corner),
+        };
+      }
       return {
         t: clamped,
-        halfWidth: current.halfWidth + (next.halfWidth - current.halfWidth) * blend,
-        top: current.top + (next.top - current.top) * blend,
-        bottom: current.bottom + (next.bottom - current.bottom) * blend,
-        shoulder: current.shoulder + (next.shoulder - current.shoulder) * blend,
-        corner: current.corner + (next.corner - current.corner) * blend,
+        halfWidth: (frame.fuselageWidth / 2) * radius(current.halfWidth, next.halfWidth),
+        top: (frame.fuselageHeight / 2) * radius(current.top, next.top),
+        bottom: (frame.fuselageHeight / 2) * radius(current.bottom, next.bottom),
+        shoulder: radius(current.shoulder, next.shoulder),
+        corner: radius(current.corner, next.corner),
       };
     }
   }
-  const last = stations[stations.length - 1] as FuselageStation;
+  const last = declaredStationBox(stations[stations.length - 1] as FuselageStation, frame);
   return { ...last, t: 1 };
 }
 
@@ -1812,15 +2171,15 @@ export interface FuselageFrame {
 
 /** The fuselage's section at a fraction of the length from the spinner. */
 export function fuselageShapeAt(frame: FuselageFrame, t: number): FuselageSection {
-  const station = stationAt(frame.stations, t);
+  const station = stationAt(frame.stations, t, frame);
   // The plan measures every corner *against the section's own half width*, so the two radii
   // are that share of the local width: a section that narrows toward the tail keeps the same
   // family shape instead of growing a radius wider than itself.
-  const halfWidth = (frame.fuselageWidth / 2) * station.halfWidth;
+  const halfWidth = station.halfWidth;
   return {
     halfWidth,
-    top: (frame.fuselageHeight / 2) * station.top,
-    bottom: (frame.fuselageHeight / 2) * station.bottom,
+    top: station.top,
+    bottom: station.bottom,
     shoulder: halfWidth * station.shoulder,
     corner: halfWidth * station.corner,
   };
@@ -2274,6 +2633,16 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   // `CABIN_CORNER_TO_HALF_WIDTH`, the family it always had — and not the hull's new shoulder and
   // belly radii, which belong to the fuselage the cabin stands on.
   const cabinHalfWidth = deckSection.halfWidth * profile.cabin.widthToFuselageWidth;
+  // A cabin whose width follows the hull reads the hull at its own front and rear stations (`widthFrom`
+  // `hull`); a cabin of one width writes the middle's number to both ends, which is the same double
+  // the Ranger's mesh has always used.
+  const cabinWidthAt = (x: number): number =>
+    profile.cabin.widthFrom === 'hull'
+      ? fuselageShapeAt(frame, (noseX - x) / geometry.overallLength).halfWidth *
+        profile.cabin.widthToFuselageWidth
+      : cabinHalfWidth;
+  const cabinHalfWidthFront = cabinWidthAt(cabinFrontX);
+  const cabinHalfWidthRear = cabinWidthAt(cabinRearX);
   const cabinCorner = cabinHalfWidth * profile.cabin.cornerToHalfWidth;
   const frontX = cabinFrontX;
   const rearX = cabinRearX;
@@ -2293,6 +2662,8 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     roofY: deckSection.top + cabinHeight,
     height: cabinHeight,
     halfWidth: cabinHalfWidth,
+    halfWidthFront: cabinHalfWidthFront,
+    halfWidthRear: cabinHalfWidthRear,
     roofHalfWidth: cabinHalfWidth - cabinCorner,
     corner: cabinCorner,
     sillY: deckSection.top + cabinHeight * profile.cabin.sillToHeight,
@@ -2429,7 +2800,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     // its lower part is buried in the hull — the Ranger's mesh, unchanged.
     baseY:
       finOutline === undefined
-        ? (fuselageHeight / 2) * (stations[stations.length - 1] as FuselageStation).bottom
+        ? fuselageShapeAt(frame, 1).bottom
         : fuselageTopAt(frame, tailX + finRootChord),
     // Absent on the Ranger: its outline is the trapezium, unchanged.
     ...(finOutline === undefined ? {} : { outline: finOutline }),
@@ -2544,12 +2915,21 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
   const struts: StrutDimensions[] = [];
   for (const side of [-1, 1]) {
     for (const offset of [1, -1]) {
+      const rootX = strutTipX + offset * strutRootX;
+      // On the flat slab side, where the real brace's fitting is bolted — and read from the hull at
+      // the strut's **own** station, not from one width for the whole airframe: the Super Cub's hull
+      // is 0.0696 m a side under the cabin and 0.0598 at the windshield's shoulder, so a scalar would
+      // either float the brace or bury it. On the Ranger that station's share is exactly 1.0, so its
+      // roots are the same two points they have always been.
+      const rootSection = fuselageShapeAt(
+        frame,
+        (noseX - rootX) / geometry.overallLength,
+      );
       struts.push({
-        // On the flat slab side, where the real brace's fitting is bolted.
         root: {
-          x: strutTipX + offset * strutRootX,
+          x: rootX,
           y: -fuselageHeight * 0.2,
-          z: side * (fuselageWidth / 2),
+          z: side * rootSection.halfWidth,
         },
         tip: { x: strutTipX, y: strutTipY, z: side * strutTipZ },
       });
@@ -3815,17 +4195,42 @@ export function cabinSillAt(cabin: CabinDimensions, x: number): number {
   return cabinDeckAt(cabin, x) + cabinRiseAt(cabin, x) * cabin.sillToHeight;
 }
 
+/**
+ * The greenhouse's half width at its own station: its front and rear, interpolated.
+ *
+ * A cabin of one width returns that width at every station, because its two ends are that number —
+ * which is the Ranger's mesh, unchanged to the last vertex.
+ */
+export function cabinHalfWidthAt(cabin: CabinDimensions, x: number): number {
+  const run = cabin.frontX - cabin.rearX;
+  if (run <= 0) {
+    return cabin.halfWidthFront;
+  }
+  const t = Math.min(Math.max((cabin.frontX - x) / run, 0), 1);
+  return cabin.halfWidthFront + (cabin.halfWidthRear - cabin.halfWidthFront) * t;
+}
+
 /** One greenhouse section: a rounded rectangle from the deck up to a local top. */
-function cabinSectionAt(cabin: CabinDimensions, top: number, bottom: number): FuselageSection {
+function cabinSectionAt(
+  cabin: CabinDimensions,
+  x: number,
+  top: number,
+  bottom: number,
+): FuselageSection {
   // The greenhouse is the cabin's own rounded rectangle: one radius at both the roof and the
   // deck, which is what keeps its flat roof and its flat-topped roof band. The hull's shoulder
   // and belly radii are the *fuselage's* family and would round the cabin's roof away.
+  const halfWidth = cabinHalfWidthAt(cabin, x);
+  // The corner radius is the cabin's own, scaled by how much narrower this station is than the
+  // cabin's middle: on a greenhouse of one width the ratio is exactly 1, and its ring is the mesh it
+  // has always been.
+  const corner = cabin.halfWidth === 0 ? cabin.corner : cabin.corner * (halfWidth / cabin.halfWidth);
   return {
-    halfWidth: cabin.halfWidth,
+    halfWidth,
     top,
     bottom,
-    shoulder: cabin.corner,
-    corner: cabin.corner,
+    shoulder: corner,
+    corner,
   };
 }
 
@@ -3904,7 +4309,7 @@ function cabinTopAt(cabin: CabinDimensions, x: number): number {
 export function cabinGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const { cabin } = dimensions;
   const rings = cabinStations(cabin).map(({ x, top, bottom }) => {
-    const section = cabinSectionAt(cabin, top, bottom);
+    const section = cabinSectionAt(cabin, x, top, bottom);
     return fuselageRingPoints(section).map((point) => new Vector3(x, point.y, point.z));
   });
   // The whole greenhouse is the body colour: "los pilares, el alero y el techo llevan el color
@@ -3931,7 +4336,7 @@ function glazingHalfArc(
   scale: number,
   floor: number = cabinSillAt(cabin, x),
 ): { y: number; z: number }[] {
-  const section = cabinSectionAt(cabin, cabinTopAt(cabin, x), cabinDeckAt(cabin, x));
+  const section = cabinSectionAt(cabin, x, cabinTopAt(cabin, x), cabinDeckAt(cabin, x));
   return glazingProfileHalf(section, floor).map((point) => scaledPoint(section, point, scale));
 }
 

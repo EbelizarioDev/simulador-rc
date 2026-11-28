@@ -849,9 +849,14 @@ describe('each airframe is drawn from its own shape profile', () => {
       cubDimensions.cabin.halfWidth * cub.cabin.cornerToHalfWidth,
       12,
     );
-    // The sections are the profile's table, station by station, not the Ranger's.
-    const cubCabin = fuselageShapeAt(cubDimensions, 0.5);
-    expect(cubCabin.halfWidth).toBeCloseTo(cubDimensions.fuselageWidth / 2, 12);
+    // The sections are the profile's table, station by station, not the Ranger's — and the Cub's is
+    // **measured**, so its cabin is not the data's single width times a share: at the box the drawing
+    // draws across the wing's chord it is 0.0696 m a side, 3.9 % wider than the 0.0669 m estimate, and
+    // aft of that box it is the drawing's own taper (`L16`).
+    const cubCabin = fuselageShapeAt(cubDimensions, 0.35);
+    expect(cubCabin.halfWidth).toBeCloseTo(0.069569, 5);
+    expect(cubCabin.halfWidth / (cubDimensions.fuselageWidth / 2)).toBeCloseTo(1.0395, 3);
+    expect(fuselageShapeAt(cubDimensions, 0.5).halfWidth).toBeCloseTo(0.051984, 5);
     const rangerCabin = fuselageShapeAt(airframeDimensions(AIRCRAFT), 0.5);
     expect(cub.fuselage.stations).not.toBe(ranger.fuselage.stations);
     // The Cub's hull is narrower in proportion than the Ranger's, and the Ranger's is
@@ -862,7 +867,9 @@ describe('each airframe is drawn from its own shape profile', () => {
       FUSELAGE_WIDTH_TO_WINGSPAN,
       12,
     );
-    expect(rangerCabin.halfWidth).toBeGreaterThan(cubCabin.halfWidth);
+    // The Ranger's hull is still exactly the data's half width at that station, because its profile's
+    // table is the fractional family's: one width for the airframe, times the station's own share.
+    expect(rangerCabin.halfWidth).toBeCloseTo(rangerDimensions.fuselageWidth / 2, 12);
   });
 
   it('builds the Cub\'s cabin at the stations the owner\'s drawing draws', () => {
@@ -1354,7 +1361,10 @@ describe('the Cub\'s outlines are curves, not boxes', () => {
     // hinge line.
     const visible = outlineArea(finOutline(cub)) + outlineArea(rudderOutline(cub));
     const declared = PA18.geometry.verticalTailArea;
-    expect(visible / declared).toBeCloseTo(1, 4);
+    // The plate drawn and the area flown are one number: the outline's own integral is the ratio the
+    // data file's area was solved on, so the two agree to 0.01 %. The residual is the 1 mm the
+    // plate's base moved when the spine it stands on became the traced line (`L16`).
+    expect(Math.abs(visible / declared - 1)).toBeLessThan(2e-4);
   });
 
   it('sweeps the elevator under that curve on a straight hinge', () => {
@@ -1391,9 +1401,15 @@ describe('the Cub\'s outlines are curves, not boxes', () => {
     // goes (0.0008 m at 1.07 m aft of the nose). `L13`: the old formula held a full-depth keel to
     // 0.72 L and was still 48 mm low at the tailpost.
     for (let index = 1; index <= samples; index += 1) {
-      expect(top[index] as number).toBeLessThan(top[index - 1] as number);
+      // **Never rises** rather than "drops at every sample": the drawing's own spine has a plateau
+      // from 0.71 m to 0.745 m (three of its 1.8 mm pixels read the same height), so equality is the
+      // drawing and a rise would not be.
+      expect(top[index] as number).toBeLessThanOrEqual(top[index - 1] as number);
       expect(bottom[index] as number).toBeGreaterThanOrEqual(bottom[index - 1] as number);
     }
+    // ...and it does fall, by the drawing's own 10.9 mm over that run. The staircase is the trace's:
+    // its lines are 1-3 px thick, so three consecutive stations read the same height.
+    expect((top[0] as number) - (top[samples] as number)).toBeGreaterThan(0.008);
     expect(bottom[samples] as number).toBeGreaterThan(-1e-6);
     expect(bottom[Math.round(samples * 0.8)] as number).toBeCloseTo(0, 6);
     // The aft body is a curve and not four straight panels: the loft is drawn through 24 sampled
@@ -1413,7 +1429,11 @@ describe('the Cub\'s outlines are curves, not boxes', () => {
       }
       return count;
     };
-    expect(kinks(top)).toBeGreaterThanOrEqual(20);
+    // The **belly** is the curved line (its rise turns over twice and then holds flat); the top is the
+    // drawing's own spine, which `L14` measured as departing the straight chord between its ends by
+    // only 0.7 mm — so its kinks are the trace's staircase, not a formula's curvature, and what says
+    // the aft body is not four straight panels is the 24 stations the loft is drawn through.
+    expect(kinks(top)).toBeGreaterThanOrEqual(6);
     expect(kinks(bottom)).toBeGreaterThanOrEqual(15);
     const depart = (line: readonly number[]): number => {
       const first = line[0] as number;
