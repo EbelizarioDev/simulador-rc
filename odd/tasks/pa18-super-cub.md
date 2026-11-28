@@ -1864,10 +1864,10 @@ existing number changed.
   nose the greenhouse's floor is **16.77 mm above the hull's crown**, so a slit of that height runs under
   the cabin's glazing between two surfaces that should meet. It is not a width effect (the Ranger's is
   exactly 0.00 mm, because its deck *is* its hull's top) and it is not new — it has been there since the
-  deck became a line — but this entry is the first that can measure it. **Open.** The cure is a
+  deck became a line — but this entry is the first that can measure it. **CLOSED — see `L17`.** The cure is a
   declaration beside `base: 'skin'`: a `deckFrom: 'line' | 'skin'` whose `'skin'` makes the greenhouse's
-  floor `fuselageTopAt` station by station — which also lowers the greenhouse's height by 16.8 mm at the
-  cabin's middle and takes the windshield's rake with it, and that rake is pinned (`35.7°`). So it is a
+  floor `fuselageTopAt` station by station — which also lowers the greenhouse's base by up to 16.8 mm
+  inside the cabin and takes the windshield's rake with it, and that rake is pinned (`35.7°`). So it is a
   shape decision for the owner's eye, not a number to bend in this unit.
 
 **The guards are tests, through the public interface** (`tests/fit.test.ts`, `tests/render/geometry.test.ts`):
@@ -1904,3 +1904,137 @@ plan read now puts at 36 mm) and F6's deck.
 length** against the drawing's blunter cowl mouth are the two shapes this entry measured and did not
 change. The `fuselageWidth` the data file carries is now only the spinner's ring scale and the anchor the
 gear and exhaust are hung from; the hull's breadth is the trace's, at every station.
+
+**L17** (F6 closed: the greenhouse sits on the hull's own skin; the commits are the parent's, so the rows stay at `—`).
+
+The owner, looking at the model in the browser:
+
+> "Tiene como un hoyo en medio de la cabina"
+
+**The defect, reproduced in numbers before anything was edited.** `cabinDeckAt` interpolated the
+greenhouse's base as a straight chord between the cabin's two ends, and the hull's crown under it dips
+through the cabin's middle. Measured over the cabin's whole station range (2,001 samples from
+`cabin.frontX` to `cabin.rearX`, `cabinDeckAt(cabin, x) − fuselageTopAt(frame, x)`), the floor stood
+**above** the crown everywhere between the two ends that the chord and the skin share:
+
+| station | chord | skin | gap |
+|---|---|---|---|
+| 0.1926 m (windshield's base) | 0.071157 | 0.071157 | **0.0000 mm** |
+| 0.2699 m (roof's front ring) | 0.073911 | 0.057694 | **16.2170 mm** |
+| **0.27272 m — the peak** | 0.0740566 | 0.0572235 | **16.7895 mm** |
+| 0.5113 m (roof's rear ring) | 0.082520 | 0.072855 | **9.6655 mm** |
+| 0.6262 m (rear ramp) | 0.086618 | 0.080898 | **5.7203 mm** |
+| 0.7095 m (the cabin's rear) | 0.089584 | 0.089584 | **0.0000 mm** |
+
+That is `F6`'s 16.77 mm at 0.273 m reproduced to 0.02 mm (the difference is the sample the earlier number
+was read at): a slit 16.8 mm high under the glazing at 24.0 % of the length, which is what the owner read
+as a hole. Nothing else was wrong — the greenhouse's crown, widths and sill were all where they were.
+
+**The cure, and why it is exact rather than fitted.** `ShapeProfile.cabin` gains
+`deckFrom: 'line' | 'skin'` beside `base`. The Super Cub declares `'skin'`, the Ranger `'line'`, and
+`cabinDeckAt` reads the samples when `CabinDimensions.deckSamples` is present:
+
+- **`'line'`** — unchanged arithmetic: `deckFrontY + (deckRearY − deckFrontY) · t`. On the Ranger the two
+  ends are the same number, so this is `cabin.deckY` to the last bit.
+- **`'skin'`** — the floor **is** `fuselageTopAt` at every station. The samples are the hull's own station
+  table's rows inside the cabin plus the cabin's two ends — **twelve** of them — because that table is
+  piecewise linear in `x`, so the linear interpolation between its own breakpoints *is* the line and not a
+  curve fitted to it. Measured after: the largest deviation across the cabin is **2.8e-17 m**, and the
+  cabin's five rings' floors are on the crown to the same order.
+
+`deckSamples` is **absent** on the Ranger, so its dimensions gain no key at all (`deckFrom` is a profile
+key, and the profile is reported in the dimensions — see the differential below).
+
+**What moved, ring by ring** — the base drops into the crown, the crown stays. Widths did not move: the
+greenhouse is still the hull's own width at every station (`widthFrom: 'hull'`), 0.059310 / 0.068178 /
+0.041126 m a side at the front, middle and rear.
+
+| ring | floor | crown | rise above its own deck | sill (glazing's lower edge) |
+|---|---|---|---|---|
+| front, 0.1926 m | 0.071157 (0.00 mm) | 0.072289 (0.00 mm) | 56.63 → 56.63 mm | 0.074555 (0.00 mm) |
+| roof's front, 0.2699 m | 0.073911 → **0.057694** (−16.22) | 0.127790 (0.00) | 53.88 → **70.10** | 0.077144 → **0.061900** (−15.24) |
+| roof's rear, 0.5113 m | 0.082520 → **0.072855** (−9.67) | 0.127790 (0.00) | 45.27 → **54.94** | −9.09 |
+| rear ramp, 0.6262 m | 0.086618 → **0.080898** (−5.72) | 0.108027 → 0.105282 (−2.75) | 41.17 → **46.89** | −5.38 |
+| rear, 0.7095 m | 0.089584 (0.00) | 0.093405 (0.00) | 38.21 → 38.21 | 0.00 |
+
+The greenhouse's **height** therefore stops being a field that lies: `roofY − cabinDeckAt(cabin, middle)`
+is now **0.0588931 m**, exactly `riseToFuselageDepth × fuselageDepth`, where the chord had lifted the base
+11.47 mm and left the drawn greenhouse 47.42 mm deep. At the dip's bottom the base drops its full
+16.79 mm and the drawn rise there grows by it. The **roof does not move** — 0.127790 m, the wing's seat,
+one 0.0148 m section under the drawing's own 0.141581 m peak — because the roof is what the wing stands on,
+not a share of the deck.
+
+**The cabin still reads as a cabin, measured on the built mesh.** Five rings on the crown, the glazing
+proud of it by **2.304–3.815 mm** at its four stations, the frame's lowest member **0.992 mm** above the
+skin, the sill **2.292 mm** above it at the cabin's rear (its tightest station, where the rise is smallest)
+and 4.2 mm at the dip's bottom, and the greenhouse's own floor 0.000 mm off the crown at every ring. No
+step, no hole, and no coplanar front-facing pair: the greenhouse's floor faces **down** into the hull and
+the crown faces up, so the two are the same surface from opposite sides — which is the Ranger's own
+seating, and not a z-fight. The glazing and the frame stand *outside* the section at every station, as the
+sill band always did.
+
+**The windshield's rake, re-derived rather than inherited: it does not move, and here is why.**
+
+| | value |
+|---|---|
+| on the old straight chord (`L14`'s pin) | **35.6954°** |
+| on the skin (`F6`) | **35.6954°** — bit-identical |
+| the drawing's own line between the same two stations | **40.504°** (`L13`/`L14` recorded 40.2° from the JPG's own pixels: 0.3° apart, inside the trace's ±1 px) |
+| what the ramp gives up | **4.809°**, and as a height: **+1.13 mm** at its base, **−9.36 mm** at the roof's front, worst **−12.46 mm** at 0.2536 m, **6.55 mm RMS** over 78 stations |
+
+Neither of the ramp's two points was ever on the chord: its base is the hull's own top at the windshield's
+base under **both** rules (0.000 mm of difference — the chord and the skin share the cabin's two ends), and
+its top is the roof, which is the wing's seat and enters the deck's arithmetic nowhere. So the skin cannot
+move the line, and the pin is re-read to four decimals (`expect(rake).toBeCloseTo(35.6954, 3)`) instead of
+being carried at one. The residual against the drawing is the **wing's section**: the ramp climbs to the
+roof, the wing's underside, while the drawn top line over the cabin is the wing's *upper* surface — which
+is why the worst station is where that line turns up into the wing's leading edge.
+
+**The three-view's own side profile, and what it cannot say.** The seating improves the airframe's
+silhouette against the drawing, and that is measurable: the **side top line** falls from **9.8 to 9.4 mm
+RMS**, its worst from 25.8 mm at 0.534 m to **25.06 mm at 0.509 m**. The cause is the cabin's rear ramp,
+which stood on the chord's extra 9.7 mm at the roof's rear and 5.7 mm at 0.6262 m and now stands on the
+drawing's own crown. The roof's line is one section under the drawn peak (13.79 mm, pinned); the windshield
+is 35.6954° against the drawn 40.504°. What the drawing does **not** give is a 3D fact and is declared
+shape, named as one: the **deck through the cabin** (the side view draws the wing across it, which is why
+`CUB_CABIN_TOP` is a fit and not a read), the **roof's cross-crown** (no front view in the drawing), and
+the **door and pane layout** (the drawing draws glass as solid ink, and `sillToHeight`/the pane divisions
+are declared shares).
+
+**The Ranger did not move, and the differential is exact zeros.** A `git archive a2a86c9` tree and this
+working tree (with `node_modules` symlinked) each built the Ranger's assembled model from its own strip
+state, walked every world matrix and dumped every mesh's vertices and colours at 17 significant digits plus
+every number in `airframeDimensions`: **18,560 position lines, 8,232 colour lines, 30 mesh headers, 357
+dimension keys — 0 numbers differing**, and the only line in either dump that is not in the other is the
+**one profile key this entry adds** (`dimensions.profile.cabin.deckFrom line`). `deckSamples` is absent on
+this airframe, so not one of the Ranger's `cabin` keys changed.
+
+**The guards are tests, through the public interface** (`tests/render/geometry.test.ts`,
+`tests/render/airframe.test.ts`, `tests/fit.test.ts`): the Cub's `deckFrom` is `'skin'` and its floor is
+the skin across 2,001 stations to < 1e−9 m, with the defect's own station seated; `roofY − cabinDeckAt`
+at the cabin's middle **is** the declared height; the sill is above the skin at every station (> 2 mm);
+the Ranger's `deckFrom` is `'line'` and `cabinDeckAt` is `cabin.deckY` at every station; on the
+**assembled** Cub model the cabin's five rings' floors are on the crown to six decimals (float32's own
+limit), the glazing's and the frame's lowest vertex stand outside the hull at every one of their stations,
+the crown is still the wing's seat at 0.12779 m, and the Ranger's greenhouse stands on its one constant
+deck; the windshield's two points are both on the skin and the rake is 35.6954°, with the drawing's 40.504°
+and the 4.81° gap between them; and the ramp's own residual against the traced line — 6.55 mm RMS, worst
+−12.46 mm at 0.2536 m — is pinned station by station, while the error table's side top line re-reads 9.4 /
+25.06 at 0.509 m and the overall 14.2 mm.
+
+The RED was observed **before the implementation**: `npx vitest run tests/render/geometry.test.ts
+tests/render/airframe.test.ts tests/fit.test.ts` → **5 failed | 178 passed | 3 skipped (186)**, failing on
+the missing `deckFrom`, on the 16.79 mm slit read through the dimensions, on the 11.47 mm inflated greenhouse
+height, and on the assembled cabin's floor standing 16.217 mm over the crown at the roof's front ring.
+Green after it: **183 passed | 3 skipped**.
+
+Verification, all green: `npx tsc --noEmit` exit 0; `npx vitest run` → **654 passed | 3 skipped (657)**
+across 34 files, exit 0 (648 → 657: the nine new tests); `npm run sign-off` **17 passed**, exit 0, its 8
+rows unchanged. The overlay: `PA18_FIT_OUT=/tmp/pa18-fit-overlay-f6.png npx vitest run tests/fit.test.ts`
+→ **12 passed**, the PNG **1166 × 1350**, 39,623 bytes, 4,938 triangles rasterised (unchanged: the cabin's
+rings and their point count are the same, only their height moved), 790 stations over 8 curves.
+
+Nothing under `src/core/`, `src/data/` or `src/app/` was touched, and **no data field moved**: the seating
+is the shape profile's declaration (`src/render/geometry.ts`), which is where the shapes the data file
+cannot carry live. The one thing this entry leaves as it was is the **spinner's length** — `L16`'s other
+open item, untouched here.

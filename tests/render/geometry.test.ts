@@ -31,7 +31,9 @@ import { aircraftById } from '../../src/data/aircraft/registry';
 import {
   airframeDimensions,
   aileronGeometry,
+  cabinDeckAt,
   cabinGeometry,
+  cabinSillAt,
   canopyFrameGeometry,
   canopyGeometry,
   elevatorGeometry,
@@ -949,7 +951,11 @@ describe('the windshield rake is the profile\'s, measured on the cabin', () => {
     // way up that rise, so the drawn ramp is 0.98 of the 36.2° deck-to-crown line — it was 39.5°
     // when the front edge started a sixth of the way up over a hood 19 mm lower, and the 4.5° it
     // gave up is the hood coming onto the drawing's own smooth line.
-    expect(rake).toBeCloseTo(35.7, 1);
+    //
+    // `F6` re-read this pin on the **skin** instead of on the straight deck line, and it did not
+    // move: both of the ramp's two points were already off that line (see the F6 suite below), so
+    // the rake is re-derived here to four decimals rather than inherited at one.
+    expect(rake).toBeCloseTo(35.6954, 3);
     // ...and the glazing sits on that plane rather than tilting off it: the pane stands proud
     // of the section it follows, which flattens its own measured rise by a whisker.
     const paneStations = [
@@ -988,6 +994,80 @@ describe('the windshield rake is the profile\'s, measured on the cabin', () => {
     expect(cub.cabin.corner / cub.cabin.halfWidth).toBeGreaterThan(0.4);
     expect(cub.profile.cabin.cornerToHalfWidth).toBeGreaterThan(0.4);
     expect(ranger.cabin.corner / ranger.cabin.halfWidth).toBeCloseTo(0.35, 9);
+  });
+});
+
+/**
+ * F6: the greenhouse's floor is the hull's own skin, station by station.
+ *
+ * `L16` measured this defect and left it open. `cabinDeckAt` interpolated the greenhouse's base as a
+ * **straight line** between the cabin's two ends, and the hull's crown dips below that line through
+ * the cabin's middle: at **0.2727 m aft of the nose** the floor stood **16.79 mm** above the crown,
+ * a slit under the glazing between two surfaces that should meet. The owner, looking at the model:
+ * "Tiene como un hoyo en medio de la cabina". `profile.cabin.deckFrom` `'skin'` makes the floor
+ * `fuselageTopAt` at every station; `'line'` is the Ranger's deck, unchanged to the last bit.
+ */
+describe('the greenhouse is seated on the hull\'s own skin (F6)', () => {
+  const cub = airframeDimensions(PA18);
+  const ranger = airframeDimensions(AIRCRAFT);
+
+  /** The cabin's stations, front to rear: the range the defect ran across. */
+  const stationsAcross = (cabin: { frontX: number; rearX: number }, samples = 2000): number[] => {
+    const xs: number[] = [];
+    for (let index = 0; index <= samples; index += 1) {
+      xs.push(cabin.frontX - ((cabin.frontX - cabin.rearX) * index) / samples);
+    }
+    return xs;
+  };
+
+  it('follows the skin across the whole cabin, with no gap anywhere', () => {
+    expect(cub.profile.cabin.deckFrom).toBe('skin');
+    let worst = { gap: 0, x: 0 };
+    for (const x of stationsAcross(cub.cabin)) {
+      const gap = Math.abs(cabinDeckAt(cub.cabin, x) - fuselageTopAt(cub, x));
+      if (gap > worst.gap) {
+        worst = { gap, x };
+      }
+    }
+    // The line this replaces was 16.79 mm above the crown, and this is the whole curve, not the two
+    // ends the line already shared with the skin.
+    expect(worst.gap).toBeLessThan(1e-9);
+    // ...and the station the defect is named at is seated on the crown.
+    expect(cabinDeckAt(cub.cabin, cub.noseX - 0.2727)).toBeCloseTo(
+      fuselageTopAt(cub, cub.noseX - 0.2727),
+      12,
+    );
+  });
+
+  it('makes the declared greenhouse height true at the cabin\'s middle', () => {
+    // The crown is the wing's seat and does not move — 0.12779 m, one 0.0148 m section under the
+    // drawing's own 0.1416 m peak — and its rise above the deck under it *is* the declared 0.0589 m
+    // now, where the straight line lifted the base 11.47 mm off the skin there and shrank the drawn
+    // greenhouse. At the dip's bottom the base drops the full 16.79 mm and the drawn rise grows by it.
+    expect(cub.cabin.roofY).toBeCloseTo(0.12779, 5);
+    expect(cub.cabin.roofY - cabinDeckAt(cub.cabin, cub.cabin.stationX)).toBeCloseTo(
+      cub.cabin.height,
+      9,
+    );
+    expect(cub.cabin.height).toBeCloseTo(0.0588931, 7);
+  });
+
+  it('keeps the glazing\'s sill clear of the hull at every station', () => {
+    let least = Number.POSITIVE_INFINITY;
+    for (const x of stationsAcross(cub.cabin)) {
+      least = Math.min(least, cabinSillAt(cub.cabin, x) - fuselageTopAt(cub, x));
+    }
+    // The sill is a share of the greenhouse's own rise above the deck, so it stands 2.3 mm above the
+    // crown at the cabin's rear and 4.2 mm at the dip's bottom: a band on the greenhouse, never a
+    // pane coplanar with the deck it sits on — no z-fighting, and no pane below the hull's surface.
+    expect(least).toBeGreaterThan(0.002);
+  });
+
+  it('leaves the Ranger\'s deck one line, exactly the height its mesh always had', () => {
+    expect(ranger.profile.cabin.deckFrom).toBe('line');
+    for (const x of stationsAcross(ranger.cabin)) {
+      expect(cabinDeckAt(ranger.cabin, x)).toBe(ranger.cabin.deckY);
+    }
   });
 });
 

@@ -58,9 +58,11 @@ import {
   CUB_SIDE_BELLY,
   CUB_SIDE_TOP,
   airframeDimensions,
+  cabinDeckAt,
   finLeadingEdgeAt,
   finTrailingEdgeAt,
   fuselageShapeAt,
+  fuselageTopAt,
   panelChordAt,
   type HullCurvePoint,
 } from '../src/render/geometry';
@@ -213,15 +215,20 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
 
   it('pins today’s error curve by curve, in millimetres', () => {
     const top = curveNamed('side top line');
-    expect(top.rmsMm).toBeCloseTo(9.8, 1);
+    expect(top.rmsMm).toBeCloseTo(9.4, 1);
     // The tallest term is still the wing's seat and its trailing edge: the drawing's wing is drawn
     // with incidence (its upper surface falls to 0.110 m at the trailing edge) and the mesh's section
     // is symmetric on a flat seat, so that slope is the one thing this refit leaves. It read 9.7 /
     // 25.1 before `L16`, and the 0.1-0.7 mm it moved is the instrument's one-millimetre grid: the
     // mask's rows are anchored on the model's own bounding box, whose top moved 0.9 mm when the fin's
     // base line became the traced spine.
-    expect(top.worst.errorMm).toBeCloseTo(25.8, 1);
-    expect(top.worst.station).toBeCloseTo(0.534, 3);
+    //
+    // `F6` seats the greenhouse's floor on the hull's own skin, and the curve improves with it: 9.8 →
+    // **9.4 mm** RMS, its worst 25.8 → 25.06 mm and moving from 0.534 m to 0.509 m, the cabin's rear
+    // ramp. That is the measurement saying the same thing the seating test says — the ramp that used
+    // to stand on a chord 8.5 mm over the crown at 0.55 m was that far above the drawing's line too.
+    expect(top.worst.errorMm).toBeCloseTo(25.1, 1);
+    expect(top.worst.station).toBeCloseTo(0.509, 3);
 
     const belly = curveNamed('side belly line');
     // The belly is now the traced line itself rather than `L10`'s formula, so it halves: 2.1 → 1.5 mm.
@@ -310,8 +317,9 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
     expect(behindRms).toBeCloseTo(2.7, 1);
     expect(Math.max(...behindCowl.map((station) => Math.abs(station.errorMm)))).toBeCloseTo(15.0, 1);
 
-    // The one number a future round can argue with instead of the shape.
-    expect(report.rmsMm).toBeCloseTo(14.3, 1);
+    // The one number a future round can argue with instead of the shape. (`F6` moved it 14.3 → 14.2:
+    // the side top line's improvement is the only curve that changed.)
+    expect(report.rmsMm).toBeCloseTo(14.2, 1);
     expect(report.worst.curve).toBe('wing leading edge');
     expect(report.worst.errorMm).toBeCloseTo(76.9, 1);
     expect(report.curves.reduce((total, curve) => total + curve.stations.length, 0)).toBe(790);
@@ -608,6 +616,79 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
       // closer at the four stations they named.)
       expect(Math.abs(current.reference - current.model)).toBeLessThan(0.005);
     }
+  });
+
+  it('re-derives the windshield\'s rake on the skin, where both of its two points are', () => {
+    // `F6` seated the greenhouse's floor on the hull's own crown. `L14` pinned the rake at 35.7°
+    // measured over a deck that was a **straight line**, so the pin is re-read here rather than
+    // inherited. Measured, the line never entered it: of the ramp's two points, the base is the
+    // hull's own top at the windshield's base under both rules (0.000 mm of difference — the line
+    // and the skin share the cabin's two ends), and the top is the roof, which is the wing's seat
+    // and is the deck's own business nowhere. The rake is therefore **unchanged, 35.6954°**, and
+    // the pin now says the number is the skin's, not a leftover.
+    const dimensions = airframeDimensions(aircraftById(PA18_ID).aircraft);
+    const { cabin } = dimensions;
+    expect(cabinDeckAt(cabin, cabin.frontX)).toBeCloseTo(fuselageTopAt(dimensions, cabin.frontX), 12);
+    // The floor under the roof's front ring — the station the old line was 16.2 mm above.
+    expect(cabinDeckAt(cabin, cabin.roofFrontX)).toBeCloseTo(
+      fuselageTopAt(dimensions, cabin.roofFrontX),
+      12,
+    );
+
+    const base = cabinDeckAt(cabin, cabin.frontX);
+    const forward = base + (cabin.roofY - base) * cabin.frontEdgeShare;
+    const rake = (Math.atan2(cabin.roofY - forward, cabin.frontX - cabin.roofFrontX) * 180) / Math.PI;
+    expect(rake).toBeCloseTo(35.6954, 4);
+
+    // The drawn line between the same two stations, off the trace: 40.504°, and the 4.81° the model
+    // gives up is the wing's **section**. The ramp climbs to the roof — the wing's underside, one
+    // 0.0148 m section under the drawing's peak — while the drawn top line over the cabin is the
+    // wing's upper surface. (`L13`/`L14` recorded this line as 40.2° read on the JPG's own pixels;
+    // the trace's endpoint reading is 40.504°, 0.3° apart and inside the ±1 px the trace carries.)
+    const stationA = dimensions.noseX - cabin.frontX;
+    const stationB = dimensions.noseX - cabin.roofFrontX;
+    const drawnA = curvePoint(report.reference.curves.sideTopLine, stationA);
+    const drawnB = curvePoint(report.reference.curves.sideTopLine, stationB);
+    const drawn = (Math.atan2(drawnB - drawnA, stationB - stationA) * 180) / Math.PI;
+    expect(drawn).toBeCloseTo(40.504, 3);
+    expect(drawn - rake).toBeCloseTo(4.809, 3);
+
+    // And as a height rather than an angle: the ramp is 1.13 mm above the drawn line at its base and
+    // 9.36 mm under it at the roof's front, which is the section the two lines are measured across.
+    expect((forward - drawnA) * 1000).toBeCloseTo(1.13, 1);
+    expect((cabin.roofY - drawnB) * 1000).toBeCloseTo(-9.36, 1);
+  });
+
+  it('reads the model\'s ramp against the drawing\'s own top line, station by station', () => {
+    // The trace's top line over the ramp's run is a curve, not a chord: it climbs the windshield,
+    // crosses the roof's front and turns up into the wing's leading edge at 0.2536 m, which is the
+    // ramp's worst station. Pinned as the residual it is — 6.55 mm RMS over 78 stations — so a
+    // future round measures the same run instead of arguing about the angle.
+    const dimensions = airframeDimensions(aircraftById(PA18_ID).aircraft);
+    const { cabin } = dimensions;
+    const base = cabinDeckAt(cabin, cabin.frontX);
+    const forward = base + (cabin.roofY - base) * cabin.frontEdgeShare;
+    const stationA = dimensions.noseX - cabin.frontX;
+    const stationB = dimensions.noseX - cabin.roofFrontX;
+    const rampAt = (station: number): number =>
+      forward +
+      ((cabin.roofY - forward) * (station - stationA)) / (stationB - stationA);
+    let total = 0;
+    let count = 0;
+    let worst = { errorMm: 0, station: 0 };
+    for (let station = stationA; station <= stationB + 1e-12; station += 0.001) {
+      const errorMm =
+        (rampAt(station) - curvePoint(report.reference.curves.sideTopLine, station)) * 1000;
+      total += errorMm ** 2;
+      count += 1;
+      if (Math.abs(errorMm) > Math.abs(worst.errorMm)) {
+        worst = { errorMm, station };
+      }
+    }
+    expect(count).toBe(78);
+    expect(Math.sqrt(total / count)).toBeCloseTo(6.55, 2);
+    expect(worst.errorMm).toBeCloseTo(-12.46, 2);
+    expect(worst.station).toBeCloseTo(0.2536, 4);
   });
 
   it('draws the top view so span and chord are labelled axes at the side view\'s scale', () => {

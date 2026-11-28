@@ -970,6 +970,15 @@ export interface CabinDimensions {
   readonly deckRearY: number;
   readonly roofY: number;
   readonly height: number;
+  /**
+   * The greenhouse's base line, sampled across the cabin, when it follows the hull's own skin.
+   *
+   * Present when the profile declares `cabin.deckFrom: 'skin'` (the Super Cub, `F6`): the floor is
+   * `fuselageTopAt` station by station, and these are the samples `cabinDeckAt` interpolates between.
+   * **Absent** on a deck that is a line (`'line'`, the Ranger), where `deckFrontY`/`deckRearY` are the
+   * whole rule and `cabinDeckAt` is the straight interpolation that mesh has always used.
+   */
+  readonly deckSamples?: readonly DeckSample[];
   /** The greenhouse's half width at its base, at the cabin's **middle** station. */
   readonly halfWidth: number;
   /** The same at the cabin's front station (`frontX`) and at its rear (`rearX`). */
@@ -1001,6 +1010,12 @@ export interface CabinDimensions {
   /** The windshield's run and the rear transition's: the front is the steeper. */
   readonly frontRun: number;
   readonly rearRun: number;
+}
+
+/** One point of the greenhouse's base line on the skin: a local x and the height there. */
+export interface DeckSample {
+  readonly x: number;
+  readonly y: number;
 }
 
 /** A navigation light: a lens at the wingtip or on the tail. */
@@ -1354,7 +1369,9 @@ export const CUB_SIDE_BELLY: readonly HullCurvePoint[] = [
  * The wing is drawn across the whole cabin, so the side view's top line there is the wing's upper
  * surface. These are the deck heights `L13` fitted — 0.0712 m at the windshield's base, dipping to
  * 0.0572 m at 0.24 L and rising to 0.0893 m at the cabin's rear — and the greenhouse's base
- * (`cabinDeckAt`) is the straight line between its two ends. A declared shape, named as one.
+ * (`cabinDeckAt`) is **this curve itself**, station by station (`cabin.deckFrom: 'skin'`, `F6`): the
+ * greenhouse is seated on the crown rather than on a line drawn over it. A declared shape, named as
+ * one — the side view cannot show the deck, because the wing is drawn across it.
  */
 export const CUB_CABIN_TOP: readonly HullCurvePoint[] = [
   [0.169548, 0.062639], [0.24, 0.05036], [0.28, 0.052969], [0.34, 0.056908],
@@ -1647,6 +1664,16 @@ export interface ShapeProfile {
      * the one deck height the cabin's middle station gives (`deck`, the Ranger's mesh, unchanged).
      */
     readonly base: 'deck' | 'skin';
+    /**
+     * What the base line **is**, between the cabin's two ends.
+     *
+     * `line` interpolates straight from the deck at the cabin's front to the deck at its rear — the
+     * Ranger's mesh, unchanged to the last vertex. `skin` makes the floor the hull's own top line at
+     * every station (`fuselageTopAt`, sampled at the stations where that line bends), so a hull whose
+     * crown dips through the cabin carries the greenhouse down into it instead of leaving a slit of
+     * air under the glazing — the Super Cub's `F6`, the owner's "hoyo en medio de la cabina".
+     */
+    readonly deckFrom: 'line' | 'skin';
     /** The greenhouse's rise above the deck, over the fuselage's depth. */
     readonly riseToFuselageDepth: number;
     /** The cabin's width over the fuselage's width. */
@@ -1734,6 +1761,8 @@ export const RANGER_PROFILE: ShapeProfile = {
     layout: CABIN_LAYOUTS[CABIN_LAYOUT],
     // One deck height for the whole cabin: the Ranger's mesh, unchanged to the last vertex.
     base: 'deck',
+    // ...and one line between its two ends, which on this airframe are both that same height.
+    deckFrom: 'line',
     riseToFuselageDepth: CABIN_RISE_TO_FUSELAGE_DEPTH,
     widthToFuselageWidth: CABIN_WIDTH_TO_FUSELAGE_WIDTH,
     // One greenhouse width, taken at the cabin's middle: the Ranger's own mesh, unchanged.
@@ -1957,10 +1986,14 @@ export const CUB_PROFILE: ShapeProfile = {
       wingLeadingEdge: 0.232637,
       roofIsChord: false,
     },
-    // The greenhouse's base is the hull's own top line, which rises through the cabin from 0.052 m
-    // at the windshield's base to 0.086 m at its rear: the deck is no longer one height, so the
-    // windshield's base stays on the hood and the glazing's sill follows the deck under it.
+    // The greenhouse's base is the hull's own top line, which rises and dips through the cabin —
+    // 0.0712 m at the windshield's base, down to 0.0572 m at 0.24 L and up to 0.0896 m at the rear —
+    // so the windshield's base stays on the hood and the glazing's sill follows the deck under it.
     base: 'skin',
+    // ...and it **is** that line, not a straight chord across it: `L16` measured the chord standing
+    // 16.79 mm over the crown at 0.2727 m aft of the nose, a slit the owner read as a hole in the
+    // cabin's middle. `F6` seats the floor on the skin station by station.
+    deckFrom: 'skin',
     // 0.0589 m of greenhouse over the 0.1717 m hull: the roof's crown is 0.1278 m above the thrust
     // line, which with the 6 % section on it puts the wing's top at the drawing's own 0.1416 m.
     riseToFuselageDepth: 0.343,
@@ -2627,6 +2660,10 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     profile.cabin.base === 'skin' ? fuselageTopAt(frame, cabinFrontX) : deckSection.top;
   const deckRearY =
     profile.cabin.base === 'skin' ? fuselageTopAt(frame, cabinRearX) : deckSection.top;
+  const deckSamples =
+    profile.cabin.deckFrom === 'skin'
+      ? cabinDeckSamples(frame, cabinRearX, cabinFrontX)
+      : undefined;
   const cabinHeight = fuselageHeight * profile.cabin.riseToFuselageDepth;
   // The cabin's wall is the fuselage's wall: the same half width, a millimetre inboard so the
   // two surfaces cannot z-fight. Its corners are the greenhouse's own — a rounded rectangle of
@@ -2659,6 +2696,7 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
     deckY: deckSection.top,
     deckFrontY,
     deckRearY,
+    ...(deckSamples === undefined ? {} : { deckSamples }),
     roofY: deckSection.top + cabinHeight,
     height: cabinHeight,
     halfWidth: cabinHalfWidth,
@@ -4177,12 +4215,65 @@ export function fuselageGeometry(dimensions: AirframeDimensions): BufferGeometry
  * from their own sill instead of being buried by a taller deck.
  */
 export function cabinDeckAt(cabin: CabinDimensions, x: number): number {
+  const samples = cabin.deckSamples;
+  if (samples !== undefined) {
+    return deckSampleAt(samples, x);
+  }
   const run = cabin.frontX - cabin.rearX;
   if (run <= 0) {
     return cabin.deckY;
   }
   const t = Math.min(Math.max((cabin.frontX - x) / run, 0), 1);
   return cabin.deckFrontY + (cabin.deckRearY - cabin.deckFrontY) * t;
+}
+
+/**
+ * The hull's own top line across the cabin, sampled where it bends.
+ *
+ * The station table is piecewise linear in `x` — each row is a straight run to the next — so
+ * sampling it at its own rows inside the cabin, and at the cabin's two ends, is not an approximation
+ * of `fuselageTopAt`: the interpolation `deckSampleAt` does between those samples *is* that line.
+ * Nothing is smoothed and no curve is fitted to the hull.
+ */
+function cabinDeckSamples(frame: FuselageFrame, rearX: number, frontX: number): DeckSample[] {
+  const stations = [frontX, rearX];
+  for (const station of frame.stations) {
+    const x = frame.noseX - station.t * frame.length;
+    if (x < frontX && x > rearX) {
+      stations.push(x);
+    }
+  }
+  stations.sort((a, b) => b - a);
+  const samples: DeckSample[] = [];
+  for (const x of stations) {
+    const previous = samples[samples.length - 1];
+    if (previous !== undefined && Math.abs(previous.x - x) < 1e-12) {
+      continue;
+    }
+    samples.push({ x, y: fuselageTopAt(frame, x) });
+  }
+  return samples;
+}
+
+/** A deck sampled across the cabin, read at one station: linear between its own points, clamped. */
+function deckSampleAt(samples: readonly DeckSample[], x: number): number {
+  const first = samples[0] as DeckSample;
+  const last = samples[samples.length - 1] as DeckSample;
+  if (x >= first.x) {
+    return first.y;
+  }
+  if (x <= last.x) {
+    return last.y;
+  }
+  for (let index = 0; index < samples.length - 1; index += 1) {
+    const a = samples[index] as DeckSample;
+    const b = samples[index + 1] as DeckSample;
+    if (x <= a.x && x >= b.x) {
+      const run = a.x - b.x;
+      return run <= 0 ? b.y : a.y + ((b.y - a.y) * (a.x - x)) / run;
+    }
+  }
+  return last.y;
 }
 
 /** The greenhouse's rise above its own station's deck: `roofY` minus `cabinDeckAt`. */

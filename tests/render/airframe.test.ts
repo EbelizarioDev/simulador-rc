@@ -2678,6 +2678,76 @@ describe('both airframes are assembled from their own shapes', () => {
 });
 
 /**
+ * F6 on the assembled model: the greenhouse's floor meets the hull's crown at every station.
+ *
+ * `L16` measured the slit and left it open, and the owner read it in the browser as "Tiene como un
+ * hoyo en medio de la cabina". The greenhouse's base was a straight line between the cabin's two
+ * ends, so it floated up to 16.79 mm over a hull whose crown dips through the cabin's middle. This
+ * block measures the **assembled parts**, not the dimensions: the cabin's own lowest vertex at each
+ * of its five rings, the glazing's and the frame's lowest vertex at each of theirs, against the
+ * hull's top line at the same station.
+ */
+describe('the Cub\'s greenhouse is seated on the hull its own crown draws (F6)', () => {
+  const cub = buildAirframe(PA18);
+  cub.update(stripState(PA18), 0, STICK);
+  const dimensions = cub.dimensions;
+  const { cabin } = dimensions;
+
+  /** The lowest vertex of a part at each of its own stations, in the airframe's own axes. */
+  function lowestByStation(part: Mesh): Map<number, number> {
+    const attribute = part.geometry.getAttribute('position');
+    const lowest = new Map<number, number>();
+    for (let index = 0; index < attribute.count; index += 1) {
+      const x = attribute.getX(index);
+      const y = attribute.getY(index);
+      lowest.set(x, Math.min(lowest.get(x) ?? Number.POSITIVE_INFINITY, y));
+    }
+    return lowest;
+  }
+
+  it('puts the greenhouse floor on the crown at every one of its rings', () => {
+    const floor = lowestByStation(cub.parts.cabin);
+    // Five rings: the windshield's base, the roof's front and rear, and the rear ramp's two.
+    expect(floor.size).toBe(5);
+    const stations = [...floor.keys()];
+    expect(Math.max(...stations)).toBeCloseTo(cabin.frontX, 6);
+    expect(Math.min(...stations)).toBeCloseTo(cabin.rearX, 6);
+    for (const [x, y] of floor) {
+      // On the crown: not above it (the slit the owner saw) and not under it (a body sunk into the
+      // hull). The same surface, so there is no step anywhere along the cabin. Six decimals, because
+      // the mesh's attribute is float32: 1.5e-9 is its own rounding, not a gap.
+      expect(y).toBeCloseTo(fuselageTopAt(dimensions, x), 6);
+    }
+    // The crown over it is still the wing's seat: one 0.0148 m section under the drawing's peak.
+    expect(localBox(cub.parts.cabin).max.y).toBeCloseTo(cabin.roofY, 4);
+    expect(cabin.roofY).toBeCloseTo(0.12779, 5);
+  });
+
+  it('seats the glazing and its frame above the crown, never in it', () => {
+    for (const part of [cub.parts.canopy, cub.parts.canopyFrame] as Mesh[]) {
+      let least = Number.POSITIVE_INFINITY;
+      for (const [x, y] of lowestByStation(part)) {
+        least = Math.min(least, y - fuselageTopAt(dimensions, x));
+      }
+      // The panes and their trim stand outside the hull's surface at every station: a band on the
+      // greenhouse, not a face coplanar with the crown it sits on (which would z-fight).
+      expect(least, part.name).toBeGreaterThan(0);
+    }
+  });
+
+  it('leaves the Ranger\'s greenhouse on the one deck it has always stood on', () => {
+    const ranger = buildAirframe(AIRCRAFT);
+    ranger.update(stripState(AIRCRAFT), 0, STICK);
+    const floors = [...lowestByStation(ranger.parts.cabin).values()];
+    // One deck height at every ring, the mesh the Ranger has always drawn (the differential pins it
+    // vertex for vertex; here the deck's own number, at the attribute's float32 precision).
+    for (const y of floors) {
+      expect(y).toBeCloseTo(ranger.dimensions.cabin.deckY, 6);
+    }
+  });
+});
+
+/**
  * The flaps move on the model that has them.
  *
  * The core has flown the flaps since F2 was closed and the HUD has named the setting since then,
