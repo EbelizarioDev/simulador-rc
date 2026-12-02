@@ -210,8 +210,11 @@ function boundsOf(
  * the left operand's pixels: `airframe.topAt` silently returned the *hull's* line, so the wing that
  * stands above the cabin and the fin that rises off the tail were never in the top line the
  * comparison measured. That is a defect in the instrument, not a shape.
+ *
+ * Exported because the shaded rasteriser (`shade.ts`) fills a mask of its own, and a picture and a
+ * silhouette read through two different `topAt`s would be two different measurements.
  */
-function maskFrom(frame: {
+export function maskFrom(frame: {
   readonly width: number;
   readonly height: number;
   readonly pxPerMetre: number;
