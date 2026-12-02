@@ -7,13 +7,20 @@
  * del ala no se ve ninguna faceta", "la librea lee como foam pintado", "a 30 m el modelo se
  * distingue"):
  *
- * - **The facet statistic** (`normalAngleStats`). The mesh is a non-indexed triangle soup with a flat
- *   normal per face, so it shades as facets; the number that means "facetado" is the angle between the
- *   normals of edge-adjacent faces. Adjacency is discovered by **welding corners by position** — the
- *   soup has no index to share them — with a tolerance of one micrometre, returned in the report
- *   instead of left implicit. Each face's normal is the mean of its three corner normals: identical
- *   today, because the builder wraps a flat soup, and a smooth-normal round changes it, which is the
- *   point — what the owner sees is the *shading* normal's discontinuity, not a geometric slope.
+ * - **The facet statistic** (`normalAngleStats`). The number that means "facetado" is the angle
+ *   between the **shading** normals on either side of an edge — not a geometric slope, because what
+ *   the owner sees is where the picture's normals step. It is read on the shared edge itself: each
+ *   face's normal there is the mean of its own two corner normals, and the two are compared.
+ *   Adjacency is discovered by **welding corners by position** with a tolerance of one micrometre,
+ *   returned in the report instead of left implicit.
+ *
+ *   Since `T3` the pairs are sorted into three bands, because the percentiles alone cannot answer the
+ *   owner's question. **Smooth** is a step at or below `SMOOTH_FLOOR_DEG`, which is the smallest step
+ *   an 8-bit picture can show; **facet** is strictly between that and the model's own crease angle —
+ *   *this is what "a visible facet" means* — and **crease** is at or above it, a corner kept sharp on
+ *   purpose. The T1 percentiles (`mean` / `p95` / `max`) are kept so the history stays comparable,
+ *   and `L9` of the task document records why they cannot be the acceptance: both aircraft saturate
+ *   at a p95 of exactly 90°, and a mesh whose every edge was a crease would satisfy them.
  * - **Density** (`surfaceStats`): surface area and triangles per square metre, per part and overall.
  *   This is the ceiling T3's subdivision has to stay under and the triangle budget S7 is written
  *   against.
@@ -44,6 +51,7 @@ import type { BufferGeometry } from 'three';
 
 import type { Aircraft } from '../../src/core/aircraft';
 import { buildAirframe } from '../../src/render/airframe';
+import { AIRFRAME_CREASE_ANGLE_DEG } from '../../src/render/geometry';
 import { shade, shadedPng, type ShadeOptions, type ShadeView } from './shade';
 import type { Mask } from './silhouette';
 
@@ -58,7 +66,35 @@ import type { Mask } from './silhouette';
  */
 export const NORMAL_WELD_TOLERANCE_M = 1e-6;
 
-/** The angle between edge-adjacent faces, in degrees, over one part or the whole model. */
+/**
+ * The floor of the facet band: the normal step a rendered picture cannot show, in degrees.
+ *
+ * The band the instrument reports as *a visible facet* is open at both ends — above this floor and
+ * below the crease angle — so the floor has to mean something. It is the resolution of the picture
+ * the model is actually drawn into: `shade.ts` writes 8-bit sRGB, so one code value is `1/255` of a
+ * channel, and a Lambert surface at full brightness turns by `asin(1/255) = 0.225°` to move one code
+ * value. Half a degree is that with the cosine's curvature allowed for, and it is deliberately loose:
+ * a smoothing pass whose smoothed edges read *exactly* 0° (which `creaseNormals` guarantees, by
+ * writing one averaged normal to every corner of a cluster) can never be charged with a facet it did
+ * not leave, and a residue of more than half a degree is a real step in the shading and not rounding.
+ */
+export const SMOOTH_FLOOR_DEG = 0.5;
+
+/**
+ * The angle between edge-adjacent faces, in degrees, over one part or the whole model.
+ *
+ * Two readings travel together, because the one that was here first must stay comparable with the
+ * pinned history and the one that says what the owner sees is the band:
+ *
+ * - `meanDeg` / `p95Deg` / `maxDeg`, unchanged in definition since T1's baseline. On a flat-shaded
+ *   model they saturate (both aircraft read a p95 of exactly 90°, because axis-aligned boxes dominate
+ *   the pair count) and they cannot tell an intended corner from an ugly facet.
+ * - `smooth` / `facet` / `crease`: the same pairs sorted into three bands, of which the middle one
+ *   **is** "a visible facet": a step above the picture's own resolution and below the angle the
+ *   finishing pass calls a genuine corner. `facetFraction` is that band's share of the measured
+ *   edges, so a model whose finishing works reads zero and a model full of facets reads a number a
+ *   test can compare.
+ */
 export interface NormalAngleStats {
   /** Adjacent face pairs measured: an edge shared by exactly two faces is one pair. */
   readonly count: number;
@@ -70,10 +106,22 @@ export interface NormalAngleStats {
   readonly maxDeg: number;
   /** The 95th percentile by nearest rank: the value at or above which 5 % of the pairs sit. */
   readonly p95Deg: number;
+  /** Pairs whose rendered step is at or below `SMOOTH_FLOOR_DEG`: the surface is one smooth face. */
+  readonly smooth: number;
+  /** Pairs strictly inside the ugly band: a visible facet. Zero is the finished model's value. */
+  readonly facet: number;
+  /** Pairs at or above the crease angle: an intended corner, kept sharp on purpose. */
+  readonly crease: number;
+  /** `facet / count`, `0` when nothing was measured. */
+  readonly facetFraction: number;
 }
 
 export interface NormalAngleReport {
   readonly weldToleranceM: number;
+  /** The model's own crease angle, read from `geometry.ts` instead of restated here. */
+  readonly creaseAngleDeg: number;
+  /** The floor of the facet band, `SMOOTH_FLOOR_DEG`. */
+  readonly smoothFloorDeg: number;
   readonly parts: Readonly<Record<string, NormalAngleStats>>;
   readonly overall: NormalAngleStats;
 }
@@ -178,14 +226,38 @@ function vertexCount(geometry: BufferGeometry): number {
   return index === null ? geometry.getAttribute('position').count : index.count;
 }
 
-/** The mean, the maximum and the nearest-rank p95 of a set of angles; all zero when empty. */
-function angleStats(pool: readonly number[], edges: number, degenerate: number): NormalAngleStats {
+/** The mean, the maximum, the nearest-rank p95 and the three bands of a set of angles. */
+function angleStats(
+  pool: readonly number[],
+  edges: number,
+  degenerate: number,
+  creaseDeg: number,
+  floorDeg: number,
+): NormalAngleStats {
+  const empty = {
+    count: 0,
+    edges,
+    degenerate,
+    meanDeg: 0,
+    maxDeg: 0,
+    p95Deg: 0,
+    smooth: 0,
+    facet: 0,
+    crease: 0,
+    facetFraction: 0,
+  };
   if (pool.length === 0) {
-    return { count: 0, edges, degenerate, meanDeg: 0, maxDeg: 0, p95Deg: 0 };
+    return empty;
   }
   const sorted = [...pool].sort((a, b) => a - b);
   const total = pool.reduce((sum, value) => sum + value, 0);
   const rank = Math.min(sorted.length - 1, Math.max(0, Math.ceil(0.95 * sorted.length) - 1));
+  let facet = 0;
+  for (const angle of pool) {
+    if (angle > floorDeg && angle < creaseDeg) {
+      facet += 1;
+    }
+  }
   return {
     count: pool.length,
     edges,
@@ -193,6 +265,10 @@ function angleStats(pool: readonly number[], edges: number, degenerate: number):
     meanDeg: total / pool.length,
     maxDeg: sorted[sorted.length - 1] as number,
     p95Deg: sorted[rank] as number,
+    smooth: pool.filter((angle) => angle <= floorDeg).length,
+    facet,
+    crease: pool.filter((angle) => angle >= creaseDeg).length,
+    facetFraction: facet / pool.length,
   };
 }
 
@@ -210,6 +286,14 @@ interface GeometryAngles {
  * two faces are edge-adjacent when they share two welded corners. An edge shared by three or more
  * faces has no single neighbour, so it is counted as an edge and contributes no angle — an invented
  * pair would be an invented facet.
+ *
+ * **The angle is read where the shading steps**, which is the shared edge and not the whole face:
+ * each face's normal *on that edge* is the mean of its own two corner normals there, and the reading
+ * is the angle between those two. On the flat-shaded soup T1 pinned, all three corner normals of a
+ * face are the same number, so this is arithmetically the statistic that was pinned and the history
+ * stays comparable; on the crease-angle mesh it is the only reading that means anything, because a
+ * triangle can now carry two different normals — one per side of the crease it straddles — and
+ * averaging all three corners would report a step the picture does not have.
  */
 function geometryNormalAngles(geometry: BufferGeometry, tolerance: number): GeometryAngles {
   const position = geometry.getAttribute('position');
@@ -219,14 +303,16 @@ function geometryNormalAngles(geometry: BufferGeometry, tolerance: number): Geom
   const triangles = Math.floor(vertices / 3);
   const vertexAt = (vertex: number): number => (index === null ? vertex : index.getX(vertex));
 
-  // Weld by position: one id per distinct corner, shared by every triangle that uses it.
-  const welded = new Int32Array(vertices);
+  // Weld by position: one id per distinct **position**, shared by every corner that stands on it.
+  // The map is built over the geometry's position buffer and read through the index, so an indexed
+  // primitive (`LatheGeometry`'s tyres, `SphereGeometry`'s lenses) welds its vertices rather than the
+  // index slots that name them — the two agree only when every vertex is used once.
+  const welded = new Int32Array(position.count);
   const ids = new Map<string, number>();
-  for (let vertex = 0; vertex < vertices; vertex += 1) {
-    const at = vertexAt(vertex);
-    const key = `${Math.round(position.getX(at) / tolerance)}:${Math.round(
-      position.getY(at) / tolerance,
-    )}:${Math.round(position.getZ(at) / tolerance)}`;
+  for (let vertex = 0; vertex < position.count; vertex += 1) {
+    const key = `${Math.round(position.getX(vertex) / tolerance)}:${Math.round(
+      position.getY(vertex) / tolerance,
+    )}:${Math.round(position.getZ(vertex) / tolerance)}`;
     let id = ids.get(key);
     if (id === undefined) {
       id = ids.size;
@@ -236,63 +322,105 @@ function geometryNormalAngles(geometry: BufferGeometry, tolerance: number): Geom
   }
 
   const corners = new Int32Array(triangles * 3);
-  const normals = new Float64Array(triangles * 3);
+  const normals = new Float64Array(triangles * 9);
   const usable = new Uint8Array(triangles);
   let degenerate = 0;
 
   for (let triangle = 0; triangle < triangles; triangle += 1) {
-    const a = welded[triangle * 3] as number;
-    const b = welded[triangle * 3 + 1] as number;
-    const c = welded[triangle * 3 + 2] as number;
+    const a = welded[vertexAt(triangle * 3)] as number;
+    const b = welded[vertexAt(triangle * 3 + 1)] as number;
+    const c = welded[vertexAt(triangle * 3 + 2)] as number;
     corners[triangle * 3] = a;
     corners[triangle * 3 + 1] = b;
     corners[triangle * 3 + 2] = c;
 
-    let nx = 0;
-    let ny = 0;
-    let nz = 0;
-    if (stored === undefined) {
-      // No stored normals at all: the geometric face normal is the only reading available.
-      const ax = position.getX(vertexAt(triangle * 3));
-      const ay = position.getY(vertexAt(triangle * 3));
-      const az = position.getZ(vertexAt(triangle * 3));
-      const ux = position.getX(vertexAt(triangle * 3 + 1)) - ax;
-      const uy = position.getY(vertexAt(triangle * 3 + 1)) - ay;
-      const uz = position.getZ(vertexAt(triangle * 3 + 1)) - az;
-      const vx = position.getX(vertexAt(triangle * 3 + 2)) - ax;
-      const vy = position.getY(vertexAt(triangle * 3 + 2)) - ay;
-      const vz = position.getZ(vertexAt(triangle * 3 + 2)) - az;
-      nx = uy * vz - uz * vy;
-      ny = uz * vx - ux * vz;
-      nz = ux * vy - uy * vx;
-    } else {
-      for (let one = 0; one < 3; one += 1) {
-        const at = vertexAt(triangle * 3 + one);
-        nx += stored.getX(at);
-        ny += stored.getY(at);
-        nz += stored.getZ(at);
+    // The geometry's own face normal: the only reading when the mesh stores none, and the fallback
+    // for a corner whose stored normal is missing or of no length.
+    const ax = position.getX(vertexAt(triangle * 3));
+    const ay = position.getY(vertexAt(triangle * 3));
+    const az = position.getZ(vertexAt(triangle * 3));
+    const ux = position.getX(vertexAt(triangle * 3 + 1)) - ax;
+    const uy = position.getY(vertexAt(triangle * 3 + 1)) - ay;
+    const uz = position.getZ(vertexAt(triangle * 3 + 1)) - az;
+    const vx = position.getX(vertexAt(triangle * 3 + 2)) - ax;
+    const vy = position.getY(vertexAt(triangle * 3 + 2)) - ay;
+    const vz = position.getZ(vertexAt(triangle * 3 + 2)) - az;
+    const faceX = uy * vz - uz * vy;
+    const faceY = uz * vx - ux * vz;
+    const faceZ = ux * vy - uy * vx;
+    const faceLength = Math.hypot(faceX, faceY, faceZ);
+
+    let written = 0;
+    for (let one = 0; one < 3; one += 1) {
+      const at = vertexAt(triangle * 3 + one);
+      let nx = stored === undefined ? faceX : stored.getX(at);
+      let ny = stored === undefined ? faceY : stored.getY(at);
+      let nz = stored === undefined ? faceZ : stored.getZ(at);
+      let length = Math.hypot(nx, ny, nz);
+      if (!(length > 1e-12)) {
+        nx = faceX;
+        ny = faceY;
+        nz = faceZ;
+        length = faceLength;
       }
-      nx /= 3;
-      ny /= 3;
-      nz /= 3;
+      if (!(length > 1e-12)) {
+        continue;
+      }
+      normals[triangle * 9 + one * 3] = nx / length;
+      normals[triangle * 9 + one * 3 + 1] = ny / length;
+      normals[triangle * 9 + one * 3 + 2] = nz / length;
+      written += 1;
     }
-    const length = Math.hypot(nx, ny, nz);
-    if (a === b || b === c || a === c || !(length > 1e-12)) {
+    if (a === b || b === c || a === c || written < 3) {
       degenerate += 1;
       continue;
     }
     usable[triangle] = 1;
-    normals[triangle * 3] = nx / length;
-    normals[triangle * 3 + 1] = ny / length;
-    normals[triangle * 3 + 2] = nz / length;
   }
 
   // Walk every edge once: the first face that claims it is remembered, the second measures the angle
   // against it, and a third makes the edge non-manifold (marked -1) and stops pairing it.
   const claimed = new Map<number, number>();
   const angles: number[] = [];
+  // The stride is the number of welded ids, not the number of triangles: an id can be larger than
+  // the triangle count (a soup has three corners per triangle and fewer distinct positions only if
+  // the mesh is dense), and a key built on a stride smaller than the ids it multiplies aliases two
+  // different edges into one — inventing adjacency between surfaces that never meet.
+  const stride = ids.size;
   const edgeKey = (u: number, v: number): number =>
-    u < v ? u * triangles + v : v * triangles + u;
+    u < v ? u * stride + v : v * stride + u;
+  /** The normal a face renders with **on** one of its edges: the mean of that edge's two corners. */
+  const edgeNormal = (face: number, first: number, second: number): [number, number, number] => {
+    let nx = (normals[face * 9 + first * 3] as number) + (normals[face * 9 + second * 3] as number);
+    let ny =
+      (normals[face * 9 + first * 3 + 1] as number) + (normals[face * 9 + second * 3 + 1] as number);
+    let nz =
+      (normals[face * 9 + first * 3 + 2] as number) + (normals[face * 9 + second * 3 + 2] as number);
+    let length = Math.hypot(nx, ny, nz);
+    if (!(length > 1e-12)) {
+      // Two opposite normals across one edge: the reading is the corner's own, and the angle it
+      // reports against its neighbour is then a real 180° step rather than a division by nothing.
+      nx = normals[face * 9 + first * 3] as number;
+      ny = normals[face * 9 + first * 3 + 1] as number;
+      nz = normals[face * 9 + first * 3 + 2] as number;
+      length = Math.hypot(nx, ny, nz);
+      if (!(length > 1e-12)) {
+        return [0, 1, 0];
+      }
+    }
+    return [nx / length, ny / length, nz / length];
+  };
+  /** How a triangle's three corners sit in pairs: edge 0 is (corner 0, corner 1), and so on. */
+  const cornerIndex = (face: number, vertex: number): number => {
+    for (let one = 0; one < 3; one += 1) {
+      if ((corners[face * 3 + one] as number) === vertex) {
+        return one;
+      }
+    }
+    // Only reachable on a triangle that stands on the edge twice, which the degenerate test above
+    // has already removed from the measurement.
+    return 0;
+  };
   for (let triangle = 0; triangle < triangles; triangle += 1) {
     if (usable[triangle] !== 1) {
       continue;
@@ -300,20 +428,29 @@ function geometryNormalAngles(geometry: BufferGeometry, tolerance: number): Geom
     const a = corners[triangle * 3] as number;
     const b = corners[triangle * 3 + 1] as number;
     const c = corners[triangle * 3 + 2] as number;
-    for (const key of [edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)]) {
-      const first = claimed.get(key);
+    const edges = [
+      { key: edgeKey(a, b), u: a, v: b },
+      { key: edgeKey(b, c), u: b, v: c },
+      { key: edgeKey(c, a), u: c, v: a },
+    ];
+    for (const edge of edges) {
+      const first = claimed.get(edge.key);
       if (first === undefined) {
-        claimed.set(key, triangle);
+        claimed.set(edge.key, triangle);
         continue;
       }
       if (first < 0) {
         continue;
       }
-      claimed.set(key, -1);
-      const dot =
-        (normals[first * 3] as number) * (normals[triangle * 3] as number) +
-        (normals[first * 3 + 1] as number) * (normals[triangle * 3 + 1] as number) +
-        (normals[first * 3 + 2] as number) * (normals[triangle * 3 + 2] as number);
+      claimed.set(edge.key, -1);
+      // The two faces meet on this edge, so each side's normal is read on **its own copy of it**: each
+      // face's two corner normals at the edge's two ends, averaged along the edge the way the
+      // rasteriser interpolates there. Looking the corners up by welded id, not by position in the
+      // triangle, is what makes this the step the picture shows: the two faces may list the edge in
+      // opposite orders, and they are not obliged to have the same corner layout.
+      const ours = edgeNormal(triangle, cornerIndex(triangle, edge.u), cornerIndex(triangle, edge.v));
+      const theirs = edgeNormal(first, cornerIndex(first, edge.u), cornerIndex(first, edge.v));
+      const dot = ours[0] * theirs[0] + ours[1] * theirs[1] + ours[2] * theirs[2];
       angles.push((Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI);
     }
   }
@@ -346,7 +483,13 @@ export function normalAngleStats(
 
   for (const part of mountedParts(aircraft)) {
     const measured = geometryNormalAngles(part.geometry, tolerance);
-    parts[part.name] = angleStats(measured.angles, measured.edges, measured.degenerate);
+    parts[part.name] = angleStats(
+      measured.angles,
+      measured.edges,
+      measured.degenerate,
+      AIRFRAME_CREASE_ANGLE_DEG,
+      SMOOTH_FLOOR_DEG,
+    );
     pooled.push(...measured.angles);
     edges += measured.edges;
     degenerate += measured.degenerate;
@@ -354,8 +497,16 @@ export function normalAngleStats(
 
   return {
     weldToleranceM: tolerance,
+    creaseAngleDeg: AIRFRAME_CREASE_ANGLE_DEG,
+    smoothFloorDeg: SMOOTH_FLOOR_DEG,
     parts,
-    overall: angleStats(pooled, edges, degenerate),
+    overall: angleStats(
+      pooled,
+      edges,
+      degenerate,
+      AIRFRAME_CREASE_ANGLE_DEG,
+      SMOOTH_FLOOR_DEG,
+    ),
   };
 }
 

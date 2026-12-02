@@ -174,3 +174,167 @@ module, airframe included — a data URL, an image element, a canvas texture, an
 Each rule carries its own sample and the tests assert the sample matches its pattern, so no rule can
 quietly go dead.
 S10 of `odd/tasks/scene-terrain.md` was reconciled with it in the same pass (`no image assets in the airfield`, the airframe's versioned files as the sole exception), so the document no longer contradicts itself.
+
+**L9** — T3 built: the crease-angle finishing pass, the refined facet metric, and the chamfers, with
+`src/render/geometry.ts`, `tools/fit/quality.ts` and the pins moved by measurement.
+
+**The pass.** `creaseNormals` in `geometry.ts` replaces every flat per-face normal with explicit ones:
+corners welded by position at one micrometre, face normals accumulated as unnormalised cross products
+(so `|n|` is twice the area and a sliver cannot outvote its panel), and the faces that reach a corner
+through **smoothed** edges forming a cluster that shares one normal — computed once and written to
+every corner in it, so a smoothed edge reads *exactly* 0° in the instrument instead of "nearly".
+An edge whose two faces meet above the crease angle is a crease and nothing crosses it; a
+non-manifold edge and a degenerate face are creases too, because there is no single neighbour to
+average with. `finish()`, `plateGeometry()` (the fin's and rudder's extruded plates) and the wingtip
+checker block all go through it, and there is no `computeVertexNormals` left in the airframe's path;
+three's primitives keep their own analytic normals, which were already smooth. Indexed geometry is
+de-indexed, because a split normal is a per-corner value and an index shares one normal between
+corners; every other attribute (`color`, `uv`) is carried across.
+
+**The crease angle is 40°, chosen from the shading and checked against it.** The builders' lofts emit
+facets up to 36.3° (the fin's plate corner) and 39.9° (the elevator's aft skin), typically 25–34°; the
+narrowest thing the builders mean as a corner is 45° — a chamfer's own boundary, and
+`plateGeometry`'s bevel. 40° is the smallest threshold that smooths the first and splits the second.
+The four-point sweep says the same thing for a physical reason rather than a numeric one: at 45° the
+fin's bevel stops being a crease and its boundaries fall into the ugly band instead (29 facets on the
+Ranger's fin, 22 on the Cub's, from 0), at 35° and 30° the fuselage's own shoulder rounding starts
+being split (Ranger 14 → 16 → 27, Cub 39 → 33 → 86), and at 50° the band grows again (Ranger 23 → 30,
+Cub 86 → 91). Raising the threshold to 89° would empty the band by calling every edge a corner, which
+is the gaming T3 forbids; the band's whole purpose is that it cannot be satisfied that way.
+
+**The chamfer is 2 mm**, and it is two figures: the width at which S2's 2 m condition can see it (the
+viewer's 55° field over 1080 rows is 0.89 mrad per pixel, so 1 px at 2 m is 1.8 mm — 2 mm is 1.1 px,
+the narrowest band that reads as a lit line rather than as a corner a sampler may miss), and a width
+thinner than the foam it stands for (the panels' tip sections are 1.7–14.8 mm thick and a moulded EPO
+airframe carries a 1.5–2 mm trailing edge). Where it went, each measured:
+
+- **Trailing edges** (`sectionOutline`, so the wing, tailplane, ailerons, flaps and elevator at once):
+  the zero-thickness trailing point becomes a **land** of `2 mm` at the same station, clamped to what
+  the section itself has at its last sample so a tapered panel's land tapers with the chord instead
+  of crossing the two skins. No planform moved: the aft-most x is the point's own station.
+- **Wing and tailplane tips** (`panelTipChamfer`): one extra ring a declared width inside the cap,
+  lying on the loft's own surface, and a cap ring pulled in by the chamfer along the chord. The span
+  does not move (the cap stays on the published station, so `fit.test.ts`'s 2 mm span pin still
+  measures 1.6990 m); the tip's chord loses 2 mm per edge, which is the only outline it takes away.
+- **The cowl lip** (`chamferCowlLip`): the hull's station step with the largest radial rise — the step
+  out of the spinner onto the cowl on both airframes, more than twice any other rise in either table,
+  so it is derived, not declared twice — has its annulus end inset by the width, with a 45° band to
+  the skin the loft already draws there.
+- **The fin and rudder outline** already carried `plateGeometry`'s bevel at a quarter of the plate's
+  thickness: 1.40 mm on the Ranger and 2.18 mm on the Cub. Both are now the declared 2 mm (clamped to
+  two fifths of the plate), and the silhouette does not move because the bevel is inset rather than
+  grown.
+- **The cabin frame is the one place the chamfer was refused, with a number.** Its members stand
+  `CANOPY_FRAME_PROUD_FACTOR - SECTION_PROUD_FACTOR` = 0.8 % of the section's half width proud of the
+  pane — **0.53 mm** on the Ranger and **0.55 mm** on the Cub, a quarter of the declared width. A 2 mm
+  chamfer there would cut the member away rather than round it, so the frame's step stays a crease;
+  the pass is what makes it read as a line instead of a facet band.
+
+**The metric stopped lying, in three ways.** (1) It reads the **rendered** normal on the shared edge
+itself — each face's own two corner normals there, averaged along the edge — instead of the mean of a
+face's three corners, which on a smooth primitive reported the geometric step between face centroids
+that the picture does not have: the navigation lenses, tyres and hubs used to report 13.7–18.7° of
+"facet" and now report 0, which is what they shade at. On the flat soup T1 pinned, all three corner
+normals of a face were one number, so the reading is arithmetically the pinned statistic and the
+history stays comparable. (2) It sorts the pairs into three bands: **smooth** at or below
+`SMOOTH_FLOOR_DEG = 0.5°` (one Lambert step of the 8-bit sRGB the rasteriser writes is
+`asin(1/255) = 0.225°`, doubled for the cosine's curvature), **facet** strictly between that and the
+model's own `AIRFRAME_CREASE_ANGLE_DEG` read from `geometry.ts` rather than restated — *this is what "a
+visible facet" means* — and **crease** at or above it. `facetFraction` is the band's share of the
+measured pairs. (3) Two defects the refinement exposed and this round fixed: the weld map was built
+over index slots rather than positions (equivalent while every vertex is used once, which it is), and
+the edge key's stride was the triangle count, which aliases two edges when a welded id exceeds it.
+
+| measured on the built model | Ranger, `L7` | Ranger, `L9` | Cub, `L7` | Cub, `L9` |
+| --- | --- | --- | --- | --- |
+| adjacent pairs | 11 398 | 11 703 | 13 264 | 13 659 |
+| smooth / **facet** / crease | — / — / — | 9 461 / **23** / 2 219 | — / — / — | 11 418 / **86** / 2 155 |
+| facet fraction | — | **0.20 %** | — | **0.63 %** |
+| mean angle | 22.66° | 15.97° | 19.52° | 13.27° |
+| p95 angle | 90.0° | 90.0° | 90.0° | 90.0° |
+| fuselage p95 (and facets) | 73.54° | 59.04° (14) | 32.83° | **0.64°** (39) |
+| wing p95 (and facets) | 149.35° | 85.37° (6) | 163.23° | 88.21° (0) |
+| triangles / ceiling | 7 990 / 14 400 | **8 198** (1.03×) | 9 318 / 16 800 | **9 594** (1.03×) |
+| surface area / triangles per m² | 1.3591 m² / 5 878.7 | 1.3608 m² / 6 024.2 | 2.3189 m² / 4 018.3 | 2.3250 m² / 4 126.5 |
+| uv: area covered / parts | 9.68 % / 9 | 9.60 % / 9 | 10.10 % / 9 | 10.06 % / 9 |
+
+The 23 and 86 residual facets are **crease-adjacent**, not smoothing failures: an edge that is a real
+corner splits its two clusters, and the two cluster averages can land 0.5–40° apart where a cluster is
+broad — the cowl's chamfered lip and the traced stations' short bends. Per part: Ranger fuselage 14,
+wing 6, cabin 2, elevator 1; Cub fuselage 39, tailplane 16, elevator 16, canopy 5, fin 4, canopyFrame
+4, cabin 2. Every part that is *not* listed reads zero, and so do the canopy and its frame on the
+Ranger, the tip checkers, the lenses and the wheels.
+
+**The silhouette did not drift.** `tests/fit.test.ts`, measured on the same 790 stations:
+
+| PA-18 against the drawing | `L7` | `L9` |
+| --- | --- | --- |
+| overall RMS / stations | 14.2251 mm / 790 | 14.2275 mm / 790 |
+| worst | 76.87 mm, wing leading edge at 0.8455 m | 76.87 mm, same station |
+| span / length | 1.6990 m / 1.1350 m | 1.6990 m / 1.1350 m (both inside the 2 mm pins) |
+| side top line: RMS / worst | 9.39 / 25.06 mm at 0.5094 m | 9.42 / **26.06 mm** at 0.5094 m |
+| side belly line | 1.48 / 6.72 mm | 1.48 / 6.72 mm |
+| fin top line | 1.20 / −3.77 mm | 1.20 / −3.77 mm |
+| wing leading edge | 27.02 / 76.87 mm | 27.03 / 76.87 mm |
+| wing trailing edge | 18.47 / 44.95 mm | 18.42 / **42.95 mm** |
+| tailplane leading / trailing | 31.58 / 34.09 and 35.29 / 36.20 mm | unchanged |
+| fuselage half width | 6.82 / −45.50 mm | 6.85 / −45.50 mm |
+
+One number moved by a millimetre and it is stated rather than absorbed: the side top line's worst
+goes 25.06 → **26.06 mm**, because that station is the wing's trailing edge and the land is 1 mm thick
+where the knife point was 0. A knife edge cannot be given a land without becoming 1 mm tall somewhere.
+Everything else is inside a hundredth of a millimetre, and the wing trailing edge's worst *improves* by
+2 mm because the tip's cap is chamfered.
+
+**Every re-pinned value**, so the owner can see exactly what moved:
+
+- `tests/presentation.test.ts` — Ranger: pairs 11 398 → 11 703; mean 22.6635 → 15.9663; fuselage p95
+  73.5428 → 59.0448; wing p95 149.3458 → 85.3697; triangles 7 990 → 8 198; area 1.359148 → 1.360835;
+  per m² 5 878.684 → 6 024.242; uv coverage 0.0968148 → 0.0959998; new band pins smooth 9 461, facet
+  23, crease 2 219, fuselage facet 14; goldens `side` `ce5e27b4…` → `c63bcf7d…` (luminance 0.152518 →
+  0.147062), `plan` `d48ec6c4…` → `79be292c…` (coverage 0.2936842 → 0.2936636, luminance 0.0938013 →
+  0.0938010), `pilot` `3047e4be…` → `be4d2584…` (luminance 0.0982568 → 0.0674843, 22 pixels).
+- `tests/presentation.test.ts` — Cub: pairs 13 264 → 13 659; mean 19.5187 → 13.2740; fuselage p95
+  32.8275 → **0.6427**; wing p95 163.2260 → 88.2105; triangles 9 318 → 9 594; area 2.318911 → 2.324973;
+  per m² 4 018.266 → 4 126.500; uv coverage 0.1009590 → 0.1005989; band pins smooth 11 418, facet 86,
+  crease 2 155, fuselage facet 39; goldens `side` `edeb62ff…` → `730d370f…` (coverage 0.4843272 →
+  0.4843746, luminance 0.2229014 → 0.2237261), `plan` `9bbd4d1b…` → `c2217b73…` (luminance 0.4111693 →
+  0.4119323), `pilot` `0b03eb5e…` → `868e3518…` (luminance 0.2120004 → 0.2176910, 6 pixels).
+- `tests/fit.test.ts` — side top line's worst 25.1 → **26.1 mm** (the blunt trailing edge, above);
+  wing trailing edge RMS 18.5 → **18.4 mm**.
+- `tests/render/airframe.test.ts` — the budget test now pins **8 198** triangles for the Ranger under
+  the declared **14 400** ceiling and **9 594** for the Cub under **16 800**, and it counts an indexed
+  geometry's index rather than its vertex buffer, which the old `position.count / 3` did not (the old
+  `< 12 000` bound was reading the tyres and lenses short).
+- `tests/render/geometry.test.ts` — three new tests: the rule itself (every part's smoothed edges read
+  0° and every crease is split, asserted edge by edge through the builders), the trailing-edge land (2
+  mm at the wing's root, at the aft-most station the knife stood at, tapering on the tailplane), and
+  the tip chamfer (the cap's chord is the profile's minus twice the width, and the span is untouched).
+  No existing pin in that file or in `airframe.test.ts` needed a value changed: the Ranger's
+  vertex-for-vertex identity that S9 says this feature breaks deliberately is broken by **normals and
+  chamfers only** — no existing test pinned a vertex count, so the break is recorded where it is
+  visible instead: the golden hashes, the triangle counts and the two fitted millimetres above.
+
+**RED, then GREEN, observed.** Before the pins moved, `tests/presentation.test.ts` failed 4 of 7 with
+`expected 11637 to be 11398` (pairs), `expected 8154 to be 7990` (triangles), the uv coverage and the
+`side` golden's hash; `tests/fit.test.ts` failed with `expected 2.357 to be less than 2` (the tailplane
+leading edge, because the first `panelTipChamfer` cut the *root* of the reversed half) and
+`expected 26.06 to be close to 25.1`. The new geometry contract test then caught two defects in the
+pass before it was pinned: the Ranger's wing tip was silently left un-chamfered because its last two
+stations stand 3.4 mm apart and the guard demanded twice the width, and a sliver's own two corners
+were being split across clusters. Green after: `npx vitest run` 35 files, **669 passed, 3 skipped**
+(the suite was 660 passed / 6 failed before the pins); `npx tsc --noEmit` clean; `npm run sign-off`
+green; `PRESENTATION_SHADE_OUT=<temp dir>` writes the six inspection PNGs.
+
+**What this leaves for T4 and T5.** T4 inherits a mesh whose normals are finished and whose UVs are
+not: nine parts carry three's primitive layout (9.60 % / 10.06 % of the surface), the schema and wing
+still carry none, and `texelDensity` is still `null` — and because the pass de-indexes geometry, an
+authored layout has to be per corner, which is how a seam will have to be declared. The chamfer bands
+are 2 mm wide, so a texel density below ~1 texel/mm will make the very edges this round cut read as
+one texel; T4's number has to clear that or the knife edges come back as stair-steps. T5 inherits a
+golden taken under the declared sun and ambient with no environment map and no tone mapping: the
+band statistic is a property of the **shading normals**, so changing the light cannot move it, but
+every hash and luminance here will move when it does. And the pilot view at 30 m still covers 22
+pixels on the Ranger and 6 on the Cub — 0.0071 % and 0.0020 % of the frame — because it draws only
+the parts the silhouette measures; S2's legibility condition stays unmeasurable until T5 draws the
+whole model (gear, propeller, wheels) and supersamples it.

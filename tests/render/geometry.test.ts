@@ -77,6 +77,8 @@ import {
   WING_CHORD_TO_SPAN,
   WING_DIHEDRAL_RAD,
   WING_THICKNESS_TO_CHORD,
+  AIRFRAME_CREASE_ANGLE_DEG,
+  CHAMFER_WIDTH_M,
 } from '../../src/render/geometry';
 
 const RAW = readFileSync(
@@ -1909,3 +1911,279 @@ describe('the refitted Cub keeps the shapes the drawing demands', () => {
   });
 });
 
+
+/**
+ * The finishing pass: crease-angle normals, and the chamfers that keep a hard intersection from
+ * reading as a knife edge at 2 m.
+ *
+ * `odd/tasks/realism-pass.md` T3 replaces the flat per-face normals every surface used to carry
+ * with explicit ones: welded by position, averaged over the faces that reach a corner through
+ * smoothed edges, and split where the surface creases. This block tests the **rule**, not the
+ * numbers `tools/fit/quality.ts` pins: an edge below the declared crease angle renders one normal on
+ * both sides (a smoothed edge reads exactly 0°, not "nearly"), and an edge above it renders two.
+ *
+ * The chamfers are measured where they are: the trailing edge is a land of `CHAMFER_WIDTH_M` at the
+ * station the knife point stood at, and the wing's tip cap is pulled in by the same width, so the
+ * span the published wingspan pins does not move.
+ */
+describe('the crease-angle finishing pass and its chamfers', () => {
+  const ranger = airframeDimensions(AIRCRAFT);
+  const cub = airframeDimensions(PA18);
+
+  /** A soup's welded corner ids, its corner normals and its face normals, in one walk. */
+  function cornerTable(geometry: BufferGeometry): {
+    readonly count: number;
+    readonly welded: Int32Array;
+    readonly cornerNormal: Float64Array;
+    readonly faceNormal: Float64Array;
+  } {
+    const position = geometry.getAttribute('position');
+    const normal = geometry.getAttribute('normal');
+    const count = position.count;
+    const welded = new Int32Array(count);
+    const ids = new Map<string, number>();
+    for (let corner = 0; corner < count; corner += 1) {
+      const key = `${Math.round(position.getX(corner) / 1e-6)}:${Math.round(
+        position.getY(corner) / 1e-6,
+      )}:${Math.round(position.getZ(corner) / 1e-6)}`;
+      let id = ids.get(key);
+      if (id === undefined) {
+        id = ids.size;
+        ids.set(key, id);
+      }
+      welded[corner] = id;
+    }
+    const cornerNormal = new Float64Array(count * 3);
+    const faceNormal = new Float64Array(count);
+    for (let triangle = 0; triangle < count / 3; triangle += 1) {
+      const a = triangle * 3;
+      const ax = position.getX(a);
+      const ay = position.getY(a);
+      const az = position.getZ(a);
+      const ux = position.getX(a + 1) - ax;
+      const uy = position.getY(a + 1) - ay;
+      const uz = position.getZ(a + 1) - az;
+      const vx = position.getX(a + 2) - ax;
+      const vy = position.getY(a + 2) - ay;
+      const vz = position.getZ(a + 2) - az;
+      let nx = uy * vz - uz * vy;
+      let ny = uz * vx - ux * vz;
+      let nz = ux * vy - uy * vx;
+      const length = Math.hypot(nx, ny, nz) || 1;
+      nx /= length;
+      ny /= length;
+      nz /= length;
+      faceNormal[a] = nx;
+      faceNormal[a + 1] = ny;
+      faceNormal[a + 2] = nz;
+      for (let one = 0; one < 3; one += 1) {
+        let cx = normal.getX(a + one);
+        let cy = normal.getY(a + one);
+        let cz = normal.getZ(a + one);
+        const norm = Math.hypot(cx, cy, cz) || 1;
+        cx /= norm;
+        cy /= norm;
+        cz /= norm;
+        cornerNormal[(a + one) * 3] = cx;
+        cornerNormal[(a + one) * 3 + 1] = cy;
+        cornerNormal[(a + one) * 3 + 2] = cz;
+      }
+    }
+    return { count, welded, cornerNormal, faceNormal };
+  }
+
+  /** The angle in degrees between two unit triples, clamped against rounding. */
+  function angleBetween(a: readonly number[], b: readonly number[]): number {
+    const dot = (a[0] as number) * (b[0] as number) + (a[1] as number) * (b[1] as number) + (a[2] as number) * (b[2] as number);
+    return (Math.acos(Math.max(-1, Math.min(1, dot))) * 180) / Math.PI;
+  }
+
+  /** One face's rendered normal on the edge between two of its corners. */
+  function edgeNormal(table: ReturnType<typeof cornerTable>, face: number, u: number, v: number): number[] {
+    const cornerOf = (vertex: number): number => {
+      for (let one = 0; one < 3; one += 1) {
+        if ((table.welded[face * 3 + one] as number) === vertex) {
+          return face * 3 + one;
+        }
+      }
+      return face * 3;
+    };
+    const a = cornerOf(u) * 3;
+    const b = cornerOf(v) * 3;
+    const nx = (table.cornerNormal[a] as number) + (table.cornerNormal[b] as number);
+    const ny = (table.cornerNormal[a + 1] as number) + (table.cornerNormal[b + 1] as number);
+    const nz = (table.cornerNormal[a + 2] as number) + (table.cornerNormal[b + 2] as number);
+    const length = Math.hypot(nx, ny, nz) || 1;
+    return [nx / length, ny / length, nz / length];
+  }
+
+  const parts: readonly (readonly [string, BufferGeometry])[] = [
+    ['fuselage', fuselageGeometry(ranger)],
+    ['wing', wingGeometry(ranger)],
+    ['tailplane', tailplaneGeometry(ranger)],
+    ['fin', finGeometry(ranger)],
+    ['rudder', rudderGeometry(ranger).geometry],
+    ['cabin', cabinGeometry(ranger)],
+    ['canopy', canopyGeometry(ranger)],
+    ['canopyFrame', canopyFrameGeometry(ranger)],
+    ['aileron', aileronGeometry(ranger, 1).geometry],
+    ['cub fuselage', fuselageGeometry(cub)],
+    ['cub wing', wingGeometry(cub)],
+    ['cub tailplane', tailplaneGeometry(cub)],
+    ['cub fin', finGeometry(cub)],
+  ];
+
+  it('writes explicit normals and splits exactly at the declared crease angle', () => {
+    for (const [name, geometry] of parts) {
+      expect(geometry.getIndex(), `${name} is a corner soup once finished`).toBeNull();
+      const normal = geometry.getAttribute('normal');
+      expect(normal, `${name} carries explicit normals`).toBeDefined();
+      expect(normal.count, `${name} has one normal per corner`).toBe(
+        geometry.getAttribute('position').count,
+      );
+
+      const table = cornerTable(geometry);
+      const triangles = table.count / 3;
+      // How many faces claim each edge, so a non-manifold edge can be left alone: the pass calls it
+      // a crease because there is no single neighbour to average with, and a pair test would be
+      // asking it a question it deliberately does not answer.
+      const claimants = new Map<number, number>();
+      const first = new Map<number, number>();
+      const key = (u: number, v: number): number => (u < v ? u * triangles + v : v * triangles + u);
+      const edges: { u: number; v: number; from: number; to: number }[] = [];
+      for (let triangle = 0; triangle < triangles; triangle += 1) {
+        const a = table.welded[triangle * 3] as number;
+        const b = table.welded[triangle * 3 + 1] as number;
+        const c = table.welded[triangle * 3 + 2] as number;
+        for (const [u, v] of [[a, b], [b, c], [c, a]] as [number, number][]) {
+          // A sliver whose two corners welded together claims its third edge twice; that is a
+          // degenerate face, not an adjacency, and the pass treats it as one.
+          if (u === v) {
+            continue;
+          }
+          const edge = key(u, v);
+          claimants.set(edge, (claimants.get(edge) ?? 0) + 1);
+          const from = first.get(edge);
+          if (from === undefined) {
+            first.set(edge, triangle);
+          } else if (from >= 0) {
+            edges.push({ u, v, from, to: triangle });
+            first.set(edge, -1);
+          }
+        }
+      }
+
+      let smooth = 0;
+      let split = 0;
+      for (const edge of edges) {
+        if (claimants.get(key(edge.u, edge.v)) !== 2 || edge.from === edge.to) {
+          continue;
+        }
+        const dihedral = angleBetween(
+          [table.faceNormal[edge.from * 3] as number, table.faceNormal[edge.from * 3 + 1] as number, table.faceNormal[edge.from * 3 + 2] as number],
+          [table.faceNormal[edge.to * 3] as number, table.faceNormal[edge.to * 3 + 1] as number, table.faceNormal[edge.to * 3 + 2] as number],
+        );
+        const rendered = angleBetween(
+          edgeNormal(table, edge.from, edge.u, edge.v),
+          edgeNormal(table, edge.to, edge.u, edge.v),
+        );
+        // A degree of clearance either side of the threshold, so the assertion never rides on the
+        // exact boundary the pass compares against.
+        if (dihedral < AIRFRAME_CREASE_ANGLE_DEG - 1) {
+          // Smoothed: **exactly** one normal at the shared ends, so the picture has no step here. The
+          // tolerance is a thousandth of a degree and not zero because `acos` of a dot that is 1 to
+          // within float64 noise already returns a few microdegrees; the metric's own floor is 0.5°,
+          // five hundred times coarser than this.
+          expect(rendered, `${name}: smoothed edge`).toBeLessThan(1e-3);
+          smooth += 1;
+        } else if (dihedral > AIRFRAME_CREASE_ANGLE_DEG + 1) {
+          // A crease: the two sides keep their own normals.
+          expect(rendered, `${name}: creased edge`).toBeGreaterThan(1e-9);
+          split += 1;
+        }
+      }
+      // Both halves of the rule are exercised: a pass that smoothed everything would leave no
+      // creases, and one that split everything would leave no smooth edges. The glazing is the one
+      // surface with no corner sharper than the threshold — it is a pane bent over the crown, and
+      // `canopy` reading zero creases is the shape, not a hole in the pass.
+      expect(smooth + split, `${name} was measured`).toBeGreaterThan(0);
+      expect(smooth, `${name} has smoothed edges`).toBeGreaterThan(0);
+      // The glazing and its frame are the two surfaces with no corner sharper than the threshold:
+      // a pane bent over the crown, and three 4.8 mm staves standing 0.4 mm proud of it.
+      if (name !== 'canopy' && name !== 'canopyFrame') {
+        expect(split, `${name} has creased edges`).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('blunts a panel\'s trailing edge into a land of the declared chamfer', () => {
+    /** The y thickness of the panel's own aft-most edge: a land if it is a face, zero if a knife. */
+    const landThickness = (geometry: BufferGeometry): number => {
+      const position = geometry.getAttribute('position');
+      const xs: number[] = [];
+      const ys: number[] = [];
+      for (let index = 0; index < position.count; index += 1) {
+        xs.push(position.getX(index));
+        ys.push(position.getY(index));
+      }
+      // The last weld tolerance is a micrometre; a float32 position is a few hundredths of that.
+      const aft = Math.min(...xs);
+      const land = ys.filter((_y, index) => (xs[index] as number) <= aft + 1e-6);
+      expect(land.length).toBeGreaterThanOrEqual(2);
+      return Math.max(...land) - Math.min(...land);
+    };
+    // The wing is a rectangle in plan, so every station's trailing edge is the same section and the
+    // land is the full declared width — and it stands where the knife point stood, so the planform
+    // the silhouette measures is the same outline.
+    for (const dimensions of [ranger, cub]) {
+      const geometry = wingGeometry(dimensions);
+      expect(landThickness(geometry)).toBeCloseTo(CHAMFER_WIDTH_M, 5);
+      const aft = Math.min(
+        ...[...Array(geometry.getAttribute('position').count).keys()].map((index) =>
+          geometry.getAttribute('position').getX(index),
+        ),
+      );
+      const planform = panelPlanformAt(dimensions.wing, 0);
+      expect(aft).toBeCloseTo(planform.leadingX - planform.chord, 6);
+    }
+    // The tailplane's aft-most drawn station is the outboard full-chord one — its inner stations are
+    // cut at the elevator's bay — and its section is thinner there, so the land tapers with it. It
+    // is a face on both aircraft and never the zero of a knife edge.
+    for (const dimensions of [ranger, cub]) {
+      const thickness = landThickness(tailplaneGeometry(dimensions));
+      expect(thickness).toBeGreaterThan(0.0001);
+      expect(thickness).toBeLessThanOrEqual(CHAMFER_WIDTH_M + 1e-9);
+    }
+  });
+
+  it('chamfers the wing tip by the declared width without moving the span', () => {
+    for (const dimensions of [ranger, cub]) {
+      const wing = dimensions.wing;
+      const geometry = wingGeometry(dimensions);
+      const position = geometry.getAttribute('position');
+      let capMinX = Number.POSITIVE_INFINITY;
+      let capMaxX = Number.NEGATIVE_INFINITY;
+      let span = 0;
+      let capCorners = 0;
+      for (let index = 0; index < position.count; index += 1) {
+        const z = Math.abs(position.getZ(index));
+        span = Math.max(span, z);
+        // A float32 position is a few hundredths of a micrometre out at this radius.
+        if (Math.abs(z - wing.span / 2) < 1e-5) {
+          capCorners += 1;
+          capMinX = Math.min(capMinX, position.getX(index));
+          capMaxX = Math.max(capMaxX, position.getX(index));
+        }
+      }
+      // The cap is the inset ring the band meets, and it is a real face rather than a single point.
+      expect(capCorners).toBeGreaterThan(3);
+      // The tip section is the profile's chord minus the chamfer at each edge...
+      expect(capMaxX - capMinX).toBeCloseTo(
+        panelChordAt(wing, wing.span / 2) - 2 * CHAMFER_WIDTH_M,
+        5,
+      );
+      // ...and the span is untouched: the cap sits at the published station.
+      expect(span).toBeCloseTo(wing.span / 2, 6);
+    }
+  });
+});

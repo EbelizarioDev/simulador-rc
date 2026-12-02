@@ -227,7 +227,13 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
     // **9.4 mm** RMS, its worst 25.8 → 25.06 mm and moving from 0.534 m to 0.509 m, the cabin's rear
     // ramp. That is the measurement saying the same thing the seating test says — the ramp that used
     // to stand on a chord 8.5 mm over the crown at 0.55 m was that far above the drawing's line too.
-    expect(top.worst.errorMm).toBeCloseTo(25.1, 1);
+    //
+    // `L9` of `realism-pass.md` moves the worst **+1.00 mm, to 26.06**, and the cause is a chamfer
+    // rather than a shape: the station is the wing's **trailing edge**, where the finishing pass gave
+    // the panel a 2 mm land instead of a zero-thickness knife edge, and the top of that land stands
+    // 1 mm above the point it replaced. The curve's RMS does not move (9.42 against 9.4) and no other
+    // curve changes by more than a millimetre; the alternative is a knife edge, which S2 forbids.
+    expect(top.worst.errorMm).toBeCloseTo(26.1, 1);
     expect(top.worst.station).toBeCloseTo(0.509, 3);
 
     const belly = curveNamed('side belly line');
@@ -261,7 +267,10 @@ describe('the PA-18 three-view, as a measurement instead of an opinion', () => {
     expect(wingLeading.floorRmsMm).toBeCloseTo(8.2, 1);
     expect(wingLeading.shapeRmsMm).toBeCloseTo(19.1, 1);
     const wingTrailing = curveNamed('wing trailing edge');
-    expect(wingTrailing.rmsMm).toBeCloseTo(18.5, 1);
+    // `L9` brings this one **down** 18.48 → 18.42: the blunt trailing edge and the chamfered tip
+    // take 2 mm off the plan outline's worst station (0.8500 m, at the tip cap), which is the one
+    // place the drawing's rounded tip and the mesh's squared one disagreed.
+    expect(wingTrailing.rmsMm).toBeCloseTo(18.4, 1);
     expect(wingTrailing.floorRmsMm).toBeCloseTo(16.6, 1);
 
     const tailplaneLeading = curveNamed('tailplane leading edge');

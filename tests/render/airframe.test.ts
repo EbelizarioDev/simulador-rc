@@ -2250,19 +2250,47 @@ describe('the finished detail the photographs show', () => {
     expect(antenna).toBeGreaterThan(0);
   });
 
-  it('keeps the detail pass inside a sane draw-call and triangle budget', () => {
+  it('keeps the detail pass inside the declared triangle ceiling', () => {
+    /** Triangles of the assembled model, counting an indexed geometry's index and not its vertices. */
+    const trianglesOf = (assembled: ReturnType<typeof buildAirframe>): number => {
+      let total = 0;
+      assembled.group.traverse((object) => {
+        const mesh = object as Mesh;
+        if (mesh.geometry === undefined) {
+          return;
+        }
+        const index = mesh.geometry.getIndex();
+        total += Math.floor(
+          (index === null ? mesh.geometry.getAttribute('position').count : index.count) / 3,
+        );
+      });
+      return total;
+    };
+
+    // S7 fixes a triangle budget per aircraft and T3 of `realism-pass.md` declares the ceiling the
+    // finishing pass has to stay under: 1.8× the T1 baseline. The measured counts are pinned beside
+    // them, so a later round sees how much of the headroom its geometry spent.
+    for (const [label, assembled, baseline, ceiling, measured] of [
+      ['Ranger', model, 7990, 14400, 8198],
+      ['Cub', buildAirframe(PA18), 9318, 16800, 9594],
+    ] as const) {
+      const triangles = trianglesOf(assembled);
+      expect(triangles, `${label} triangle count`).toBe(measured);
+      expect(triangles, `${label} ceiling`).toBeLessThanOrEqual(ceiling);
+      // And the finishing is not allowed to be a subdivision pass: it may not spend more than a
+      // tenth of the baseline on chamfers and normals, which is what it spent here.
+      expect(triangles / baseline, `${label} growth over the baseline`).toBeLessThan(1.1);
+    }
+
     let meshes = 0;
-    let triangles = 0;
     model.group.traverse((object) => {
       const mesh = object as Mesh;
       if (mesh.geometry === undefined) {
         return;
       }
       meshes += 1;
-      triangles += mesh.geometry.getAttribute('position').count / 3;
     });
     expect(meshes).toBeLessThanOrEqual(34);
-    expect(triangles).toBeLessThan(12000);
   });
 });
 

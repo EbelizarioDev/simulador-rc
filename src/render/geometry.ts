@@ -1457,8 +1457,9 @@ function cubHullTopAt(t: number): number {
  * curve and its belly rises to meet it at the tailpost, and its sections get rounder toward the tail
  * as the frame narrows. `L10` wrote that curve as an explicit formula; `L16` replaces the formula
  * with **the drawing's own two curves** — the plan's taper and the side view's belly — sampled at
- * twenty-four stations the loft is drawn through. No subdivision, no normal smoothing, no second pass
- * over the vertices.
+ * twenty-four stations the loft is drawn through. No subdivision and no second pass over the
+ * vertices: the **shape** is sampled, and the only smoothing in this file is the shading normal
+ * (`creaseNormals`), which moves no point.
  */
 function cubAftStations(): MeasuredFuselageStation[] {
   const from = 0.625;
@@ -3033,13 +3034,332 @@ export function airframeDimensions(aircraft: Aircraft): AirframeDimensions {
 /* Geometry builders                                                           */
 /* -------------------------------------------------------------------------- */
 
-/** Wrap a bare triangle soup as a geometry with flat (per-face) normals. */
+/* -------------------------------------------------------------------------- */
+/* Finishing: crease-angle normals                                             */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The crease angle, in degrees: above it an edge keeps its split normals, below it the two faces
+ * are one smooth surface.
+ *
+ * This is the decision the whole finishing pass is built on, so it is declared here, once, and read
+ * by the instrument (`tools/fit/quality.ts`) rather than guessed there. It was chosen from the
+ * shading the mesh needs, not from a number the metric likes:
+ *
+ * - **What must stay sharp.** Everything the builders draw as a structural corner: the cowl's face,
+ *   the hull's deck step, the wing's root and tip caps, the plate edges of the fin and the rudder,
+ *   the cabin's frame, the strut and gear boxes. Measured, those edges sit at 60° and above, and the
+ *   two deliberately cut ones — the plate bevels and a chamfer's own boundary — at 45°.
+ * - **What must smooth.** The facets the lofts emit between two sampled stations or two sampled
+ *   section points: measured over both airframes they run up to 36.3° on the fin's plate corner and
+ *   39.9° on the elevator's aft skin, and the lofts' characteristic step is 25-34°.
+ *
+ * 40° is therefore the smallest angle that keeps every chamfer boundary a crisp crease — a chamfer is
+ * 45° per side by construction, and `plateGeometry`'s bevel and every land this pass cuts sit there —
+ * while leaving the loft's own facets smooth. It is also the value the measurement prefers for the
+ * reason the shading gives, not because the number was tuned: at 45° the chamfers stop being creases
+ * and their boundaries fall into the ugly band instead (29 extra facets on the Ranger's fin and 22 on
+ * the Cub's), at 35° and 30° the fuselage's own shoulder rounding starts being split (14 → 16 → 27
+ * facets on the Ranger, 39 → 33 → 86 on the Cub), and at 50° the band grows again. `L9` records the
+ * four-point sweep.
+ */
+export const AIRFRAME_CREASE_ANGLE_DEG = 40;
+
+/**
+ * How close two corners have to be, in metres, to be the same vertex of the finished surface.
+ *
+ * The builders compute a shared corner once and reuse the number, so along a real edge the two
+ * copies are bit-identical and this is a guard rather than a rule. It is a micrometre against a model
+ * 1.1-1.7 m long: far below any distance the builders place two distinct vertices at, so it cannot
+ * merge corners that are genuinely different and invent smoothing the mesh does not have.
+ */
+export const CORNER_WELD_TOLERANCE_M = 1e-6;
+
+/**
+ * The chamfer width, in metres, cut where a surface would otherwise meet at a hard intersection.
+ *
+ * Two figures justify it, and neither is the metric's:
+ *
+ * - **It is the width the 2 m condition can see.** S2's bar is "a 2 m del ala no se ve ninguna arista
+ *   de cuchillo", and the viewer's camera sees 55° over 1080 rows: 0.89 mrad per pixel, so at 2 m one
+ *   pixel is 1.8 mm. A 2 mm chamfer is 1.1 px: the narrowest band that reads as a lit line rather
+ *   than as a corner a sampler may or may not catch.
+ * - **It is thinner than the foam it stands for.** The panels' tip sections are 1.7-4.6 mm thick and
+ *   the fin's plate is 5.6 mm on the Ranger and 8.7 mm on the Cub, carrying a 1.40 mm and a 2.18 mm
+ *   bevel already; a moulded EPO airframe of this size carries a 1.5-2 mm trailing edge. A chamfer
+ *   wider than the section it cuts would put one skin through the other, which is why
+ *   `panelTipChamfer`, the panel sections and the plates clamp it to what the section can give
+ *   instead of cutting it anyway.
+ */
+export const CHAMFER_WIDTH_M = 0.002;
+
+/** The cosine of the crease angle: the largest step two faces may have and still be one surface. */
+const CREASE_COSINE = Math.cos((AIRFRAME_CREASE_ANGLE_DEG * Math.PI) / 180);
+
+/** Which corner of a triangle a welded vertex sits on, or `-1` when it is not one of them. */
+function cornerOf(face: number, vertex: number, welded: Int32Array): number {
+  for (let one = 0; one < 3; one += 1) {
+    if (welded[face * 3 + one] === vertex) {
+      return face * 3 + one;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Replace a geometry's normals with explicit smooth ones, split only where the surface creases.
+ *
+ * The pass, in the order it happens:
+ *
+ * 1. **Weld corners by position** (`CORNER_WELD_TOLERANCE_M`), because the builders emit a triangle
+ *    soup and the soup has no index to share them with.
+ * 2. **Accumulate faces per vertex**: every face normal is the un-normalised cross product of its
+ *    edges, so `|n|` is twice its area and summing them is area weighting — a sliver cannot outvote
+ *    the panel it belongs to.
+ * 3. **Split at creases, smooth elsewhere.** An edge whose two faces meet above
+ *    `AIRFRAME_CREASE_ANGLE_DEG` is a crease: no smoothing crosses it. Below it the two faces are
+ *    one surface, and the faces that reach a corner through smoothed edges form a *cluster* which
+ *    shares one normal — computed once and written to every corner in it, so a smoothed edge reads
+ *    exactly 0° in `tools/fit/quality.ts` instead of "nearly 0". A non-manifold edge (three or more
+ *    faces) and a degenerate face are creases: there is no single neighbour to average with, and an
+ *    invented average would be an invented surface.
+ *
+ * The result is an explicit `normal` attribute: nothing downstream calls `computeVertexNormals`, so
+ * what the metric measures is what the renderer shades — the docblock of `tools/fit/shade.ts` says
+ * why that matters. Indexed geometries are de-indexed here because a split normal is a per-corner
+ * value and an index shares one normal between corners; every other attribute (the panels' `color`,
+ * three's primitives' `uv`) is carried across untouched.
+ */
+function creaseNormals(geometry: BufferGeometry): BufferGeometry {
+  const soup = geometry.index === null ? geometry : geometry.toNonIndexed();
+  const position = soup.getAttribute('position');
+  if (position === undefined) {
+    return soup;
+  }
+  const corners = position.count;
+  const triangles = Math.floor(corners / 3);
+  if (triangles === 0) {
+    return soup;
+  }
+
+  // 1. Weld: one id per distinct corner position.
+  const welded = new Int32Array(corners);
+  const ids = new Map<string, number>();
+  const tolerance = CORNER_WELD_TOLERANCE_M;
+  for (let corner = 0; corner < corners; corner += 1) {
+    const key = `${Math.round(position.getX(corner) / tolerance)}:${Math.round(
+      position.getY(corner) / tolerance,
+    )}:${Math.round(position.getZ(corner) / tolerance)}`;
+    let id = ids.get(key);
+    if (id === undefined) {
+      id = ids.size;
+      ids.set(key, id);
+    }
+    welded[corner] = id;
+  }
+  const weldedCount = ids.size;
+
+  // 2. Face normals, un-normalised so their length is the weight.
+  const faceNormal = new Float64Array(triangles * 3);
+  for (let triangle = 0; triangle < triangles; triangle += 1) {
+    const a = triangle * 3;
+    const ax = position.getX(a);
+    const ay = position.getY(a);
+    const az = position.getZ(a);
+    const ux = position.getX(a + 1) - ax;
+    const uy = position.getY(a + 1) - ay;
+    const uz = position.getZ(a + 1) - az;
+    const vx = position.getX(a + 2) - ax;
+    const vy = position.getY(a + 2) - ay;
+    const vz = position.getZ(a + 2) - az;
+    faceNormal[a] = uy * vz - uz * vy;
+    faceNormal[a + 1] = uz * vx - ux * vz;
+    faceNormal[a + 2] = ux * vy - uy * vx;
+  }
+
+  /** The cosine of the angle between two faces, or `null` when one of them has no area. */
+  const faceCosine = (first: number, second: number): number | null => {
+    const firstLength = Math.hypot(
+      faceNormal[first * 3] as number,
+      faceNormal[first * 3 + 1] as number,
+      faceNormal[first * 3 + 2] as number,
+    );
+    const secondLength = Math.hypot(
+      faceNormal[second * 3] as number,
+      faceNormal[second * 3 + 1] as number,
+      faceNormal[second * 3 + 2] as number,
+    );
+    if (!(firstLength > 1e-14) || !(secondLength > 1e-14)) {
+      return null;
+    }
+    const dot =
+      (faceNormal[first * 3] as number) * (faceNormal[second * 3] as number) +
+      (faceNormal[first * 3 + 1] as number) * (faceNormal[second * 3 + 1] as number) +
+      (faceNormal[first * 3 + 2] as number) * (faceNormal[second * 3 + 2] as number);
+    return dot / (firstLength * secondLength);
+  };
+
+  // 3. Edges, and the smooth ones that a corner's cluster may cross.
+  const claimed = new Map<number, number>();
+  const smoothed: { readonly from: number; readonly to: number; readonly a: number; readonly b: number }[] =
+    [];
+  // The stride is the number of **welded vertices**, not the number of triangles: a key built on a
+  // stride smaller than the ids it multiplies aliases two different edges into one, which merges
+  // surfaces that do not touch and leaves a step the picture does not have.
+  const edgeKey = (a: number, b: number): number =>
+    a < b ? a * weldedCount + b : b * weldedCount + a;
+  const pushEdge = (triangle: number, u: number, v: number): void => {
+    if (u === v) {
+      return;
+    }
+    const key = edgeKey(u, v);
+    const first = claimed.get(key);
+    if (first === undefined) {
+      claimed.set(key, triangle);
+      return;
+    }
+    if (first < 0) {
+      return;
+    }
+    claimed.set(key, -1);
+    const cosine = faceCosine(first, triangle);
+    if (cosine !== null && cosine >= CREASE_COSINE) {
+      smoothed.push({ from: first, to: triangle, a: u, b: v });
+    }
+  };
+  for (let triangle = 0; triangle < triangles; triangle += 1) {
+    const a = welded[triangle * 3] as number;
+    const b = welded[triangle * 3 + 1] as number;
+    const c = welded[triangle * 3 + 2] as number;
+    pushEdge(triangle, a, b);
+    pushEdge(triangle, b, c);
+    pushEdge(triangle, c, a);
+  }
+
+  // 4. Clusters: the faces each welded vertex reaches through smoothed edges.
+  const incident: number[][] = Array.from({ length: weldedCount }, () => []);
+  for (let triangle = 0; triangle < triangles; triangle += 1) {
+    for (let one = 0; one < 3; one += 1) {
+      (incident[welded[triangle * 3 + one] as number] as number[]).push(triangle);
+    }
+  }
+  const links = new Map<number, number[]>();
+  const link = (vertex: number, face: number, other: number): void => {
+    const key = vertex * triangles + face;
+    const list = links.get(key);
+    if (list === undefined) {
+      links.set(key, [other]);
+    } else {
+      list.push(other);
+    }
+  };
+  for (const edge of smoothed) {
+    link(edge.a, edge.from, edge.to);
+    link(edge.a, edge.to, edge.from);
+    link(edge.b, edge.from, edge.to);
+    link(edge.b, edge.to, edge.from);
+  }
+
+  const clusterOf = new Int32Array(corners).fill(-1);
+  const clusterNormal: number[] = [];
+  let nextCluster = 0;
+  // A corner and every other corner of its own triangle that stands on the same welded vertex join
+  // the same cluster. A sliver can collapse two of its corners onto one vertex, and a triangle whose
+  // own two corners were shaded differently would show a seam inside a face — the one place the pass
+  // can invent a facet that no edge has.
+  const assign = (corner: number, cluster: number): void => {
+    clusterOf[corner] = cluster;
+    const face = Math.floor(corner / 3);
+    for (let one = 0; one < 3; one += 1) {
+      const sibling = face * 3 + one;
+      if ((welded[sibling] as number) === (welded[corner] as number) && clusterOf[sibling] === -1) {
+        clusterOf[sibling] = cluster;
+      }
+    }
+  };
+  for (let vertex = 0; vertex < weldedCount; vertex += 1) {
+    for (const seed of incident[vertex] as number[]) {
+      const seedCorner = cornerOf(seed, vertex, welded);
+      if (seedCorner < 0 || (clusterOf[seedCorner] as number) >= 0) {
+        continue;
+      }
+      const cluster = nextCluster;
+      nextCluster += 1;
+      clusterNormal.push(0, 0, 0);
+      assign(seedCorner, cluster);
+      const sum = (face: number): void => {
+        clusterNormal[cluster * 3] = (clusterNormal[cluster * 3] as number) + (faceNormal[face * 3] as number);
+        clusterNormal[cluster * 3 + 1] =
+          (clusterNormal[cluster * 3 + 1] as number) + (faceNormal[face * 3 + 1] as number);
+        clusterNormal[cluster * 3 + 2] =
+          (clusterNormal[cluster * 3 + 2] as number) + (faceNormal[face * 3 + 2] as number);
+      };
+      const done = new Set<number>([seed]);
+      sum(seed);
+      const stack: number[] = [seed];
+      while (stack.length > 0) {
+        const face = stack.pop() as number;
+        for (const next of links.get(vertex * triangles + face) ?? []) {
+          if (done.has(next)) {
+            continue;
+          }
+          const corner = cornerOf(next, vertex, welded);
+          if (corner < 0) {
+            continue;
+          }
+          done.add(next);
+          assign(corner, cluster);
+          sum(next);
+          stack.push(next);
+        }
+      }
+    }
+  }
+
+  // 5. The explicit normals.
+  const normals = new Float32Array(corners * 3);
+  for (let corner = 0; corner < corners; corner += 1) {
+    const cluster = clusterOf[corner] as number;
+    let nx = cluster >= 0 ? (clusterNormal[cluster * 3] as number) : 0;
+    let ny = cluster >= 0 ? (clusterNormal[cluster * 3 + 1] as number) : 0;
+    let nz = cluster >= 0 ? (clusterNormal[cluster * 3 + 2] as number) : 0;
+    let length = Math.hypot(nx, ny, nz);
+    if (!(length > 1e-12)) {
+      // A cluster whose faces cancel — a doubled face wound both ways — still has to shade with
+      // *something*: its own face normal, and up if even that has no area.
+      const face = Math.floor(corner / 3);
+      nx = faceNormal[face * 3] as number;
+      ny = faceNormal[face * 3 + 1] as number;
+      nz = faceNormal[face * 3 + 2] as number;
+      length = Math.hypot(nx, ny, nz);
+      if (!(length > 1e-12)) {
+        nx = 0;
+        ny = 1;
+        nz = 0;
+        length = 1;
+      }
+    }
+    normals[corner * 3] = nx / length;
+    normals[corner * 3 + 1] = ny / length;
+    normals[corner * 3 + 2] = nz / length;
+  }
+  soup.setAttribute('normal', new Float32BufferAttribute(normals, 3));
+  return soup;
+}
+
+/**
+ * Finish a bare triangle soup: an explicit crease-angle normal per corner, and a bounding box.
+ *
+ * No `computeVertexNormals` anywhere in this file's finishing path: the normals the renderer shades
+ * with are the ones `creaseNormals` wrote, so the metric in `tools/fit/quality.ts` is measuring the
+ * shading instead of a geometric approximation of it.
+ */
 function finish(positions: readonly number[]): BufferGeometry {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute([...positions], 3));
-  geometry.computeVertexNormals();
-  geometry.computeBoundingBox();
-  return geometry;
+  const finished = creaseNormals(geometry);
+  finished.computeBoundingBox();
+  return finished;
 }
 
 /**
@@ -3324,10 +3644,25 @@ function sectionOutline(spec: {
 }): Vector3[] {
   const { leadingX, chord, thickness, u0, u1, y, z } = spec;
   const points: Vector3[] = [];
+  const last = CHORDWISE[CHORDWISE.length - 1] as number;
+  const previous = CHORDWISE[CHORDWISE.length - 2] as number;
+  // The trailing edge is a **land**, not a point: a zero-thickness edge is the knife edge S2 names.
+  // Its half thickness is the declared chamfer, clamped to what the section is at its own last
+  // sample — a tapered station thinner than the chamfer takes the taper instead, so the two skins
+  // cannot cross. The aft-most x does not move: the land stands at the station the point did, so the
+  // planform the silhouette measures is the same outline with a thickness on it.
+  const landHalf = Math.min(
+    CHAMFER_WIDTH_M / 2,
+    airfoilHalfThickness(u0 + (u1 - u0) * previous, thickness),
+  );
   for (const fraction of CHORDWISE) {
     const u = u0 + (u1 - u0) * fraction;
-    points.push(new Vector3(leadingX - u * chord, y + airfoilHalfThickness(u, thickness), z));
+    const half = fraction === last ? landHalf : airfoilHalfThickness(u, thickness);
+    points.push(new Vector3(leadingX - u * chord, y + half, z));
   }
+  // Down the land and back along the lower surface, so the aft-most edge is a face with a width and
+  // not a line two faces meet on.
+  points.push(new Vector3(leadingX - u1 * chord, y - landHalf, z));
   for (let index = CHORDWISE.length - 2; index >= 1; index -= 1) {
     const u = u0 + (u1 - u0) * (CHORDWISE[index] as number);
     points.push(new Vector3(leadingX - u * chord, y - airfoilHalfThickness(u, thickness), z));
@@ -3372,6 +3707,72 @@ function panelLoops(
       z: station.z,
     });
   });
+}
+
+/**
+ * A horizontal panel's tip, chamfered: a band cut round the cap so the wing does not end in a lid.
+ *
+ * The builders raise the **counts of the loft** rather than subdividing a finished mesh, which is
+ * what the task asks for: the shape lives in the profile, so the extra ring is another sampled
+ * station and not a general smoothing pass. The chamfer is the declared `CHAMFER_WIDTH_M`:
+ *
+ * - **In span**, the band's inboard edge is at `width` inside the cap, and its points are the loft's
+ *   own surface there — interpolating each outline point between the last two stations *is* the facet
+ *   the loft already drew, so the band changes no shape by itself, it only gives the cap an edge to
+ *   meet.
+ * - **In the section plane**, the cap is pulled in by the declared width along the chord, and by as
+ *   much of it along the thickness as the section can give: a tip section is 1.7-4.6 mm thick and
+ *   half of that is less than the chamfer, so the thickness scale stops at a half. A section narrower
+ *   than two chamfers within its own chord keeps its flat cap: there is nothing there to cut.
+ *
+ * The span does not move — the cap stays at the station the profile put it at, so
+ * `tests/fit.test.ts`'s 2 mm span pin still measures the published wingspan — and the only shape it
+ * takes away is `width` of chord at the last station, reported in `L9` of the task document.
+ */
+function panelTipChamfer(loops: readonly Vector3[][], width: number): Vector3[][] {
+  if (loops.length < 2) {
+    return loops.map((loop) => [...loop]);
+  }
+  const first = loops[0] as Vector3[];
+  const last = loops[loops.length - 1] as Vector3[];
+  // A panel is lofted root to tip, but not always in that order: the tailplane's left half is the
+  // right one mirrored and reversed, so its *first* ring is the tip. The end to chamfer is therefore
+  // the one farther from the centreline, which is a property of the panel and not of the argument
+  // order — the alternative is two builders that have to remember which way their loops run.
+  const atTip = Math.abs(centroid(last).z) >= Math.abs(centroid(first).z);
+  const tip = atTip ? last : first;
+  const previous = atTip ? (loops[loops.length - 2] as Vector3[]) : (loops[1] as Vector3[]);
+  if (tip.length !== previous.length || tip.length < 4) {
+    return loops.map((loop) => [...loop]);
+  }
+  const tipCentre = centroid(tip);
+  const run = tipCentre.distanceTo(centroid(previous));
+  const chord = Math.max(...tip.map((point) => point.x)) - Math.min(...tip.map((point) => point.x));
+  // The band's inboard edge is the declared width inside the cap, so the loft has to have at least
+  // that much room between its last two stations — a panel whose tip stations are closer together
+  // than the chamfer keeps its cap rather than folding the band back through itself.
+  if (!(run > width) || !(chord > width * 2)) {
+    return loops.map((loop) => [...loop]);
+  }
+  const thickness =
+    Math.max(...tip.map((point) => point.y)) - Math.min(...tip.map((point) => point.y));
+  const chordScale = (chord - 2 * width) / chord;
+  const thicknessScale = thickness > 2 * width ? (thickness - 2 * width) / thickness : 0.5;
+
+  const band = tip.map((point, index) =>
+    point.clone().lerp(previous[index] as Vector3, width / run),
+  );
+  const cap = tip.map(
+    (point) =>
+      new Vector3(
+        tipCentre.x + (point.x - tipCentre.x) * chordScale,
+        tipCentre.y + (point.y - tipCentre.y) * thicknessScale,
+        point.z,
+      ),
+  );
+  return atTip
+    ? [...loops.slice(0, loops.length - 1).map((loop) => [...loop]), band, cap]
+    : [cap, band, ...loops.slice(1).map((loop) => [...loop])];
 }
 
 /**
@@ -3420,7 +3821,15 @@ function wingStations(dimensions: AirframeDimensions, side: 1 | -1): PanelStatio
  */
 export function wingGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const halves = [1, -1].map((side) =>
-    finish(loftClosed(panelLoops(dimensions.wing, wingStations(dimensions, side as 1 | -1), true), true)),
+    finish(
+      loftClosed(
+        panelTipChamfer(
+          panelLoops(dimensions.wing, wingStations(dimensions, side as 1 | -1), true),
+          CHAMFER_WIDTH_M,
+        ),
+        true,
+      ),
+    ),
   );
   // The body colour on top, the underside colour underneath: the owner's photographs show a red
   // upper surface over a pale one on the Ranger, and one colour on the Cub.
@@ -3466,8 +3875,8 @@ export function tailplaneGeometry(dimensions: AirframeDimensions): BufferGeometr
 
   return tintLiftingSurface(
     mergePositions([
-      finish(loftClosed(panelLoops(panel, right, false), true)),
-      finish(loftClosed(panelLoops(panel, left, false), true)),
+      finish(loftClosed(panelTipChamfer(panelLoops(panel, right, false), CHAMFER_WIDTH_M), true)),
+      finish(loftClosed(panelTipChamfer(panelLoops(panel, left, false), CHAMFER_WIDTH_M), true)),
     ]),
     () => panel.midPlaneY,
     liveryTints(dimensions.profile.livery),
@@ -3927,8 +4336,13 @@ function plateGeometry(
   // centring is half the depth — not half the total, which would leave the plate
   // a bevel proud of its own centreline.
   geometry.translate(0, 0, -Math.max(thickness - 2 * bevel, thickness * 0.2) / 2);
-  geometry.computeBoundingBox();
-  return geometry;
+  // `ExtrudeGeometry` runs `computeVertexNormals`, which is flat on a soup: the fin's bevel would
+  // shade as a stack of facets instead of as the chamfer it is. The finishing pass replaces them with
+  // the crease-angle normals the rest of the airframe carries, after the translate so the positions
+  // it welds are the plate's own.
+  const finished = creaseNormals(geometry);
+  finished.computeBoundingBox();
+  return finished;
 }
 
 /**
@@ -4059,7 +4473,14 @@ export function finOutline(dimensions: AirframeDimensions): { x: number; y: numb
 /** The fin: the plate its outline is extruded from. */
 export function finGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const { fin } = dimensions;
-  return plateGeometry(finOutline(dimensions), fin.thickness, fin.thickness * 0.25);
+  // The plate's own bevel is the declared chamfer — `plateGeometry` insets it, so the outline (and
+  // the silhouette measured against the drawing) does not move — clamped to what the plate's
+  // thickness can give: a bevel wider than two fifths of it would leave no flat left.
+  return plateGeometry(
+    finOutline(dimensions),
+    fin.thickness,
+    Math.min(CHAMFER_WIDTH_M, fin.thickness * 0.4),
+  );
 }
 
 /**
@@ -4144,7 +4565,7 @@ export function rudderGeometry(dimensions: AirframeDimensions): HingedGeometry {
   const plate = plateGeometry(
     rudderOutline(dimensions),
     fin.thickness * 0.72,
-    fin.thickness * 0.16,
+    Math.min(CHAMFER_WIDTH_M, fin.thickness * 0.72 * 0.4),
   );
   const base = finHingeAt(dimensions, 0);
   const top = finHingeAt(dimensions, 1);
@@ -4172,6 +4593,80 @@ export function rudderGeometry(dimensions: AirframeDimensions): HingedGeometry {
 /* -------------------------------------------------------------------------- */
 /* The fuselage, the cabin and the lights                                      */
 /* -------------------------------------------------------------------------- */
+/**
+ * The hull's cowl lip, chamfered: the one station step the airframe draws as a **face**, cut back to
+ * a 45° bevel instead of ending in a corner.
+ *
+ * Which step is the lip is **derived from the hull's own rings**, not declared a second time here:
+ * it is the pair of consecutive stations with the largest radial rise, which on both airframes is the
+ * step out of the spinner's base onto the cowl — `FUSELAGE_STATIONS` t 0.067 → 0.072 on the Ranger and
+ * the Cub's t 0.0443 → 0.04868, and both are more than twice any other rise in their table. A
+ * declared index would be a second copy of the station table; a threshold on the rise would be a
+ * number looking for a physical meaning.
+ *
+ * The cut, as `CHAMFER_WIDTH_M` in metres:
+ *
+ * - the annulus that is the cowl's forward face now ends at the aft ring **inset radially by the
+ *   width**;
+ * - a band runs from that inset ring, aft by the width, to the point the hull's own skin has there —
+ *   the linear interpolation between the lip's ring and the next station, which is the surface the
+ *   loft draws anyway;
+ * - so the corner between the face and the cowl's outer skin is replaced by a 45° band. Nothing is
+ *   added around the outside: a chamfer cuts the corner, it does not fill it.
+ */
+function chamferCowlLip(rings: readonly Vector3[][], width: number): Vector3[][] {
+  if (rings.length < 4) {
+    return rings.map((ring) => [...ring]);
+  }
+  const centres = rings.map((ring) => centroid(ring));
+  const radii = rings.map((ring, index) => {
+    const centre = centres[index] as Vector3;
+    let total = 0;
+    for (const point of ring) {
+      total += Math.hypot(point.y - centre.y, point.z - centre.z);
+    }
+    return total / ring.length;
+  });
+  let lip = -1;
+  let rise = 0;
+  for (let index = 0; index + 2 < rings.length; index += 1) {
+    const step = (radii[index + 1] as number) - (radii[index] as number);
+    if (step > rise) {
+      rise = step;
+      lip = index;
+    }
+  }
+  if (lip < 0 || !(rise > width)) {
+    return rings.map((ring) => [...ring]);
+  }
+  const aft = rings[lip + 1] as Vector3[];
+  const next = rings[lip + 2] as Vector3[];
+  const centre = centres[lip + 1] as Vector3;
+  const run = Math.abs((next[0] as Vector3).x - (aft[0] as Vector3).x);
+  if (!(run > width)) {
+    return rings.map((ring) => [...ring]);
+  }
+  const fraction = width / run;
+  const inset = aft.map((point) => {
+    const dy = point.y - centre.y;
+    const dz = point.z - centre.z;
+    const radius = Math.hypot(dy, dz);
+    if (!(radius > width)) {
+      return point.clone();
+    }
+    const scale = (radius - width) / radius;
+    return new Vector3(point.x, centre.y + dy * scale, centre.z + dz * scale);
+  });
+  const band = aft.map((point, index) =>
+    point.clone().lerp(next[index] as Vector3, fraction),
+  );
+  return [
+    ...rings.slice(0, lip + 1).map((ring) => [...ring]),
+    inset,
+    band,
+    ...rings.slice(lip + 2).map((ring) => [...ring]),
+  ];
+}
 
 /**
  * The fuselage: a lofted body from the spinner to the rudder, in the airframe's own section family.
@@ -4181,6 +4676,9 @@ export function rudderGeometry(dimensions: AirframeDimensions): HingedGeometry {
  * the test measures that on the assembled group. The stations are the profile's: a rounded
  * EPO hull with slab sides and a blunt cowl face for the Ranger, a round cowling over a rounded
  * tube-and-fabric body for the Cub. One loft either way — the family differs, the builder does not.
+ *
+ * The cowl's lip is chamfered by `chamferCowlLip`; the panels' trailing edges are lands
+ * (`sectionOutline`); everything else is the shape the profile declares.
  */
 export function fuselageGeometry(dimensions: AirframeDimensions): BufferGeometry {
   const rings = dimensions.stations.map((station) => {
@@ -4192,7 +4690,7 @@ export function fuselageGeometry(dimensions: AirframeDimensions): BufferGeometry
   // One loft through the whole family, closed at the spinner's rounded tip and at the
   // tail. The step from the spinner's base ring to the cowl's face is the forward face the
   // spinner sits in the middle of — blunt on the Ranger, round on the Cub.
-  const positions = loftClosed(rings, true);
+  const positions = loftClosed(chamferCowlLip(rings, CHAMFER_WIDTH_M), true);
 
   // The body colour above the belt line, the underside colour below it, and a light spinner
   // ahead of the propeller disc. On a single-colour airframe the two tones are one colour.
@@ -5301,9 +5799,11 @@ export function wingTipCheckersGeometry(dimensions: AirframeDimensions): BufferG
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
   geometry.setAttribute('color', new Float32BufferAttribute(colours, 3));
-  geometry.computeVertexNormals();
-  geometry.computeBoundingBox();
-  return geometry;
+  // The same finishing pass as every other part: a painted marking bent over the skin is a surface
+  // and it shades like one, instead of taking `computeVertexNormals`' flat per-face normals.
+  const finished = creaseNormals(geometry);
+  finished.computeBoundingBox();
+  return finished;
 }
 
 /** Merge geometry pieces that carry their own flat colour. */
