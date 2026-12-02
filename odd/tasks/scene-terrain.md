@@ -65,13 +65,24 @@ Consequence: the visual ground stays on that plane, and the strip's own surface 
 plane and the surface a tyre appears to roll on are the same plane, with no step for the core to
 discover.
 
-**S8 — The repository stays text-only.**
-> "no image file, no data URL, no canvas-generated image, no external asset or CDN. Textures are
-> generated in code, geometry is built in code."
+**S8 — The repository stays text-only, except the airframe's own image assets.**
+> "the airfield stays code-generated: no image file, no data URL, no canvas-generated image, no
+> external asset or CDN in the scene. The airframe may carry versioned image assets — textures and
+> livery — with their provenance and licence noted per file; licences are deferred while nothing is
+> published and must be settled before any public release."
 
-Consequence: the mown grass texture is a seeded `DataTexture` like the existing grass, the trees, hills,
-fence and furniture are geometry built in code, and a test fails if an image file, a data URL or a
-canvas texture ever enters `src/`.
+Consequence: the narrowing is `docs/adr/0005-model-fidelity-and-appearance.md`, because the visual
+ceiling came from this rule and not from the renderer. Forbidden **everywhere**, the airframe included:
+a `data:` URL, an external fetch or anything served from a CDN, and a texture drawn on a canvas at
+runtime — the airframe's exemption is an exemption for a *file* in the tree, never for a hole in the
+rule. Allowed, and only here: an image file under `src/assets/airframe/`, loaded as a file by the
+airframe's own modules (`src/render/geometry.ts`, `src/render/airframe.ts`), with its source,
+provenance and licence noted beside it; a mesh file stays refused even there, because this is textures
+and livery, not a model pipeline. The airfield keeps generating its own: the mown grass texture is a
+seeded `DataTexture` like the existing grass, the trees, hills, fence and furniture are geometry built
+in code. `tests/render/architecture.test.ts` fails on an image file outside that directory, on a mesh
+file anywhere, on a file-sourced image reference in any module that builds the airfield, and on a data
+URL, a canvas texture or an external URL anywhere in `src/`.
 
 **S9 — The field costs what a field should cost.**
 > "keep the per-frame path allocation-free, instance everything that repeats, and report the final
@@ -83,9 +94,10 @@ written down.
 
 **S10 — Test-first for every claim that is testable.**
 > "Test-first for every claim that is testable: determinism (two builds identical), no image assets in
-> `src/`, the strip's dimensions as declared constants, the trees avoiding the infield, the ground
-> height at the wheels' contact points, the fog/horizon relationship, and the scene's budget as an
-> asserted ceiling."
+> the airfield — its textures stay seeded `DataTexture`s, with the airframe's own versioned image files
+> the sole exception (S8, ADR 0005) — the strip's dimensions as declared constants, the trees avoiding
+> the infield, the ground height at the wheels' contact points, the fog/horizon relationship, and the
+> scene's budget as an asserted ceiling."
 
 Consequence: `tests/render/world.test.ts` (new) pins all seven; `tests/render/architecture.test.ts`
 gains the text-only scan. Each RED assertion is reported in the log.

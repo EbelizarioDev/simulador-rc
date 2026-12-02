@@ -159,3 +159,18 @@ metric that only runs on the owner's machine is not a metric. (4) The pilot view
 distance the silhouette is thinner than a pixel and one sample per pixel either catches a wing row or
 misses it, so S2's legibility condition cannot be measured off this view until T5 draws the whole
 model — gear, propeller and wheels, which the silhouette selection excludes — and supersamples it.
+
+**L8** — T2 narrowed S8 of `odd/tasks/scene-terrain.md` to the airfield and scoped the guard, per ADR
+0005; `src/**` untouched, because nothing draws a livery yet (T4 does). RED before the guard:
+`tests/render/architecture.test.ts` gained the two-direction block and failed 7 of 14 — the new block
+could not even run (`ReferenceError: imageOffenders is not defined`, and the same for `assetOffenders`,
+`ANYWHERE`, `everyFile`, `sourceTexts`) because the guard was still the global one. GREEN after: 12
+tests passed and `npx tsc --noEmit` clean. The scoped guard now admits a file-sourced image
+(`new TextureLoader().load(...)`) in `src/render/geometry.ts` and `src/render/airframe.ts`, and an image
+file under `src/assets/airframe/`; it still rejects that same loader in `src/render/world.ts` (the
+assertion names the path and the rule, `a texture loaded from a file`), an image file in `src/render/`
+or in `src/assets/terrain/`, a mesh file even inside the airframe's own directory, and — in every
+module, airframe included — a data URL, an image element, a canvas texture, and an external URL or CDN.
+Each rule carries its own sample and the tests assert the sample matches its pattern, so no rule can
+quietly go dead.
+S10 of `odd/tasks/scene-terrain.md` was reconciled with it in the same pass (`no image assets in the airfield`, the airframe's versioned files as the sole exception), so the document no longer contradicts itself.
