@@ -41,6 +41,22 @@ _Avoid_: métricas, log, registro
 Réplica de una aeronave real, volada como se vuela la real.
 _Avoid_: modelo genérico, avión de hobby
 
+### Fidelidad
+
+**Fidelidad de comportamiento**:
+Qué tan cerca vuela el modelo de la aeronave real que replica: despegue, pérdida, rodadura y
+respuesta a los controles.
+_Avoid_: realismo, física real
+
+**Fidelidad de forma**:
+Qué tan cerca está la geometría del modelo de la silueta y las secciones de la aeronave real.
+_Avoid_: parecido, detalle, exactitud
+
+**Fidelidad de presentación**:
+Qué tan cerca se ve y se oye el modelo de la aeronave real: acabado de superficie, librea, luz,
+sombra y sonido.
+_Avoid_: gráficos, estética, look
+
 ### Aeronaves
 
 **Ala fija**:
