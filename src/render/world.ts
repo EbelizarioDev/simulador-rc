@@ -48,6 +48,7 @@ import {
   DataTexture,
   DoubleSide,
   DirectionalLight,
+  EquirectangularReflectionMapping,
   Float32BufferAttribute,
   Fog,
   IcosahedronGeometry,
@@ -62,6 +63,7 @@ import {
   Scene,
   SRGBColorSpace,
   Vector3,
+  type Texture,
 } from 'three';
 
 import type { Vec3 } from '../core/frames';
@@ -117,12 +119,44 @@ export const FOG_FAR_M = 900;
 export const SUN_OFFSET = { x: 40, y: 70, z: 26 } as const;
 
 /**
+ * The sun's colour and its irradiance, in three's own units.
+ *
+ * One key light and a declared intensity: `T5` raised it from 2.6 to 6.0 because the scene now has a
+ * real environment, and a sky that lights a surface from every direction is a fill the sun has to
+ * out-shine if a shadow is going to read. The ratio is the point — the direct sun delivers ~6.7x what
+ * the sky and the ground do to a horizontal surface, which is a clear shadow on grass with a shadowed
+ * side that is still lit, and it is `tests/presentation.test.ts`'s legibility number that holds it.
+ * The instrument in `tools/fit` imports both, so there is one sun and not two.
+ */
+export const SUN_COLOUR_HEX = 0xfff3e2;
+export const SUN_INTENSITY = 6;
+
+/**
  * How far the shadow camera sees around the aircraft, in metres. It follows the
  * model, so it only has to hold the 1.2 m airframe and its shadow on the strip:
  * eight metres around the CG is a 2048-texel map at under a centimetre per texel,
  * which is what makes a shadow usable to judge a flare.
  */
 export const SHADOW_RADIUS_M = 8;
+
+/**
+ * The shadow map's texels a side.
+ *
+ * Declared rather than written twice, because the texel it buys is a *claim*: eight
+ * metres of radius on 2 048 texels is 7.81 mm a texel, finer than the 28.9 mm the
+ * eye resolves at the 30 m pilot distance (1080 rows over a 55-degree field), which
+ * is what "the shadow is crisp enough to read" means as a number. It is also what
+ * fixes the cost: the map is one render of the airframe, and the scene's own draw
+ * calls and triangles are held where they were.
+ */
+export const SHADOW_MAP_SIZE_PX = 2048;
+
+/**
+ * The grass the whole field is grown from, as an sRGB hex: the pasture texture's
+ * base tone, and the albedo the software instrument in `tools/fit` shades the ground
+ * with. One number, two pictures.
+ */
+export const PASTURE_BASE_COLOR = 0x567042;
 
 /**
  * The cleared infield: no tree stands inside it. Half-width is across the strip
@@ -209,15 +243,333 @@ function createRandom(seed: number): () => number {
   };
 }
 
+/* -------------------------------------------------------------------------- */
+/* The light: a sky above the field, the ground below it, and the display curve */
+/* -------------------------------------------------------------------------- */
+
+/** A linear-light RGB triple, the space every radiance and irradiance here lives in. */
+export interface LinearRgb {
+  r: number;
+  g: number;
+  b: number;
+}
+
+/**
+ * The environment's three radiances, as sRGB hex: the zenith, the horizon and the
+ * field the model stands in.
+ *
+ * This is the whole of the scene's image-based light, and it is **code**: a small
+ * lat-long gradient turned into a `PMREMGenerator` environment by `applyEnvironment`.
+ * There is no HDRI, no file and no fetch — which is the airfield's own rule
+ * (`odd/tasks/scene-terrain.md` S8, narrowed by ADR 0005 to the airframe's own
+ * images) and the reason the architecture guard can stay strict about the renderer.
+ *
+ * The three colours are the only light the picture is tuned through: the ambient,
+ * the fill the software instrument shades with, and the environment map all come
+ * out of them by one derivation, so a change of sky is a change in one place.
+ */
+export const ENVIRONMENT_ZENITH_COLOR = 0x7faeea;
+export const ENVIRONMENT_HORIZON_COLOR = 0xb8cde4;
+export const ENVIRONMENT_GROUND_COLOR = 0x46572f;
+
+/** The gradient's raster: 64 x 32 is enough for a smooth sky and is 8 KB, not an atlas. */
+export const ENVIRONMENT_WIDTH_PX = 64;
+export const ENVIRONMENT_HEIGHT_PX = 32;
+
+/**
+ * How strongly the environment map is applied to the scene.
+ *
+ * One, and not a tuned fraction: the point of the environment is that a metal has
+ * something to reflect, and a knob here would be a second exposure nobody measures.
+ */
+export const ENVIRONMENT_INTENSITY = 1;
+
+/** The three bands in linear light, from the sRGB hexes above. */
+const ENVIRONMENT_LINEAR: Readonly<Record<'zenith' | 'horizon' | 'ground', LinearRgb>> = {
+  zenith: linearColor(ENVIRONMENT_ZENITH_COLOR),
+  horizon: linearColor(ENVIRONMENT_HORIZON_COLOR),
+  ground: linearColor(ENVIRONMENT_GROUND_COLOR),
+};
+
+/** A three `Color`'s linear light, as a plain triple. */
+function linearColor(hex: number): LinearRgb {
+  const colour = new Color(hex);
+  return { r: colour.r, g: colour.g, b: colour.b };
+}
+
+/** `a` towards `b` by `t`, in place on `out`. */
+function mixLinear(out: LinearRgb, a: LinearRgb, b: LinearRgb, t: number): void {
+  out.r = a.r + (b.r - a.r) * t;
+  out.g = a.g + (b.g - a.g) * t;
+  out.b = a.b + (b.b - a.b) * t;
+}
+
+/**
+ * The environment's radiance in one direction, by elevation: `+1` the zenith,
+ * `0` the horizon, `-1` straight down.
+ *
+ * The one function the texture, the bands and the instrument's metal reflection all
+ * read, so "the sky" is never two different skies in one build.
+ */
+export function environmentRadiance(elevation: number, out: LinearRgb): void {
+  const e = Math.min(1, Math.max(-1, elevation));
+  if (e >= 0) {
+    mixLinear(out, ENVIRONMENT_LINEAR.horizon, ENVIRONMENT_LINEAR.zenith, e);
+  } else {
+    mixLinear(out, ENVIRONMENT_LINEAR.horizon, ENVIRONMENT_LINEAR.ground, -e);
+  }
+}
+
+/** The environment's three bands: the two hemispheres' means and the sphere's. */
+export interface EnvironmentBands {
+  /** The mean radiance of the upper hemisphere, linear. */
+  readonly sky: LinearRgb;
+  /** The mean radiance of the lower hemisphere — the field's bounce, linear. */
+  readonly ground: LinearRgb;
+  /** The mean radiance of the whole sphere, linear: the number everything else derives from. */
+  readonly mean: LinearRgb;
+}
+
+/**
+ * The bands, averaged over the solid angle of each row of the gradient.
+ *
+ * Row `i` covers an elevation `cos(pi (i + 0.5) / H)` and the solid angle of a
+ * latitude band is `cos(elevation) d(elevation) d(azimuth)` — so a row near the
+ * horizon weighs almost twice a row near a pole, which is why the mean is a horizon
+ * sky and not an average of three hexes.
+ */
+const ENVIRONMENT_BANDS_VALUE: EnvironmentBands = (() => {
+  const radiance: LinearRgb = { r: 0, g: 0, b: 0 };
+  const mean = { r: 0, g: 0, b: 0 };
+  const sky = { r: 0, g: 0, b: 0 };
+  const ground = { r: 0, g: 0, b: 0 };
+  let meanWeight = 0;
+  let skyWeight = 0;
+  let groundWeight = 0;
+  for (let row = 0; row < ENVIRONMENT_HEIGHT_PX; row += 1) {
+    const elevation = Math.cos((Math.PI * (row + 0.5)) / ENVIRONMENT_HEIGHT_PX);
+    const weight = Math.cos(elevation);
+    environmentRadiance(elevation, radiance);
+    mean.r += weight * radiance.r;
+    mean.g += weight * radiance.g;
+    mean.b += weight * radiance.b;
+    meanWeight += weight;
+    const band = elevation >= 0 ? sky : ground;
+    band.r += weight * radiance.r;
+    band.g += weight * radiance.g;
+    band.b += weight * radiance.b;
+    if (elevation >= 0) {
+      skyWeight += weight;
+    } else {
+      groundWeight += weight;
+    }
+  }
+  const divide = (value: LinearRgb, weight: number): LinearRgb => ({
+    r: value.r / weight,
+    g: value.g / weight,
+    b: value.b / weight,
+  });
+  return {
+    sky: divide(sky, skyWeight),
+    ground: divide(ground, groundWeight),
+    mean: divide(mean, meanWeight),
+  };
+})();
+
+export const ENVIRONMENT_BANDS: EnvironmentBands = ENVIRONMENT_BANDS_VALUE;
+
+
+/** Linear light to sRGB, clamped: the curve the renderer writes its buffer with. */
+export function encodeSrgb(linear: number): number {
+  if (linear <= 0) {
+    return 0;
+  }
+  if (linear >= 1) {
+    return 1;
+  }
+  return linear <= 0.0031308 ? 12.92 * linear : 1.055 * linear ** (1 / 2.4) - 0.055;
+}
+
+/**
+ * The gradient as an equirectangular lat-long texture, generated in code.
+ *
+ * Written as sRGB bytes with `colorSpace = SRGBColorSpace`, which is the form three
+ * decodes on upload, so the radiance the `PMREMGenerator` bakes is the radiance
+ * `environmentRadiance` returns. Row 0 is the zenith and the last row the ground:
+ * the map is a picture of the sky/ground the light is, small enough to be 8 KB.
+ */
+export function environmentTexture(): DataTexture {
+  const width = ENVIRONMENT_WIDTH_PX;
+  const height = ENVIRONMENT_HEIGHT_PX;
+  const data = new Uint8Array(width * height * 4);
+  const radiance: LinearRgb = { r: 0, g: 0, b: 0 };
+  for (let row = 0; row < height; row += 1) {
+    const elevation = Math.cos((Math.PI * (row + 0.5)) / height);
+    environmentRadiance(elevation, radiance);
+    const r = Math.round(encodeSrgb(radiance.r) * 255);
+    const g = Math.round(encodeSrgb(radiance.g) * 255);
+    const b = Math.round(encodeSrgb(radiance.b) * 255);
+    for (let column = 0; column < width; column += 1) {
+      const offset = (row * width + column) * 4;
+      data[offset] = r;
+      data[offset + 1] = g;
+      data[offset + 2] = b;
+      data[offset + 3] = 255;
+    }
+  }
+  const texture = new DataTexture(data, width, height);
+  texture.mapping = EquirectangularReflectionMapping;
+  texture.colorSpace = SRGBColorSpace;
+  texture.wrapS = RepeatWrapping;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
+ * The diffuse ambient, as the irradiance the gradient's mean radiance delivers to a
+ * surface: `pi` times the mean radiance, which is what a uniform sphere of that
+ * radiance puts on it.
+ *
+ * It exists as a light and not only as an environment because the software
+ * instrument in `tools/fit` has no `PMREMGenerator`: a rasteriser needs one number
+ * it can add to the sun's, and this is it. `FILL_IRRADIANCE` is the sum a surface
+ * actually shades with, because the browser's environment map supplies the same
+ * diffuse term *and* the specular reflection — two terms, published once, so the
+ * instrument models exactly what the viewer draws.
+ */
+export const AMBIENT_IRRADIANCE: LinearRgb = {
+  r: Math.PI * ENVIRONMENT_BANDS.mean.r,
+  g: Math.PI * ENVIRONMENT_BANDS.mean.g,
+  b: Math.PI * ENVIRONMENT_BANDS.mean.b,
+};
+
+/** The ambient light's colour: the gradient's mean radiance, in linear light. */
+export const AMBIENT_COLOUR = new Color(
+  ENVIRONMENT_BANDS.mean.r,
+  ENVIRONMENT_BANDS.mean.g,
+  ENVIRONMENT_BANDS.mean.b,
+);
+
+/**
+ * The ambient light's intensity.
+ *
+ * `pi`, because a light's colour is a radiance-like triple and its intensity turns it into the
+ * irradiance a surface receives — a uniform sphere of radiance `L` puts `pi L` on a surface. With the
+ * colour set to the gradient's mean radiance this makes the ambient exactly the environment's own
+ * diffuse term: the light and the map are one quantity, published twice.
+ */
+export const AMBIENT_INTENSITY = Math.PI;
+
+/** The diffuse fill a surface shades with: the ambient and the environment map. */
+export const FILL_IRRADIANCE: LinearRgb = {
+  r: AMBIENT_IRRADIANCE.r * 2,
+  g: AMBIENT_IRRADIANCE.g * 2,
+  b: AMBIENT_IRRADIANCE.b * 2,
+};
+
+/**
+ * What the environment reflects towards a surface whose normal points at `ny` of up.
+ *
+ * A metal has almost no diffuse response, so what makes it read as metal is the
+ * environment it mirrors. Integrating the gradient along the reflected ray is the
+ * honest answer and the rasteriser has no reflection ray budget, so the reading is
+ * the mean radiance of the hemisphere the surface faces — bright sky above, dark
+ * field below. That is a declared approximation, and it is the one that turns a
+ * hub's `metalness` from grey-black into something with a top and a bottom.
+ */
+export function environmentFacing(ny: number, out: LinearRgb): void {
+  const up = Math.min(1, Math.max(0, ny));
+  const down = Math.min(1, Math.max(0, -ny));
+  out.r = ENVIRONMENT_BANDS.sky.r * up + ENVIRONMENT_BANDS.ground.r * down +
+    ENVIRONMENT_BANDS.mean.r * (1 - up - down);
+  out.g = ENVIRONMENT_BANDS.sky.g * up + ENVIRONMENT_BANDS.ground.g * down +
+    ENVIRONMENT_BANDS.mean.g * (1 - up - down);
+  out.b = ENVIRONMENT_BANDS.sky.b * up + ENVIRONMENT_BANDS.ground.b * down +
+    ENVIRONMENT_BANDS.mean.b * (1 - up - down);
+}
+
+/**
+ * How much light the display curve is handed: the picture's one exposure.
+ *
+ * Chosen by measurement, not by taste: the airfield's grass lands near 0.19 of the
+ * display range and the sky near 0.72, with the white parts of the livery just under
+ * the top instead of clipped. The number is public because the software instrument
+ * in `tools/fit` has to apply the *same* exposure it applies here — a golden taken
+ * at a different exposure is a golden of a picture nobody sees.
+ */
+export const TONE_MAPPING_EXPOSURE = 0.42;
+
+/**
+ * The ACES filmic tone curve three applies for `ACESFilmicToneMapping`, written out.
+ *
+ * This is the one place the curve exists as numbers: the viewer sets three's own
+ * `ACESFilmicToneMapping` (which compiles this same operator into every material) and
+ * the software rasteriser calls this function, and `tests/render/world.test.ts`
+ * asserts the two agree numerically against three's own shader source — so the golden
+ * is a hash of the picture the owner looks at and not of a buffer nobody displays.
+ *
+ * three's constants, in its order: exposure scaled by `1 / 0.6` ("modified to
+ * accommodate a brighter viewing environment", three #19621), the ACES input matrix,
+ * the RRT and ODT fit, the output matrix, and a clamp at white.
+ */
+export function toneMap(r: number, g: number, b: number, out: LinearRgb): void {
+  const scale = TONE_MAPPING_EXPOSURE / 0.6;
+  const x = r * scale;
+  const y = g * scale;
+  const z = b * scale;
+  // The ACES input matrix, sRGB -> AP1 through D60.
+  const ix = 0.59719 * x + 0.35458 * y + 0.04823 * z;
+  const iy = 0.076 * x + 0.90834 * y + 0.01566 * z;
+  const iz = 0.0284 * x + 0.13383 * y + 0.83777 * z;
+  const fit = (v: number): number =>
+    (v * (v + 0.0245786) - 0.000090537) /
+    (v * (0.983729 * v + 0.432951) + 0.238081);
+  const fx = fit(ix);
+  const fy = fit(iy);
+  const fz = fit(iz);
+  // And back out of AP1 into the output space.
+  out.r = Math.min(1, Math.max(0, 1.60475 * fx - 0.53108 * fy - 0.07367 * fz));
+  out.g = Math.min(1, Math.max(0, -0.10208 * fx + 1.10813 * fy - 0.00605 * fz));
+  out.b = Math.min(1, Math.max(0, -0.00327 * fx - 0.07276 * fy + 1.07602 * fz));
+}
+
+/** What a `PMREMGenerator` has to offer for the environment to be baked. */
+export interface EnvironmentBaking {
+  /** Bake an equirectangular map into the cube map the scene's materials sample. */
+  fromEquirectangular(source: Texture): { readonly texture: Texture };
+}
+
+/**
+ * Bake the generated gradient into a `PMREMGenerator` environment and attach it.
+ *
+ * The generator is passed in because it needs the renderer, and the renderer needs a
+ * canvas: everything but the baking is testable in Node, and the baking itself is
+ * three's. The source texture is disposed once it has been baked — the cube map is
+ * what the materials sample, and keeping the lat-long map as well would be 8 KB of
+ * light nobody reads twice.
+ */
+export function applyEnvironment(scene: Scene, baking: EnvironmentBaking): Texture {
+  const source = environmentTexture();
+  const baked = baking.fromEquirectangular(source);
+  source.dispose();
+  scene.environment = baked.texture;
+  scene.environmentIntensity = ENVIRONMENT_INTENSITY;
+  return baked.texture;
+}
 /**
  * The rough pasture: a deterministic noise generated in code.
  *
  * The same seeded LCG the strip has always had, kept a little darker than the mown
- * strip so the mown/rough contrast reads from the air.
+ * strip so the mown/rough contrast reads from the air. Its base tone is
+ * `PASTURE_BASE_COLOR`, which the software instrument also shades the ground with: a
+ * picture whose grass was a second colour would be measuring a different field.
  */
 function pastureTexture(): DataTexture {
   const size = 64;
   const data = new Uint8Array(size * size * 4);
+  const red = (PASTURE_BASE_COLOR >> 16) & 0xff;
+  const green = (PASTURE_BASE_COLOR >> 8) & 0xff;
+  const blue = PASTURE_BASE_COLOR & 0xff;
   let seed = 0x5eed;
   const next = (): number => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -226,9 +578,9 @@ function pastureTexture(): DataTexture {
   for (let pixel = 0; pixel < size * size; pixel += 1) {
     const shade = 0.82 + next() * 0.36;
     const offset = pixel * 4;
-    data[offset] = Math.round(86 * shade);
-    data[offset + 1] = Math.round(112 * shade);
-    data[offset + 2] = Math.round(66 * shade);
+    data[offset] = Math.round(red * shade);
+    data[offset + 1] = Math.round(green * shade);
+    data[offset + 2] = Math.round(blue * shade);
     data[offset + 3] = 255;
   }
   const texture = new DataTexture(data, size, size);
@@ -841,12 +1193,18 @@ export function buildWorld(options: WorldOptions = {}): World {
   const { pole, sock } = windSock();
   scene.add(pole, sock.pivot);
 
-  scene.add(new AmbientLight(0xbcd4e6, 1.15));
+  // The diffuse fill: the environment's own mean radiance, published as a light so that a rasteriser
+  // without a `PMREMGenerator` (the software instrument in `tools/fit`) shades with the same number
+  // the browser's environment map supplies. The environment map itself is attached by the viewer —
+  // baking it needs a renderer — and `FILL_IRRADIANCE` in this module is the sum of the two terms.
+  const fill = new AmbientLight(AMBIENT_COLOUR, AMBIENT_INTENSITY);
+  fill.name = 'skyFill';
+  scene.add(fill);
 
-  const sun = new DirectionalLight(0xfff3e2, 2.6);
+  const sun = new DirectionalLight(SUN_COLOUR_HEX, SUN_INTENSITY);
   sun.position.set(SUN_OFFSET.x, SUN_OFFSET.y, SUN_OFFSET.z);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.set(SHADOW_MAP_SIZE_PX, SHADOW_MAP_SIZE_PX);
   sun.shadow.camera.left = -SHADOW_RADIUS_M;
   sun.shadow.camera.right = SHADOW_RADIUS_M;
   sun.shadow.camera.top = SHADOW_RADIUS_M;

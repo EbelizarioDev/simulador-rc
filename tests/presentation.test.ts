@@ -43,18 +43,30 @@
 
 import { Buffer } from 'node:buffer';
 
+import { Color } from 'three';
 import { describe, expect, it } from 'vitest';
 
 import type { Aircraft } from '../src/core/aircraft';
 import { aircraftById, PA18_ID, RANGER_ID } from '../src/data/aircraft/registry';
 import {
+  LEGIBILITY_MIN_CHROMA_DIFFERENCE,
+  LEGIBILITY_MIN_COVERED_PIXELS,
+  LEGIBILITY_MIN_EDGE_CONTRAST,
+  LEGIBILITY_MIN_LUMINANCE_DIFFERENCE,
+  LEGIBILITY_MIN_SHADOW_DIFFERENCE,
+  legibility,
   maskIou,
   normalAngleStats,
   shadedGolden,
   SMOOTH_FLOOR_DEG,
   surfaceStats,
+  textureMemoryStats,
   uvStats,
 } from '../tools/fit/quality';
+import {
+  AIRFRAME_TEXTURE_MEMORY_CEILING_BYTES,
+  buildAirframe,
+} from '../src/render/airframe';
 import {
   AIRFRAME_LIVERY_SCHEMES,
   AIRFRAME_CREASE_ANGLE_DEG,
@@ -64,8 +76,18 @@ import {
   LIVERY_TEXTURE_SIZE_PX,
   registrationUvRect,
 } from '../src/render/geometry';
-import { buildAirframe } from '../src/render/airframe';
-import { SHADE_VIEWS, shade, shadedPixel, type ShadedImage, type ShadeView } from '../tools/fit/shade';
+import { SKY_COLOR, encodeSrgb, toneMap } from '../src/render/world';
+import {
+  PILOT_SUPERSAMPLE,
+  PILOT_VIEW_HEIGHT_PX,
+  PILOT_VIEW_WIDTH_PX,
+  SHADE_VIEWS,
+  TRANSPARENT_SKIP_OPACITY,
+  shade,
+  shadedPixel,
+  type ShadedImage,
+  type ShadeView,
+} from '../tools/fit/shade';
 import { buildSilhouettes } from '../tools/fit/silhouette';
 
 /** One golden, as the picture it hashes and the two sampled statistics that say what it looks like. */
@@ -76,6 +98,26 @@ interface PinnedGolden {
   readonly coverageFraction: number;
   /** Mean Rec.709 luminance of the covered pixels, linear light. */
   readonly meanLuminance: number;
+  /**
+   * Mean luminance of the same pixels **in the picture the owner sees**: after the ACES tone map and
+   * the sRGB encode. T5 gives the instrument the viewer's own curve, so this is the reading that can
+   * be compared with a screenshot instead of with a linear buffer nobody ever views.
+   */
+  readonly meanDisplayLuminance: number;
+}
+
+/** S2's legibility condition, at the distance it is written for, as the three numbers it means. */
+interface PinnedLegibility {
+  /** Pixels of the 1920 x 1080 frame the model covers, summed as fractional coverage. */
+  readonly coveredPixels: number;
+  /** Mean display luminance of the model against the ground and shadow around it. */
+  readonly meanLuminanceDifference: number;
+  /** Mean per-channel colour difference against the same background: what a hue carries. */
+  readonly chromaDifference: number;
+  /** The step across the silhouette's own boundary, in display luminance. */
+  readonly edgeContrast: number;
+  /** The model against its own shadow, which S2 names separately from the grass. */
+  readonly shadowDifference: number;
 }
 
 /** One airframe and the numbers measured on it before any finishing round. */
@@ -116,6 +158,10 @@ interface PinnedAircraft {
     readonly texelsPerMetre: number;
   };
   readonly golden: Readonly<Record<ShadeView, PinnedGolden>>;
+  /** S2's 30 m condition, measured on the pilot view. */
+  readonly legibility: PinnedLegibility;
+  /** Decoded RGBA bytes the viewer holds for this aircraft, without a mip chain. */
+  readonly textureBytes: number;
 }
 
 const PINNED: readonly PinnedAircraft[] = [
@@ -143,27 +189,39 @@ const PINNED: readonly PinnedAircraft[] = [
     uv: { areaCoverage: 1, partsWithUv: 30, texelsPerMetre: 4690.249429153377 },
     golden: {
       side: {
-        sha256: '46b373416f8d0acef1c1890e34afc55a58a3429b53c5c30b18f24a5c082d8a83',
+        sha256: '4b592219c551417c85704be636b03b086958373e330f3be888e8dde694f66c0e',
         width: 950,
         height: 285,
         coverageFraction: 0.4496509695290859,
-        meanLuminance: 0.13907660606084904,
+        meanLuminance: 0.4222506175564616,
+        meanDisplayLuminance: 0.3479186746675355,
       },
       plan: {
-        sha256: 'cce280f9c838261fcc9d6d9c93b43e16e225b1a48031fe50c5b28e6772053a5a',
+        sha256: '3072e1d0d195555a688e1a4a3d823ab73118abcb081e453a409cad3b254000a5',
         width: 950,
         height: 1223,
         coverageFraction: 0.29366355381503634,
-        meanLuminance: 0.10610853330313355,
+        meanLuminance: 0.26790074950184084,
+        meanDisplayLuminance: 0.1719267017508311,
       },
       pilot: {
-        sha256: 'f3276b6e5f7838b81b18064f84f334b4bdad3d46af714d8ef0d8fed31655cfca',
-        width: 640,
-        height: 480,
-        coverageFraction: 0.00007161458333333333,
-        meanLuminance: 0.06511413151054346,
+        sha256: '88515b6c7e83abe21698f48554c35878dd6b73ea6f5dd771209d089bfe86e3a7',
+        width: 1920,
+        height: 1080,
+        coverageFraction: 0.00005931712962962963,
+        meanLuminance: 0.3017201111601596,
+        meanDisplayLuminance: 0.2924093032832792,
       },
     },
+    // T5: S2's legibility condition at 30 m, measured on the pilot view at the declared station.
+    legibility: {
+      coveredPixels: 91.5,
+      meanLuminanceDifference: 0.10525195077398525,
+      chromaDifference: 0.12165381719766549,
+      edgeContrast: 0.14631991550828982,
+      shadowDifference: 0.11375528841487892,
+    },
+    textureBytes: 20971520,
   },
   {
     id: PA18_ID,
@@ -190,33 +248,87 @@ const PINNED: readonly PinnedAircraft[] = [
     uv: { areaCoverage: 1, partsWithUv: 32, texelsPerMetre: 3792.675429008921 },
     golden: {
       side: {
-        sha256: 'e2b2526d0914cfd7321a3af8e1917f8faec35890af3ab345409c563c7d4d0009',
+        sha256: 'e7ea9d1188193f069576645428f7ab450fbb645f6da3fb05e7917ba78336678b',
         width: 1139,
         height: 333,
         coverageFraction: 0.48437462923854496,
-        meanLuminance: 0.21145099053364444,
+        meanLuminance: 0.5913505643980631,
+        meanDisplayLuminance: 0.5279327410666576,
       },
       plan: {
-        sha256: '15df31c500e27baa3b14c552e614f4d6366df9242f139ede3020ac8421f42d95',
+        sha256: '4195b9cc62d324043ce97f51500aaf547033babaacd133b7a2957a1bba1e5b74',
         width: 1139,
         height: 1703,
         coverageFraction: 0.27847876777901104,
-        meanLuminance: 0.38691902704222836,
+        meanLuminance: 0.9936966691240354,
+        meanDisplayLuminance: 0.6951284251424306,
       },
       pilot: {
-        sha256: '5606c78ec786a7fc527dffbce75e9ecaf776f9d5d9749164ac8689b2ed148d46',
-        width: 640,
-        height: 480,
-        coverageFraction: 0.00001953125,
-        meanLuminance: 0.1838298352837097,
+        sha256: '8d97e63c6ee5617beffb42e884eadacd10ff9827d0f3070ad64c2bacd6179f49',
+        width: 1920,
+        height: 1080,
+        coverageFraction: 0.00009211033950617283,
+        meanLuminance: 0.47546229304802345,
+        meanDisplayLuminance: 0.43068008493987,
       },
     },
+    // T5: S2's legibility condition at 30 m. The luminance difference is only 0.019 on a yellow
+    // airframe against grass of the same brightness — the reading that carries it is the chroma
+    // difference and the edge contrast, and `L11` states why the floor on the luminance is 0.015.
+    legibility: {
+      coveredPixels: 146.5,
+      meanLuminanceDifference: 0.019124864983842582,
+      chromaDifference: 0.07470952576677979,
+      edgeContrast: 0.14174615383370218,
+      shadowDifference: 0.23772855710642463,
+    },
+    textureBytes: 20971520,
   },
 ];
 
 /** A shaded image's colour buffer, as the bytes the golden's hash is taken over. */
 function bytesOf(image: ShadedImage): Buffer {
   return Buffer.from(image.rgb.buffer, image.rgb.byteOffset, image.rgb.byteLength);
+}
+
+/**
+ * Every mesh the assembled model mounts, split into the ones the instrument draws and the ones it
+ * cannot: a part the eye reads through is not an opaque triangle, and pretending otherwise would put
+ * a grey disc in front of the propeller.
+ */
+function mountedParts(one: Aircraft): {
+  readonly drawn: readonly string[];
+  readonly skipped: readonly string[];
+  readonly skippedTriangles: number;
+} {
+  const model = buildAirframe(one);
+  const drawn: string[] = [];
+  const skipped: string[] = [];
+  let skippedTriangles = 0;
+  model.group.traverse((object) => {
+    const mesh = object as unknown as {
+      isMesh?: boolean;
+      name: string;
+      geometry?: {
+        getAttribute: (name: string) => { count: number };
+        getIndex: () => { count: number } | null;
+      };
+      material?: { opacity?: number };
+    };
+    if (mesh.isMesh !== true || mesh.geometry === undefined) {
+      return;
+    }
+    const opacity = mesh.material?.opacity ?? 1;
+    if (opacity < TRANSPARENT_SKIP_OPACITY) {
+      skipped.push(mesh.name);
+      const index = mesh.geometry.getIndex();
+      const corners = index === null ? mesh.geometry.getAttribute('position').count : index.count;
+      skippedTriangles += Math.floor(corners / 3);
+      return;
+    }
+    drawn.push(mesh.name);
+  });
+  return { drawn, skipped, skippedTriangles };
 }
 
 describe('the presentation instrument, pinned on both aircraft', () => {
@@ -479,9 +591,15 @@ describe('the presentation instrument, pinned on both aircraft', () => {
         expect(bytesOf(second).equals(bytesOf(first))).toBe(true);
         expect(Buffer.from(second.depth.buffer).equals(Buffer.from(first.depth.buffer))).toBe(true);
         expect(Buffer.from(second.coverage).equals(Buffer.from(first.coverage))).toBe(true);
+        // The display buffer is the same curve applied twice to the same numbers, so it is the same
+        // bytes as well: a golden is meaningless if only the linear half is deterministic.
+        expect(bytesOf(second).equals(bytesOf(first))).toBe(true);
+        expect(
+          Buffer.from(second.display.buffer).equals(Buffer.from(first.display.buffer)),
+        ).toBe(true);
       }
     }
-  });
+  }, 120_000);
 
   it('draws exactly the coverage the silhouette instrument measures', () => {
     for (const one of PINNED) {
@@ -528,6 +646,9 @@ describe('the presentation instrument, pinned on both aircraft', () => {
         // Sampled statistics travel with the hash: a hash alone says "different", never "darker".
         expect(golden.coverageFraction).toBeCloseTo(pinned.coverageFraction, 12);
         expect(golden.meanLuminance).toBeCloseTo(pinned.meanLuminance, 12);
+        // The statistic that can be compared with a screenshot: after the ACES curve and the sRGB
+        // encode, on the same pixels the linear mean above is taken over.
+        expect(golden.meanDisplayLuminance).toBeCloseTo(pinned.meanDisplayLuminance, 12);
         expect(golden.coveredPixels).toBe(
           Math.round(pinned.coverageFraction * pinned.width * pinned.height),
         );
@@ -550,19 +671,47 @@ describe('the presentation instrument, pinned on both aircraft', () => {
         expect(one.golden[view].height).toBe(silhouettes[view].airframe.height);
       }
     }
-  });
+  }, 120_000);
 
-  it('sees the model from the pilot station at 30 m, in perspective', () => {
+  it('sees the whole model from the pilot station at 30 m, at 1920 by 1080, supersampled', () => {
     for (const one of PINNED) {
       const image = shade(one.aircraft, 'pilot');
-      expect(image.width).toBe(640);
-      expect(image.height).toBe(480);
+      expect(image.width).toBe(PILOT_VIEW_WIDTH_PX);
+      expect(image.height).toBe(PILOT_VIEW_HEIGHT_PX);
+      expect(image.width).toBe(1920);
+      expect(image.height).toBe(1080);
+      // A declared supersample factor: at 30 m the model is a few dozen pixels across, so one sample
+      // per pixel either catches a wing row or misses it (`L7` measured 22 and 6 pixels that way).
+      expect(image.supersample).toBe(PILOT_SUPERSAMPLE);
+      expect(PILOT_SUPERSAMPLE).toBe(2);
+      // **The model as flown.** `L7` recorded that this view drew only the silhouette's part
+      // families; T5 draws every mounted part, so the gear, the wheels, the propeller and the
+      // hardware are in the picture S2's condition is written about. The one exception is the
+      // propeller disc, 12 % opaque, which an opaque rasteriser cannot draw honestly and which the
+      // eye does not see at 30 m either.
+      const mounted = mountedParts(one.aircraft);
+      expect(image.parts).toEqual(mounted.drawn);
+      expect(mounted.skipped).toEqual(['propellerDisc']);
+      expect(TRANSPARENT_SKIP_OPACITY).toBe(0.5);
+      expect(image.triangles).toBe(
+        surfaceStats(one.aircraft).triangles - mounted.skippedTriangles,
+      );
       // A perspective image has no world frame, so it reports no mask: the silhouette reads
       // (`covers`, `topAt`, ...) are world reads and a pixel frame would answer them wrongly.
       expect(image.mask).toBeUndefined();
-      // The model is 30 m away and still covers pixels, and nothing is nearer than the near plane.
+      // The model is 30 m away, still covers pixels and nothing is nearer than the near plane.
       const covered = image.coverage.reduce((total, value) => total + value, 0);
-      expect(covered).toBeGreaterThan(0);
+      expect(covered).toBeGreaterThan(LEGIBILITY_MIN_COVERED_PIXELS);
+      const fractional = image.fractionalCoverage as Float32Array;
+      expect(fractional.length).toBe(image.width * image.height);
+      let summed = 0;
+      for (const value of fractional) {
+        summed += value;
+      }
+      // Fractional coverage is a real reading of the same pixels: a pixel a quarter covered counts a
+      // quarter, which is what makes the 30 m number stable instead of a coin toss.
+      expect(summed).toBeGreaterThan(0);
+      expect(summed).toBeLessThanOrEqual(covered + 1);
       let nearest = Infinity;
       for (const depth of image.depth) {
         if (depth < nearest) {
@@ -571,13 +720,198 @@ describe('the presentation instrument, pinned on both aircraft', () => {
       }
       expect(nearest).toBeGreaterThan(29);
       expect(nearest).toBeLessThan(31);
-      // **The limitation worth knowing before T5.** At 30 m the silhouette is thinner than a pixel:
-      // 22 pixels on the Ranger and 6 on the Cub, against 659 and 882 at 3 m — a whole-wing row
-      // either happens to be sampled or it does not. The golden is deterministic and pins the number,
-      // but a legibility condition cannot be measured off it until the view is supersampled, and this
-      // view draws only the parts the silhouette measures. Recorded here so the next round decides
-      // with the count in front of it instead of rediscovering it.
-      expect(covered).toBeLessThan(100);
+      // The pilot view is the picture the owner looks at, so it carries a background: the grass and
+      // the sky, and the model's own shadow on the ground.
+      expect(image.background).toBe(true);
+      expect(image.ground).toBeDefined();
+      expect(image.shadow).toBeDefined();
+    }
+  }, 120_000);
+
+  it('turns S2\'s 30 m legibility condition into three pinned numbers per aircraft', () => {
+    for (const one of PINNED) {
+      const measured = legibility(one.aircraft, {
+        distanceM: 30,
+        widthPx: PILOT_VIEW_WIDTH_PX,
+        heightPx: PILOT_VIEW_HEIGHT_PX,
+      });
+      expect(measured.distanceM).toBe(30);
+      expect(measured.widthPx).toBe(1920);
+      expect(measured.heightPx).toBe(1080);
+      expect(measured.supersample).toBe(PILOT_SUPERSAMPLE);
+      // The three numbers, pinned: the area the model covers, how far its luminance is from the
+      // ground and the shadow around it, and the step across its own boundary.
+      expect(measured.coveredPixels).toBeCloseTo(one.legibility.coveredPixels, 4);
+      expect(measured.meanLuminanceDifference).toBeCloseTo(
+        one.legibility.meanLuminanceDifference,
+        6,
+      );
+      expect(measured.edgeContrast).toBeCloseTo(one.legibility.edgeContrast, 6);
+      expect(measured.shadowDifference).toBeCloseTo(one.legibility.shadowDifference, 6);
+      // The reading a red-and-white airframe and a yellow one both pass, because brightness alone
+      // does not separate them from grass: the hue does.
+      expect(measured.chromaDifference).toBeCloseTo(one.legibility.chromaDifference, 6);
+      // The thresholds that mean *legible*, declared beside the measurement and not chosen after it.
+      expect(measured.coveredPixels).toBeGreaterThanOrEqual(LEGIBILITY_MIN_COVERED_PIXELS);
+      expect(measured.meanLuminanceDifference).toBeGreaterThanOrEqual(
+        LEGIBILITY_MIN_LUMINANCE_DIFFERENCE,
+      );
+      expect(measured.chromaDifference).toBeGreaterThanOrEqual(LEGIBILITY_MIN_CHROMA_DIFFERENCE);
+      expect(measured.edgeContrast).toBeGreaterThanOrEqual(LEGIBILITY_MIN_EDGE_CONTRAST);
+      // S2 names the model's own shadow separately from the grass: it has to read against both.
+      expect(measured.shadowDifference).toBeGreaterThanOrEqual(LEGIBILITY_MIN_SHADOW_DIFFERENCE);
+      // **The shadow is on the ground and the model is not in it.** The ground under the silhouette,
+      // read on the field without the model, is darker than the grass beside it — a shadow — and the
+      // aircraft is brighter than that shadow. If either ordering flipped, the differences above
+      // would be measuring nothing.
+      expect(measured.shadowLuminance).toBeLessThan(measured.grassLuminance);
+      expect(measured.modelLuminance).toBeGreaterThan(measured.shadowLuminance);
+      expect(measured.shadowLuminance).toBeGreaterThan(0);
+      // The picture is exposed, not clipped: the sky, the grass and the livery all land inside the
+      // declared display range, and almost nothing reaches white.
+      expect(measured.skyLuminance).toBeGreaterThan(measured.grassLuminance);
+      expect(measured.skyLuminance).toBeLessThan(0.95);
+      expect(measured.skyLuminance).toBeGreaterThan(0.6);
+      expect(measured.grassLuminance).toBeGreaterThan(0.08);
+      expect(measured.grassLuminance).toBeLessThan(0.6);
+      expect(measured.clippedFraction).toBeLessThan(0.01);
+      // The model stands on the ground — one row below its lowest pixel — and its shadow is attached
+      // to the same contact, which is what makes the shadow a height cue rather than a stain.
+      expect(measured.groundGapPixels).toBeLessThanOrEqual(2);
+      expect(measured.contactGapPixels).toBeLessThanOrEqual(2);
+      expect(JSON.parse(JSON.stringify(measured))).toEqual(measured);
+    }
+  }, 120_000);
+
+  it('holds the dead-aft, backlit station to the same legibility floor', () => {
+    // The station is declared at 25 degrees so the sun's own side is in view. A station chosen to
+    // flatter the model would be a measurement of the station, so the same three numbers are taken
+    // dead aft — the aircraft's shadowed side against the grass — and held to the floor. The
+    // luminance difference is deliberately *not* a floor here: `L11` measured it at 0.002 on the
+    // backlit Cub, which is a fact about yellow paint and not a legibility failure, and the chroma
+    // and edge readings are the ones that carry the picture.
+    for (const one of PINNED) {
+      const backlit = legibility(one.aircraft, { distanceM: 30, azimuthDeg: 0 });
+      expect(backlit.coveredPixels).toBeGreaterThanOrEqual(LEGIBILITY_MIN_COVERED_PIXELS);
+      expect(backlit.chromaDifference).toBeGreaterThanOrEqual(LEGIBILITY_MIN_CHROMA_DIFFERENCE);
+      expect(backlit.edgeContrast).toBeGreaterThanOrEqual(LEGIBILITY_MIN_EDGE_CONTRAST);
+      expect(backlit.shadowDifference).toBeGreaterThanOrEqual(LEGIBILITY_MIN_SHADOW_DIFFERENCE);
+      expect(backlit.shadowLuminance).toBeLessThan(backlit.grassLuminance);
+      expect(backlit.clippedFraction).toBeLessThan(0.01);
+    }
+  }, 120_000);
+
+  it('tone maps the instrument\'s picture with the viewer\'s own curve and exposure', () => {
+    // One curve, in `src/render/world.ts`, applied by three in the browser and written out in
+    // TypeScript by the rasteriser: the assertion is that the picture the instrument hashes is the
+    // picture the owner sees, channel by channel.
+    //
+    // The two drawing-frame views are one sample a pixel with no background, so the relation is
+    // exact on every covered pixel. The pilot frame is not, and the reasons are the browser's own
+    // order rather than the instrument's: the sky is the renderer's **clear colour**, which three
+    // writes without the tone curve; the far ground is fogged, and `fog_fragment` runs *after*
+    // `tonemapping_fragment`; and four sub-samples are averaged in display space, where a blend does
+    // not commute with a curve. So the pilot frame is held to the parts that are exact — every
+    // pure-sky pixel is the clear colour, and every pure-grass pixel not yet fogged is the curve of
+    // its own radiance — and the blended pixels are left to the luminance statistics.
+    const skyLuminanceValue = encodeSrgb(new Color(SKY_COLOR).r);
+    for (const one of PINNED) {
+      for (const view of SHADE_VIEWS) {
+        const image = shade(one.aircraft, view);
+        expect(image.display.length).toBe(image.rgb.length);
+        const out = { r: 0, g: 0, b: 0 };
+        const pixels = image.width * image.height;
+        // The lowest row the model reaches: the ground **below** it is nearer than the aircraft, so
+        // it is inside the fog's near plane and its displayed value is the curve and nothing else.
+        // The ground above it runs to the horizon and is fogged, which is checked by the sky rule.
+        let nearestGroundRow = image.height;
+        for (let offset = 0; offset < pixels; offset += 1) {
+          if ((image.fractionalCoverage[offset] as number) > 0) {
+            nearestGroundRow = Math.floor(offset / image.width) + 1;
+          }
+        }
+        let worst = 0;
+        let checked = 0;
+        let skyChecked = 0;
+        const stride = view === 'pilot' ? 1 : 37;
+        for (let offset = 0; offset < pixels; offset += stride) {
+          const pixel = offset * 3;
+          if (view === 'pilot') {
+            const coverage = (image.fractionalCoverage[offset] as number) ?? 0;
+            const onGround = (image.ground?.[offset] as number) ?? 0;
+            if (coverage === 0 && onGround === 0) {
+              // Pure sky: the clear colour, which is not the tone curve's business.
+              expect(image.display[pixel] as number).toBeCloseTo(skyLuminanceValue, 6);
+              skyChecked += 1;
+              continue;
+            }
+            if (onGround < 1) {
+              continue;
+            }
+            if (Math.floor(offset / image.width) < nearestGroundRow) {
+              continue;
+            }
+            // A pixel inside the shadow's antialiased band is a blend of the lit grass and the
+            // shadow, and a blend does not commute with the curve: the fully lit grass is checked.
+            if (((image.shadow?.[offset] as number) ?? 0) > 0) {
+              continue;
+            }
+          } else if (image.coverage[offset] !== 1) {
+            continue;
+          }
+          toneMap(
+            image.rgb[pixel] as number,
+            image.rgb[pixel + 1] as number,
+            image.rgb[pixel + 2] as number,
+            out,
+          );
+          worst = Math.max(
+            worst,
+            Math.abs((image.display[pixel] as number) - encodeSrgb(out.r)),
+            Math.abs((image.display[pixel + 1] as number) - encodeSrgb(out.g)),
+            Math.abs((image.display[pixel + 2] as number) - encodeSrgb(out.b)),
+          );
+          checked += 1;
+        }
+        expect(checked, `${view} has pixels to check`).toBeGreaterThan(view === 'pilot' ? 1000 : 500);
+        // Grass 30 m away is not fogged yet (`FOG_NEAR_M` is 80 m), so nothing but the curve and the
+        // encode stands between a pixel's radiance and its displayed value.
+        expect(worst, `${view} display buffer`).toBeLessThan(1e-6);
+        if (view === 'pilot') {
+          expect(skyChecked).toBeGreaterThan(10_000);
+        }
+        for (let index = 0; index < image.display.length; index += 911) {
+          const value = image.display[index] as number;
+          expect(value).toBeGreaterThanOrEqual(0);
+          expect(value).toBeLessThanOrEqual(1);
+        }
+      }
+    }
+  }, 120_000);
+
+  it('holds one aircraft\'s textures inside the declared per-aircraft ceiling', () => {
+    for (const one of PINNED) {
+      const memory = textureMemoryStats(one.aircraft);
+      expect(memory.aircraft).toBe(one.aircraft.name);
+      expect(memory.decodedBytes).toBe(one.textureBytes);
+      expect(memory.decodedBytes).toBe(20_971_520);
+      expect(memory.decodedBytes).toBeLessThanOrEqual(AIRFRAME_TEXTURE_MEMORY_CEILING_BYTES);
+      expect(AIRFRAME_TEXTURE_MEMORY_CEILING_BYTES).toBe(21_000_000);
+      // The atlas is the one the texel density is measured against: a texture that shrank without
+      // its layout moving would be a number in the report and not in the picture.
+      const atlas = memory.textures.find((texture) => texture.name.includes('livery'));
+      expect(atlas, 'no livery atlas is mounted').toBeDefined();
+      expect(atlas?.width).toBe(LIVERY_TEXTURE_SIZE_PX);
+      expect(atlas?.bytes).toBe(LIVERY_TEXTURE_SIZE_PX * LIVERY_TEXTURE_SIZE_PX * 4);
+      // T4 left 25 165 824 bytes: the atlases it shipped, before mipmaps. T5 drops the bump map,
+      // whose relief is sub-pixel at S2's 2 m bar, and declares the ceiling it lands under.
+      expect(memory.textures.map((texture) => texture.kind).sort()).toEqual([
+        'livery',
+        'roughness',
+      ]);
+      expect(memory.textures.every((texture) => texture.mipmapped === false)).toBe(true);
+      expect(memory.mipmappedBytes).toBe(memory.decodedBytes);
+      expect(JSON.parse(JSON.stringify(memory))).toEqual(memory);
     }
   });
 });

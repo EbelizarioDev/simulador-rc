@@ -10,6 +10,12 @@
  * structure and no hard edge (S5), the wind sock reading the live wind (S6), and
  * the scene's draw calls and triangles held under a ceiling (S9).
  *
+ * Since T5 it also pins the light, because the light became a measurement: the
+ * sky/ground gradient generated in code and the ambient that agrees with it, the
+ * ACES curve and exposure the whole picture is written through (asserted against
+ * three's own shader source, numerically), and the shadow map's texel size against
+ * the pilot frame's own pixel at 30 m.
+ *
  * What no test can judge is whether it looks like a model field; that is the
  * owner's call in the browser (T8).
  */
@@ -17,38 +23,60 @@
 import { readFileSync } from 'node:fs';
 
 import {
+  AmbientLight,
   Box3,
   Color,
+  DataTexture,
+  EquirectangularReflectionMapping,
   Fog,
   InstancedMesh,
   Matrix4,
   Quaternion,
+  SRGBColorSpace,
+  Scene,
   Vector3,
-  type DataTexture,
   type Mesh,
   type MeshStandardMaterial,
+  type Texture,
 } from 'three';
 import { describe, expect, it } from 'vitest';
 
 import { AIRCRAFT, stripState } from '../../src/app/flight';
 import { vec3 } from '../../src/core/frames';
 import { contactOffsets, WHEEL_IDS } from '../../src/core/ground';
+import { CAMERA_FIELD_OF_VIEW_DEGREES } from '../../src/render/cameras';
 import { attitudeToThree, nedToThree } from '../../src/render/frame';
+import { DEFAULT_PILOT_DISTANCE_M, PILOT_VIEW_HEIGHT_PX } from '../../tools/fit/shade';
 import {
+  AMBIENT_IRRADIANCE,
+  ENVIRONMENT_BANDS,
+  ENVIRONMENT_HEIGHT_PX,
+  ENVIRONMENT_INTENSITY,
+  ENVIRONMENT_WIDTH_PX,
+  FILL_IRRADIANCE,
   FOG_FAR_M,
   FOG_NEAR_M,
   INFIELD_HALF_WIDTH_M,
   INFIELD_MARGIN_M,
+  PASTURE_BASE_COLOR,
   RIDGE_HEIGHT_M,
+  SHADOW_MAP_SIZE_PX,
+  SHADOW_RADIUS_M,
   SKY_COLOR,
   STRIP_LENGTH_M,
   STRIP_NEAR_X,
   STRIP_SURFACE,
   STRIP_SURFACES,
   STRIP_WIDTH_M,
+  SUN_OFFSET,
+  TONE_MAPPING_EXPOSURE,
   WIND_SOCK_FULL_SPEED_M,
+  applyEnvironment,
   buildWorld,
+  encodeSrgb,
+  environmentTexture,
   sceneBudget,
+  toneMap,
   type World,
 } from '../../src/render/world';
 
@@ -334,6 +362,261 @@ describe('the field is furnished', () => {
 describe('the field costs what a field should cost', () => {
   it('holds the scene under its draw-call and triangle ceiling', () => {
     const budget = sceneBudget(buildWorld().scene);
+    expect(budget.drawCalls).toBeLessThanOrEqual(16);
+    expect(budget.triangles).toBeLessThanOrEqual(40_000);
+  });
+});
+
+describe('the light is a gradient generated in code', () => {
+  it('paints a sky above the field and the ground below it, and no file is fetched', () => {
+    const texture = environmentTexture();
+    const image = texture.image as { data: Uint8Array; width: number; height: number };
+    expect(image.width).toBe(ENVIRONMENT_WIDTH_PX);
+    expect(image.height).toBe(ENVIRONMENT_HEIGHT_PX);
+    // A lat-long map, wrapped around the scene horizontally and read as sRGB: the one form
+    // `PMREMGenerator` bakes without a picture or a fetch.
+    expect(texture.mapping).toBe(EquirectangularReflectionMapping);
+    expect(texture.colorSpace).toBe(SRGBColorSpace);
+    const row = (index: number): readonly [number, number, number] => {
+      const offset = index * image.width * 4;
+      return [
+        (image.data[offset] as number) / 255,
+        (image.data[offset + 1] as number) / 255,
+        (image.data[offset + 2] as number) / 255,
+      ];
+    };
+    const luminance = (rgb: readonly [number, number, number]): number =>
+      0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+    const zenith = row(0);
+    const horizon = row(ENVIRONMENT_HEIGHT_PX / 2 - 1);
+    const ground = row(ENVIRONMENT_HEIGHT_PX - 1);
+    // The gradient has the shape of a sky: the zenith is the bluest, the horizon the brightest, and
+    // the field below it is dark and green — that contrast is what a metal has to reflect.
+    expect(zenith[2]).toBeGreaterThan(zenith[1]);
+    expect(zenith[1]).toBeGreaterThan(zenith[0]);
+    expect(luminance(horizon)).toBeGreaterThan(luminance(zenith));
+    expect(luminance(ground)).toBeLessThan(luminance(horizon) / 2);
+    expect(ground[1]).toBeGreaterThan(ground[2]);
+    expect(ground[1]).toBeGreaterThan(ground[0]);
+    expect(luminance(zenith)).toBeGreaterThan(luminance(ground));
+
+    // Every row's radiance is one of the three declared bands interpolated by elevation, so the
+    // texture is a rendering of the published colours and not a second, hand-tuned table. The lower
+    // hemisphere's *mean* leans blue because the band just under the horizon is the brightest row
+    // there is — that is the integral, not a mistake — so the ordering asserted is the one that has
+    // to hold: the sky's band is bluer and brighter than the field's, and the mean sits between.
+    expect(ENVIRONMENT_BANDS.ground.r).toBeLessThan(ENVIRONMENT_BANDS.mean.r);
+    expect(ENVIRONMENT_BANDS.ground.b).toBeLessThan(ENVIRONMENT_BANDS.mean.b);
+    expect(ENVIRONMENT_BANDS.sky.b).toBeGreaterThan(ENVIRONMENT_BANDS.sky.r);
+    expect(ENVIRONMENT_BANDS.sky.r).toBeGreaterThan(ENVIRONMENT_BANDS.ground.r);
+    expect(ENVIRONMENT_BANDS.sky.g).toBeGreaterThan(ENVIRONMENT_BANDS.ground.g);
+
+    // Nothing here is fetched, drawn from a canvas or embedded as a data URL: the environment is
+    // code, which is the airfield's own rule and the reason the architecture guard can stay strict.
+    const source = readFileSync(new URL('../../src/render/world.ts', import.meta.url), 'utf8');
+    expect(source).not.toMatch(/TextureLoader|fetch\(|data:image|https?:\/\//);
+  });
+
+  it('publishes the ambient that agrees with the environment, and the fill it adds up to', () => {
+    const world = buildWorld();
+    const ambient = world.scene.getObjectByName('skyFill');
+    expect(ambient, 'the scene has no diffuse fill').toBeInstanceOf(AmbientLight);
+    const fill = ambient as AmbientLight;
+    // The ambient **is** the gradient's mean radiance, not a second colour chosen by hand: one
+    // derivation feeds both, which is what makes the software instrument's constant honest.
+    expect(fill.color.r * fill.intensity).toBeCloseTo(AMBIENT_IRRADIANCE.r, 12);
+    expect(fill.color.g * fill.intensity).toBeCloseTo(AMBIENT_IRRADIANCE.g, 12);
+    expect(fill.color.b * fill.intensity).toBeCloseTo(AMBIENT_IRRADIANCE.b, 12);
+    // The ambient is the gradient's own mean radiance delivered as irradiance (`pi` times the mean
+    // radiance, which is what a uniform sphere of that radiance puts on a surface): one derivation
+    // feeds the texture, the light and the instrument, so there is no second colour to drift.
+    expect(AMBIENT_IRRADIANCE.r).toBeCloseTo(Math.PI * ENVIRONMENT_BANDS.mean.r, 12);
+    expect(AMBIENT_IRRADIANCE.g).toBeCloseTo(Math.PI * ENVIRONMENT_BANDS.mean.g, 12);
+    expect(AMBIENT_IRRADIANCE.b).toBeCloseTo(Math.PI * ENVIRONMENT_BANDS.mean.b, 12);
+    // The fill a surface shades with is the ambient **and** the environment map, which supplies the
+    // same diffuse term in the browser plus the specular reflection: two terms, one published sum.
+    expect(FILL_IRRADIANCE.r).toBeCloseTo(AMBIENT_IRRADIANCE.r * 2, 12);
+    expect(FILL_IRRADIANCE.g).toBeCloseTo(AMBIENT_IRRADIANCE.g * 2, 12);
+    expect(FILL_IRRADIANCE.b).toBeCloseTo(AMBIENT_IRRADIANCE.b * 2, 12);
+    // A fill, not a key light: it may not out-shine the sun, or the field has no shadow left.
+    const fillLuminance =
+      0.2126 * FILL_IRRADIANCE.r + 0.7152 * FILL_IRRADIANCE.g + 0.0722 * FILL_IRRADIANCE.b;
+    expect(fillLuminance).toBeLessThan(world.sun.intensity);
+    // And the grass the field is drawn with is the grass the instrument shades with.
+    expect(PASTURE_BASE_COLOR).toBe(0x567042);
+  });
+
+  it('bakes the gradient into the scene environment, through one call', () => {
+    const scene = new Scene();
+    const baked = new DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+    let bakedFrom: Texture | null = null;
+    const attached = applyEnvironment(scene, {
+      fromEquirectangular: (source: Texture) => {
+        bakedFrom = source;
+        return { texture: baked };
+      },
+    });
+    expect(attached).toBe(baked);
+    expect(scene.environment).toBe(baked);
+    expect(scene.environmentIntensity).toBe(ENVIRONMENT_INTENSITY);
+    // The generator is handed the generated gradient and nothing else: an environment map cannot
+    // enter this scene from a file.
+    const source = bakedFrom as Texture | null;
+    expect(source).not.toBeNull();
+    expect((source as Texture).mapping).toBe(EquirectangularReflectionMapping);
+    expect((source as Texture).isTexture).toBe(true);
+  });
+});
+
+describe('the picture is tone mapped by one curve, shared with the instrument', () => {
+  /**
+   * three's own ACES operator, read out of the installed package's shader chunk.
+   *
+   * The browser tone maps with `ACESFilmicToneMapping`, which is GLSL compiled into every material
+   * three builds; the software instrument in `tools/fit` has to apply the same curve in TypeScript
+   * because it draws no triangles on a GPU. Two implementations of one operator is exactly how a
+   * golden drifts away from the picture the owner looks at, so the agreement is asserted on the
+   * numbers: this reads three's matrices and coefficients out of the shader and evaluates them.
+   */
+  function threeAces(): (r: number, g: number, b: number) => readonly [number, number, number] {
+    const source = readFileSync(
+      new URL(
+        '../../node_modules/three/src/renderers/shaders/ShaderChunk/tonemapping_pars_fragment.glsl.js',
+        import.meta.url,
+      ),
+      'utf8',
+    );
+    const numbers = (start: string, end: string): number[] => {
+      const from = source.indexOf(start);
+      expect(from, `${start} is in three's tone mapping chunk`).toBeGreaterThanOrEqual(0);
+      const to = source.indexOf(end, from);
+      expect(to).toBeGreaterThan(from);
+      return [...source.slice(from, to).matchAll(/-?\d+\.\d+/g)].map((one) => Number(one[0]));
+    };
+    // GLSL's `mat3(c0, c1, c2)` is three **columns** of three numbers, so the first three are the
+    // first column — reading them as a row would transpose the matrix and silently change the
+    // picture's hue.
+    const input = numbers('ACESInputMat = mat3(', '\n\t);');
+    const output = numbers('ACESOutputMat = mat3(', '\n\t);');
+    const fit = numbers('vec3 RRTAndODTFit( vec3 v ) {', 'return a / b;');
+    expect(input.length).toBe(9);
+    expect(output.length).toBe(9);
+    expect(fit.length).toBe(5);
+    // three scales the exposure by 1/0.6 before the curve; the shared implementation has to as well.
+    expect(source).toMatch(/toneMappingExposure \/ 0\.6/);
+    const scale = TONE_MAPPING_EXPOSURE / 0.6;
+    const fitOf = (v: number): number =>
+      (v * (v + (fit[0] as number)) - Math.abs(fit[1] as number)) /
+      (v * ((fit[2] as number) * v + (fit[3] as number)) + (fit[4] as number));
+    const clamp = (value: number): number => Math.min(1, Math.max(0, value));
+    return (r, g, b) => {
+      const x = r * scale;
+      const y = g * scale;
+      const z = b * scale;
+      const ix = (input[0] as number) * x + (input[3] as number) * y + (input[6] as number) * z;
+      const iy = (input[1] as number) * x + (input[4] as number) * y + (input[7] as number) * z;
+      const iz = (input[2] as number) * x + (input[5] as number) * y + (input[8] as number) * z;
+      const fx = fitOf(ix);
+      const fy = fitOf(iy);
+      const fz = fitOf(iz);
+      return [
+        clamp((output[0] as number) * fx + (output[3] as number) * fy + (output[6] as number) * fz),
+        clamp((output[1] as number) * fx + (output[4] as number) * fy + (output[7] as number) * fz),
+        clamp((output[2] as number) * fx + (output[5] as number) * fy + (output[8] as number) * fz),
+      ];
+    };
+  }
+
+  it('matches three\'s ACES curve and its exposure, channel by channel', () => {
+    const three = threeAces();
+    const out = { r: 0, g: 0, b: 0 };
+    const probes: readonly (readonly [number, number, number])[] = [
+      [0, 0, 0],
+      [0.02, 0.05, 0.11],
+      [0.18, 0.18, 0.18],
+      [0.35, 0.02, 0.03],
+      [0.62, 0.58, 0.12],
+      [0.9, 0.95, 0.85],
+      [2.4, 2.4, 2.4],
+    ];
+    for (const probe of probes) {
+      const theirs = three(probe[0], probe[1], probe[2]);
+      toneMap(probe[0], probe[1], probe[2], out);
+      expect(out.r, `red at ${probe.join(',')}`).toBeCloseTo(theirs[0], 9);
+      expect(out.g, `green at ${probe.join(',')}`).toBeCloseTo(theirs[1], 9);
+      expect(out.b, `blue at ${probe.join(',')}`).toBeCloseTo(theirs[2], 9);
+    }
+    // The curve clamps rather than wrapping: a screenshot cannot hold more than white, and a
+    // highlight the model clips is a highlight that stopped being measurable. ACES approaches white
+    // rather than jumping to it, so the probe is far outside the frame's own range.
+    toneMap(12, 12, 12, out);
+    expect(out.r).toBeGreaterThan(0.95);
+    expect(out.r).toBeLessThan(1);
+    toneMap(1000, 1000, 1000, out);
+    expect(out.r).toBe(1);
+    expect(out.g).toBe(1);
+    expect(out.b).toBe(1);
+    // The declared exposure is the picture's calibration: it is a number a round can move, and a
+    // test that read it from a screenshot instead would not be a pin.
+    expect(TONE_MAPPING_EXPOSURE).toBeGreaterThan(0);
+    expect(TONE_MAPPING_EXPOSURE).toBeLessThan(2);
+  });
+
+  it('encodes to sRGB with the same transfer function the renderer writes', () => {
+    // Three points of the standard curve, one on each side of its linear segment.
+    expect(encodeSrgb(0)).toBe(0);
+    expect(encodeSrgb(1)).toBeCloseTo(1, 9);
+    expect(encodeSrgb(0.0031308)).toBeCloseTo(0.0031308 * 12.92, 9);
+    expect(encodeSrgb(0.18)).toBeCloseTo(0.4613561, 6);
+    expect(encodeSrgb(0.5)).toBeCloseTo(0.7353569, 6);
+    expect(encodeSrgb(-1)).toBe(0);
+    expect(encodeSrgb(4)).toBe(1);
+    // The curve is the inverse of the decode the rasteriser applies to a texture, so a texel round
+    // trips through the two unchanged.
+    const decode = (value: number): number =>
+      value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    for (const value of [0.01, 0.08, 0.3, 0.77]) {
+      expect(decode(encodeSrgb(value))).toBeCloseTo(value, 9);
+    }
+  });
+});
+
+describe('the shadow is crisp enough to be a height cue', () => {
+  it('puts a near shadow texel under the model, on a surface that receives it', () => {
+    const world = buildWorld();
+    expect(world.sun.castShadow).toBe(true);
+    expect(world.sun.shadow.mapSize.x).toBe(SHADOW_MAP_SIZE_PX);
+    expect(world.sun.shadow.mapSize.y).toBe(SHADOW_MAP_SIZE_PX);
+    // The shadow box follows the model, so its texel size is the whole of S2's contact condition:
+    // eight metres around the model on a 2048-texel map is under a centimetre a texel, which is
+    // finer than the eye's own pixel at the 30 m pilot distance (~29 mm at 1080 rows, 55 degrees).
+    // The comparison is against the *picture's* own pixel: the instrument's declared frame (1080
+    // rows), field of view and pilot distance, imported rather than restated, so a frame that grew
+    // finer or a shadow map that grew coarser cannot drift apart silently.
+    const footprintM =
+      (2 * DEFAULT_PILOT_DISTANCE_M * Math.tan((CAMERA_FIELD_OF_VIEW_DEGREES * Math.PI) / 360)) /
+      PILOT_VIEW_HEIGHT_PX;
+    expect(footprintM).toBeCloseTo(0.0289, 3);
+    const texelM = (2 * SHADOW_RADIUS_M) / SHADOW_MAP_SIZE_PX;
+    expect(texelM).toBeCloseTo(0.0078125, 12);
+    expect(texelM).toBeLessThan(0.01);
+    // 3.7 shadow texels to the eye's pixel: a shadow edge cannot be softer than the map it was drawn
+    // into, and a map finer than the display is a shadow that reads as attached.
+    expect(texelM * 3).toBeLessThan(footprintM);
+    expect(world.sun.shadow.camera.far).toBeGreaterThan(
+      Math.hypot(SUN_OFFSET.x, SUN_OFFSET.y, SUN_OFFSET.z),
+    );
+    // A shadow has to land on something: the ground and the strip receive it, and the model casts
+    // it. Nothing in the field is a shadow caster, so the cost stays where it was.
+    for (const name of ['ground', 'strip', 'stripMarkings']) {
+      expect(mesh(world, name).receiveShadow, `${name} does not receive the shadow`).toBe(true);
+    }
+    // The bias is a normal offset first: a coarse map with a depth-only bias slides the shadow off
+    // the wing, and a shadow that has left the model is not a contact cue.
+    expect(world.sun.shadow.normalBias).toBeGreaterThan(0);
+    expect(Math.abs(world.sun.shadow.bias)).toBeLessThan(0.001);
+    // The cost ceiling S7 is written against is unchanged: this round adds light, not geometry.
+    const budget = sceneBudget(world.scene);
     expect(budget.drawCalls).toBeLessThanOrEqual(16);
     expect(budget.triangles).toBeLessThanOrEqual(40_000);
   });

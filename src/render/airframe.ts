@@ -222,6 +222,27 @@ export interface TextureRaster {
 }
 
 /**
+ * The texture budget one aircraft is allowed, in bytes of decoded RGBA.
+ *
+ * `S7` asks for a fixed texture-memory budget per aircraft, not a paragraph: the viewer holds the
+ * texture on the GPU as 8-bit RGBA whatever the file's channels are, so the number is
+ * `texels x 4` per map, summed. What ships is
+ *
+ * - the livery atlas, `2048 x 2048 x 4` = 16 777 216 bytes — it carries the registration and the
+ *   panel lines, and it is the atlas the texel density is measured against (`L10`: 1.4-2.2 texels/mm
+ *   per painted family), so it is not the map to shrink;
+ * - the roughness map, `1024 x 1024 x 4` = 4 194 304 bytes — the foam's grain, the seams' gloss and
+ *   the wear, which is what makes the surface read as painted foam rather than as moulded plastic.
+ *
+ * Total 20 971 520 bytes. `T4` shipped 25 165 824 (the same two plus a bump map); `L11` records what
+ * moved and why. A mip chain would add a third on top (`mipmappedBytes` in `quality.ts` measures it),
+ * and it is refused for now: the instrument samples bilinearly with no chain, so a filter the golden
+ * cannot see would be a claim the tests could not check. `tests/presentation.test.ts` pins the
+ * measured allocation under this ceiling.
+ */
+export const AIRFRAME_TEXTURE_MEMORY_CEILING_BYTES = 21_000_000;
+
+/**
  * The files the generator writes, per airframe stem and texture kind.
  *
  * The names are declared here and used by `tools/art/generate.ts`, the loader below and the test that
@@ -725,7 +746,12 @@ function textureFor(profile: ShapeProfile, kind: AirframeTextureKind): Texture {
   // reads the crown's own row on the other side of the texture instead of clamping to a stripe.
   texture.wrapT = RepeatWrapping;
   texture.magFilter = LinearFilter;
+  // No mip chain: `minFilter` stays linear so three uploads one level, which is the allocation the
+  // texture budget is declared against (`AIRFRAME_TEXTURE_MEMORY_CEILING_BYTES`) and the sampling the
+  // software instrument reproduces. Set explicitly rather than left at three's default, which is
+  // `true` on a `DataTexture`, so the memory statement is not an accident of a filter choice.
   texture.minFilter = LinearFilter;
+  texture.generateMipmaps = false;
   texture.flipY = false;
   texture.needsUpdate = true;
   // The name is the file the browser would have loaded, so an inspector can say which asset is on
@@ -771,14 +797,21 @@ function livery(profile: ShapeProfile): Livery {
     new MeshStandardMaterial({ color, roughness, metalness });
   const liveryMap = textureFor(profile, 'livery');
   const roughnessMap = textureFor(profile, 'roughness');
-  const bumpMap = textureFor(profile, 'bump');
   // Foam is matte and grainy, fabric is a little satin: the scalar is the material family's, the map
   // is the grain and the wear, and three multiplies the two.
   const surfaceRoughness = profile.textureStem === 'cub' ? 0.8 : 1;
   /**
-   * A painted surface: the livery atlas, its roughness and its grain, plus the two-tone vertex
-   * colours where the geometry carries them. One map per airframe and one material per family, so a
-   * whole airframe is three textures and not a texture per part.
+   * A painted surface: the livery atlas and its roughness, plus the two-tone vertex colours where the
+   * geometry carries them. One map per airframe and one material per family, so a whole airframe is
+   * two textures and not a texture per part.
+   *
+   * **No bump map, and the number is the reason** (`L11`). `T4` shipped a third 1 024 x 1 024 map for
+   * the grain and the panel-line grooves; a bump texel is ~1.5 mm across on the hull, while S2's 2 m
+   * condition is 1.8 mm to the pixel, so the relief it carried was sub-pixel where the owner judges
+   * the finish — and the same texels are already dark in the livery and dull in the roughness map. It
+   * cost 4 194 304 bytes per aircraft out of a fixed texture budget (`S7`), so it is the one atlas this
+   * round gives back. The authored raster stays on disk, versioned and reproducible, for a round that
+   * can measure it.
    */
   const mapped = (color: number, vertexColors: boolean): Material =>
     new MeshStandardMaterial({
@@ -788,8 +821,6 @@ function livery(profile: ShapeProfile): Livery {
       vertexColors,
       map: liveryMap,
       roughnessMap,
-      bumpMap,
-      bumpScale: 0.0015,
     });
   /** A surface whose colours come from its own vertices: white, so they show as tinted. */
   const light = (color: number): Material =>

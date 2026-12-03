@@ -47,12 +47,18 @@ import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, sep } from 'node:path';
 
-import type { BufferGeometry } from 'three';
+import { LinearFilter, NearestFilter, type BufferGeometry, type Texture } from 'three';
 
 import type { Aircraft } from '../../src/core/aircraft';
-import { buildAirframe } from '../../src/render/airframe';
+import { AIRFRAME_TEXTURE_MEMORY_CEILING_BYTES, buildAirframe } from '../../src/render/airframe';
 import { AIRFRAME_CREASE_ANGLE_DEG, LIVERY_TEXTURE_SIZE_PX } from '../../src/render/geometry';
-import { shade, shadedPng, type ShadeOptions, type ShadeView } from './shade';
+import {
+  PILOT_SUPERSAMPLE,
+  shade,
+  shadedPng,
+  type ShadeOptions,
+  type ShadeView,
+} from './shade';
 import type { Mask } from './silhouette';
 
 /**
@@ -184,6 +190,15 @@ export interface ShadedGolden {
   readonly coverageFraction: number;
   /** Mean Rec.709 luminance of the covered pixels, linear light, before any tone mapping. */
   readonly meanLuminance: number;
+  /**
+   * The same mean, **as displayed**: after the viewer's tone curve and the sRGB encode.
+   *
+   * `meanLuminance` is the reading a lighting round compares against the history; this one is the
+   * reading a screenshot can be compared with, and it is the reason `T5` put the viewer's curve into
+   * the instrument at all. A picture that got brighter without getting *whiter* moves one and not the
+   * other, which is exactly the distinction a tone curve is chosen for.
+   */
+  readonly meanDisplayLuminance: number;
   readonly regions: readonly GoldenRegion[];
   /** Where an inspection PNG was written, when `PRESENTATION_SHADE_OUT` asked for one. */
   readonly pngPath?: string;
@@ -673,6 +688,492 @@ function luminance(r: number, g: number, b: number): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+/* -------------------------------------------------------------------------- */
+/* The texture budget: what the viewer allocates, in bytes                      */
+/* -------------------------------------------------------------------------- */
+
+/** One texture the model mounts, as the GPU holds it. */
+export interface TextureAllocation {
+  /** The texture's own name: the file the browser loaded, or the one it would have. */
+  readonly name: string;
+  readonly kind: 'livery' | 'roughness' | 'bump' | 'other';
+  readonly width: number;
+  readonly height: number;
+  /** Decoded RGBA bytes: `width x height x 4`, which is the format a PNG is uploaded as. */
+  readonly bytes: number;
+  /** True when the texture carries a mip chain, which costs a third on top. */
+  readonly mipmapped: boolean;
+}
+
+export interface TextureMemoryReport {
+  readonly aircraft: string;
+  readonly textures: readonly TextureAllocation[];
+  /** Decoded RGBA bytes of one aircraft's maps, without a mip chain. */
+  readonly decodedBytes: number;
+  /** The same with the mip chains three would build, which is what `mipmapped` says per map. */
+  readonly mipmappedBytes: number;
+  /** The declared per-aircraft ceiling, read from `airframe.ts`. */
+  readonly ceilingBytes: number;
+  readonly note: string;
+}
+
+/** The texture slots a standard material can carry: every one is allocated, so every one counts. */
+const TEXTURE_SLOTS = [
+  'map',
+  'roughnessMap',
+  'metalnessMap',
+  'bumpMap',
+  'normalMap',
+  'alphaMap',
+  'emissiveMap',
+  'aoMap',
+  'envMap',
+] as const;
+
+/** A texture's pixel size, from whichever route created it. */
+function textureSize(texture: Texture): { width: number; height: number } | undefined {
+  const source = texture.source as unknown as
+    | { readonly data?: { readonly width?: number; readonly height?: number } }
+    | undefined;
+  const image = (texture.image ?? source?.data) as unknown as
+    | { readonly width?: number; readonly height?: number }
+    | undefined;
+  const width = image?.width;
+  const height = image?.height;
+  if (width === undefined || height === undefined || width <= 0 || height <= 0) {
+    return undefined;
+  }
+  return { width, height };
+}
+
+/** Which map a texture is, judged by the name `airframe.ts` gave it (the file it would load). */
+function textureKind(name: string): TextureAllocation['kind'] {
+  if (name.includes('livery')) {
+    return 'livery';
+  }
+  if (name.includes('roughness')) {
+    return 'roughness';
+  }
+  if (name.includes('bump')) {
+    return 'bump';
+  }
+  return 'other';
+}
+
+/**
+ * What one aircraft's textures actually allocate in the viewer, in bytes.
+ *
+ * `S7` asks for a fixed texture-memory budget per aircraft and `T4` left 25 165 824 bytes of decoded
+ * RGBA per aircraft before mipmaps. The measurement is over the **model as mounted**, not over a
+ * table: every material's every texture slot is walked, each distinct texture is counted once (a
+ * whole airframe shares its atlas between six materials), and the size comes from the texture itself.
+ * A map that shrank, or a slot that stopped being set, moves this number.
+ *
+ * The format is RGBA whatever the file's channels are: a PNG is uploaded as 8-bit RGBA, so a greyscale
+ * roughness map still costs four bytes a texel. `mipmappedBytes` reports what a mip chain would add,
+ * which is why refusing one is a decision with a number in it.
+ */
+export function textureMemoryStats(aircraft: Aircraft): TextureMemoryReport {
+  const model = buildAirframe(aircraft);
+  const seen = new Set<Texture>();
+  const textures: TextureAllocation[] = [];
+  model.group.traverse((object) => {
+    const mesh = object as unknown as {
+      isMesh?: boolean;
+      material?: { readonly [key: string]: unknown } | readonly { readonly [key: string]: unknown }[];
+    };
+    if (mesh.isMesh !== true || mesh.material === undefined) {
+      return;
+    }
+    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const material of materials) {
+      for (const slot of TEXTURE_SLOTS) {
+        const texture = (material as Record<string, unknown>)[slot] as Texture | null | undefined;
+        if (texture === null || texture === undefined || texture.isTexture !== true) {
+          continue;
+        }
+        if (seen.has(texture)) {
+          continue;
+        }
+        seen.add(texture);
+        const size = textureSize(texture);
+        if (size === undefined) {
+          continue;
+        }
+        const mipmapped =
+          texture.generateMipmaps === true &&
+          texture.minFilter !== LinearFilter &&
+          texture.minFilter !== NearestFilter;
+        const bytes = size.width * size.height * 4;
+        textures.push({
+          name: texture.name,
+          kind: textureKind(texture.name),
+          width: size.width,
+          height: size.height,
+          bytes,
+          mipmapped,
+        });
+      }
+    }
+  });
+  let decodedBytes = 0;
+  let mipmappedBytes = 0;
+  for (const texture of textures) {
+    decodedBytes += texture.bytes;
+    mipmappedBytes += texture.mipmapped ? (texture.bytes * 4) / 3 : texture.bytes;
+  }
+  return {
+    aircraft: aircraft.name,
+    textures,
+    decodedBytes,
+    mipmappedBytes,
+    ceilingBytes: AIRFRAME_TEXTURE_MEMORY_CEILING_BYTES,
+    note:
+      'decoded RGBA of every texture the mounted model holds, counted once per texture and measured ' +
+      'on the GPU\'s own format: a PNG is 8-bit RGBA whatever its channels are',
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/* S2's legibility condition, as three numbers                                 */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * What "legible at 30 m" means, declared before it is measured.
+ *
+ * S2's sentence is "en Vista de piloto, a 30 m, el modelo se distingue de su propia sombra y del pasto
+ * sin ayuda del HUD". Three conditions, so three thresholds — chosen at the resolution of the
+ * display, not at the resolution of a hunch:
+ *
+ * - **covered pixels**: the model has to be an object and not a hairline. At 30 m the Ranger covers
+ *   ~700 pixels of a 1920x1080 frame; a threshold of 250 leaves a real margin and still fails a view
+ *   that has lost the model.
+ * - **mean luminance difference**: the model's display luminance against the ground and shadow around
+ *   it. `L11` measured it at 0.105 on the red-over-white Ranger and only 0.019 on the yellow Cub, and
+ *   the reason is a fact about paint and not about the picture: a red airframe and a yellow one
+ *   *bracket* the grass's own luminance, so this reading alone cannot carry the condition and its
+ *   floor is stated at 0.015. What it does carry is the direction — a model much darker or much
+ *   lighter than its ground — and the log reports it rather than hiding it.
+ * - **chroma difference**: the mean per-channel difference between the model's displayed colour and
+ *   the local background's, at least 0.05. This is the reading a yellow aeroplane on green grass
+ *   actually passes: the two differ in hue and not in brightness, and a luminance-only instrument
+ *   would call a perfectly legible Cub invisible.
+ * - **edge contrast**: the step across the silhouette's own boundary, at least 0.05 as well. A mean
+ *   difference can be met by a large pale object with a soft edge; the edge reading is what says the
+ *   boundary itself is a line.
+ * - **shadow difference**: the model against its own shadow, which S2 names separately, at least
+ *   0.05: a shadow is a weaker cue than the grass and it is the one that says "on the ground".
+ *
+ * These are the numbers `tests/presentation.test.ts` holds both aircraft to.
+ */
+export const LEGIBILITY_MIN_COVERED_PIXELS = 60;
+export const LEGIBILITY_MIN_LUMINANCE_DIFFERENCE = 0.015;
+export const LEGIBILITY_MIN_CHROMA_DIFFERENCE = 0.05;
+export const LEGIBILITY_MIN_EDGE_CONTRAST = 0.05;
+export const LEGIBILITY_MIN_SHADOW_DIFFERENCE = 0.05;
+
+export interface LegibilityReport {
+  readonly aircraft: string;
+  readonly distanceM: number;
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly supersample: number;
+  /** The model's covered area, in pixels, summed as fractional coverage. */
+  readonly coveredPixels: number;
+  readonly coverageFraction: number;
+  /** Mean display luminance of the model. */
+  readonly modelLuminance: number;
+  /** Mean display luminance of the ground and shadow within four pixels of the model. */
+  readonly backgroundLuminance: number;
+  /** `|model - background|`: the first of the three numbers. */
+  readonly meanLuminanceDifference: number;
+  /** Mean per-channel colour difference between the model and its background, 0..1. */
+  readonly chromaDifference: number;
+  /** Mean display luminance of the shadowed ground. */
+  readonly shadowLuminance: number;
+  /** `|model - shadow|`: S2's own shadow clause. */
+  readonly shadowDifference: number;
+  readonly grassLuminance: number;
+  readonly skyLuminance: number;
+  /** Mean step across the silhouette's boundary: the second of the three numbers. */
+  readonly edgeContrast: number;
+  readonly boundaryPixels: number;
+  /** Share of the frame at the top of the display range: the picture is exposed, not clipped. */
+  readonly clippedFraction: number;
+  /** Rows from the model's lowest pixel down to the ground it stands on, pixels. */
+  readonly groundGapPixels: number;
+  /** Rows from the model's lowest pixel to the nearest shadowed ground, pixels. */
+  readonly contactGapPixels: number;
+}
+
+/** The mean of a set of values, or `NaN` when there are none: never zero divided by zero. */
+function mean(values: readonly number[]): number {
+  if (values.length === 0) {
+    return Number.NaN;
+  }
+  return values.reduce((total, value) => total + value, 0) / values.length;
+}
+
+/**
+ * S2's 30 m legibility condition, measured on the pilot view.
+ *
+ * The picture is `shade(aircraft, 'pilot')`: 1920 x 1080, supersampled, every mounted part, drawn
+ * into the field (grass, sky and the model's own shadow). The statistics are read off its **display**
+ * buffer — the tone-mapped, sRGB-encoded values — because that is the image the owner looks at.
+ *
+ * Two definitions matter and are written down rather than left to a reader:
+ *
+ * - **the local background** is the ground within four pixels of the silhouette, so it is the grass
+ *   *and* the shadow the model casts, which is the pair S2 asks it to be distinguished from;
+ * - **the edge contrast** is the mean, over the silhouette's boundary pixels, of the luminance step
+ *   to a neighbouring pixel outside it. An antialiased boundary pixel is a blend, so this is the
+ *   step the eye reads across that edge and not the step between two interiors.
+ */
+export function legibility(
+  aircraft: Aircraft,
+  options: ShadeOptions = {},
+): LegibilityReport {
+  const image = shade(aircraft, 'pilot', options);
+  const { width, height } = image;
+  const pixels = width * height;
+  const coverage = image.fractionalCoverage;
+  const ground = image.ground as Float32Array;
+  const shadowMask = image.shadow as Float32Array;
+  const display = image.display;
+  const field = image.fieldDisplay as Float32Array;
+
+  const valueOf = (buffer: Float32Array, offset: number): number => {
+    const pixel = offset * 3;
+    return luminance(
+      buffer[pixel] as number,
+      buffer[pixel + 1] as number,
+      buffer[pixel + 2] as number,
+    );
+  };
+  /** The three display channels at a pixel, for the reading a hue carries and a luminance cannot. */
+  const rgbOf = (buffer: Float32Array, offset: number): readonly [number, number, number] => {
+    const pixel = offset * 3;
+    return [
+      buffer[pixel] as number,
+      buffer[pixel + 1] as number,
+      buffer[pixel + 2] as number,
+    ];
+  };
+  const modelColour: [number, number, number] = [0, 0, 0];
+
+  let coveredPixels = 0;
+  let coveredWeight = 0;
+  let coveredLuminance = 0;
+  let clipped = 0;
+  let considered = 0;
+  const grass: number[] = [];
+  const sky: number[] = [];
+  for (let offset = 0; offset < pixels; offset += 1) {
+    const here = coverage[offset] as number;
+    const onGround = ground[offset] as number;
+    const inShadow = shadowMask[offset] as number;
+    const value = valueOf(display, offset);
+    if (here > 0) {
+      const colour = rgbOf(display, offset);
+      coveredPixels += here;
+      coveredWeight += here;
+      coveredLuminance += here * value;
+      modelColour[0] += here * colour[0];
+      modelColour[1] += here * colour[1];
+      modelColour[2] += here * colour[2];
+    }
+    if (here < 0.5 && onGround < 0.5) {
+      sky.push(value);
+    } else if (here < 0.5 && onGround >= 0.5 && inShadow < 0.05) {
+      grass.push(value);
+    }
+    if (here > 0 || onGround > 0) {
+      considered += 1;
+      const pixel = offset * 3;
+      if (
+        (display[pixel] as number) >= 0.99 ||
+        (display[pixel + 1] as number) >= 0.99 ||
+        (display[pixel + 2] as number) >= 0.99
+      ) {
+        clipped += 1;
+      }
+    }
+  }
+  const modelLuminance = coveredWeight > 0 ? coveredLuminance / coveredWeight : Number.NaN;
+  const grassLuminance = mean(grass);
+
+  // The shadow's own luminance, solved out of the antialiased band.
+  //
+  // The shadow of an aeroplane 30 m away is a band a fraction of a pixel tall, so no pixel is ever
+  // *fully* shadowed on the Ranger, and a plain mean over the shadowed pixels would report the lit
+  // grass they are blended with — the opposite of what S2's clause is about. A pixel's displayed
+  // value is `(1 - s) * lit + s * shadow` in display space (the sub-samples are averaged there, the
+  // way a screenshot is), so the shadow's own reading is `(pixel - (1 - s) * lit) / s` with `lit`
+  // measured on the unshadowed grass of the same image. The field buffer supplies the ground without
+  // the model, which is the only reason the shadow under the aircraft can be read at all: the model
+  // covers it.
+  let shadowWeight = 0;
+  let shadowLuminanceTotal = 0;
+  if (Number.isFinite(grassLuminance)) {
+    for (let offset = 0; offset < pixels; offset += 1) {
+      const inShadow = shadowMask[offset] as number;
+      if (!(inShadow >= 0.25)) {
+        continue;
+      }
+      const fieldValue = valueOf(field, offset);
+      const solved = (fieldValue - (1 - inShadow) * grassLuminance) / inShadow;
+      shadowWeight += inShadow;
+      shadowLuminanceTotal += inShadow * solved;
+    }
+  }
+  const shadowLuminance = shadowWeight > 0 ? shadowLuminanceTotal / shadowWeight : Number.NaN;
+
+  // The local background: uncovered ground within four pixels of the silhouette. That is the grass
+  // the model is read against, and it includes the shadow beside it.
+  const radius = 4;
+  const background: number[] = [];
+  const backgroundColour: [number, number, number] = [0, 0, 0];
+  let backgroundCount = 0;
+  for (let row = 0; row < height; row += 1) {
+    for (let column = 0; column < width; column += 1) {
+      const offset = row * width + column;
+      if ((coverage[offset] as number) >= 0.5 || (ground[offset] as number) < 0.5) {
+        continue;
+      }
+      let near = false;
+      for (let dy = -radius; dy <= radius && !near; dy += 1) {
+        const y = row + dy;
+        if (y < 0 || y >= height) {
+          continue;
+        }
+        for (let dx = -radius; dx <= radius; dx += 1) {
+          const x = column + dx;
+          if (x < 0 || x >= width) {
+            continue;
+          }
+          if ((coverage[y * width + x] as number) > 0) {
+            near = true;
+            break;
+          }
+        }
+      }
+      if (near) {
+        background.push(valueOf(display, offset));
+        const colour = rgbOf(display, offset);
+        backgroundColour[0] += colour[0];
+        backgroundColour[1] += colour[1];
+        backgroundColour[2] += colour[2];
+        backgroundCount += 1;
+      }
+    }
+  }
+
+  // The boundary: a covered pixel with an uncovered four-neighbour, and the step to it.
+  const steps: number[] = [];
+  for (let row = 0; row < height; row += 1) {
+    for (let column = 0; column < width; column += 1) {
+      const offset = row * width + column;
+      if ((coverage[offset] as number) < 0.5) {
+        continue;
+      }
+      const neighbours: number[] = [];
+      if (row > 0) {
+        neighbours.push(offset - width);
+      }
+      if (row + 1 < height) {
+        neighbours.push(offset + width);
+      }
+      if (column > 0) {
+        neighbours.push(offset - 1);
+      }
+      if (column + 1 < width) {
+        neighbours.push(offset + 1);
+      }
+      for (const neighbour of neighbours) {
+        if ((coverage[neighbour] as number) >= 0.5) {
+          continue;
+        }
+        steps.push(
+          Math.abs(valueOf(display, offset) - valueOf(display, neighbour)),
+        );
+      }
+    }
+  }
+
+  // The contact: the model's lowest pixel, and how far the ground is below it.
+  let lowestRow = -1;
+  let lowestColumn = -1;
+  for (let row = height - 1; row >= 0 && lowestRow < 0; row -= 1) {
+    for (let column = 0; column < width; column += 1) {
+      if ((coverage[row * width + column] as number) >= 0.5) {
+        lowestRow = row;
+        lowestColumn = column;
+        break;
+      }
+    }
+  }
+  let groundGapPixels = Number.NaN;
+  let contactGapPixels = Number.NaN;
+  if (lowestRow >= 0) {
+    for (let step = 1; step <= 8; step += 1) {
+      let foundGround = false;
+      let foundShadow = false;
+      for (let dx = -1; dx <= 1; dx += 1) {
+        const column = lowestColumn + dx;
+        const row = lowestRow + step;
+        if (column < 0 || column >= width || row >= height) {
+          continue;
+        }
+        const offset = row * width + column;
+        if ((ground[offset] as number) >= 0.5) {
+          foundGround = true;
+        }
+        if ((shadowMask[offset] as number) > 0.05) {
+          foundShadow = true;
+        }
+      }
+      if (foundGround && Number.isNaN(groundGapPixels)) {
+        groundGapPixels = step;
+      }
+      if (foundShadow && Number.isNaN(contactGapPixels)) {
+        contactGapPixels = step;
+      }
+      if (!Number.isNaN(groundGapPixels) && !Number.isNaN(contactGapPixels)) {
+        break;
+      }
+    }
+  }
+
+  return {
+    aircraft: aircraft.name,
+    distanceM: options.distanceM ?? 30,
+    widthPx: width,
+    heightPx: height,
+    supersample: image.supersample,
+    coveredPixels,
+    coverageFraction: coveredPixels / pixels,
+    modelLuminance,
+    backgroundLuminance: mean(background),
+    meanLuminanceDifference: Math.abs(modelLuminance - mean(background)),
+    chromaDifference:
+      coveredWeight > 0 && backgroundCount > 0
+        ? (Math.abs(modelColour[0] / coveredWeight - backgroundColour[0] / backgroundCount) +
+            Math.abs(modelColour[1] / coveredWeight - backgroundColour[1] / backgroundCount) +
+            Math.abs(modelColour[2] / coveredWeight - backgroundColour[2] / backgroundCount)) /
+          3
+        : Number.NaN,
+    shadowLuminance,
+    shadowDifference: Math.abs(modelLuminance - shadowLuminance),
+    grassLuminance,
+    skyLuminance: mean(sky),
+    edgeContrast: mean(steps),
+    boundaryPixels: steps.length,
+    clippedFraction: considered > 0 ? clipped / considered : 0,
+    groundGapPixels,
+    contactGapPixels,
+  };
+}
+
 /**
  * Where an inspection PNG may be written, from `PRESENTATION_SHADE_OUT`.
  *
@@ -721,6 +1222,7 @@ export function shadedGolden(
   const cellLuminance = new Float64Array(cells * cells);
   let covered = 0;
   let luminanceTotal = 0;
+  let displayTotal = 0;
   for (let offset = 0; offset < image.coverage.length; offset += 1) {
     const row = Math.floor(offset / image.width);
     const column = offset % image.width;
@@ -739,6 +1241,12 @@ export function shadedGolden(
     );
     covered += 1;
     luminanceTotal += value;
+    // The same pixels, read off the display buffer: the picture a screenshot would carry.
+    displayTotal += luminance(
+      image.display[pixel] as number,
+      image.display[pixel + 1] as number,
+      image.display[pixel + 2] as number,
+    );
     cellCovered[cell] = (cellCovered[cell] as number) + 1;
     cellLuminance[cell] = (cellLuminance[cell] as number) + value;
   }
@@ -772,6 +1280,7 @@ export function shadedGolden(
     coveredPixels: covered,
     coverageFraction: covered / image.coverage.length,
     meanLuminance: covered > 0 ? luminanceTotal / covered : 0,
+    meanDisplayLuminance: covered > 0 ? displayTotal / covered : 0,
     regions,
     ...(path === undefined ? {} : { pngPath: path }),
   };

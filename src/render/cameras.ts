@@ -227,6 +227,25 @@ export class OrbitRig {
 }
 
 /**
+ * The pilot's eye in the model's own frame, metres: the point the cockpit camera is
+ * placed at, derived from the canopy the dimensions declare.
+ *
+ * Exported because the software instrument in `tools/fit` draws the 30 m view from the
+ * same station S2's legibility condition is written about, and a second derivation of
+ * "where the pilot's eye is" would be a second answer. The eye sits a quarter of the
+ * canopy's length forward of its centre and 45 % of its height above it, which is
+ * where a seated pilot's eye is in a greenhouse of that size.
+ */
+export function cockpitEye(dimensions: AirframeDimensions): Vector3 {
+  const { canopy } = dimensions;
+  return new Vector3(
+    canopy.stationX - canopy.length * 0.25,
+    canopy.centreY + canopy.height * 0.45,
+    0,
+  );
+}
+
+/**
  * A camera's forward axis is -Z, and the airframe's nose is +X, so the cockpit
  * camera is the airframe's own attitude turned a quarter turn about +Y.
  */
@@ -350,12 +369,7 @@ export class CameraRig {
   }
 
   private placeCockpit(state: FlightState): void {
-    const { canopy } = this.dimensions;
-    const eye = new Vector3(
-      canopy.stationX - canopy.length * 0.25,
-      canopy.centreY + canopy.height * 0.45,
-      0,
-    );
+    const eye = cockpitEye(this.dimensions);
     const attitude = attitudeToThree(state.attitude);
     this.camera.position
       .copy(eye)

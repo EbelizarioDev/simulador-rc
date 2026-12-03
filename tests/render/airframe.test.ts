@@ -302,7 +302,14 @@ describe('the airframe reads as the owner\'s Ranger, part by part', () => {
           paintedParts += 1;
           expect(standard.map, `${mesh.name} map`).not.toBeNull();
           expect(standard.roughnessMap, `${mesh.name} roughnessMap`).not.toBeNull();
-          expect(standard.bumpMap, `${mesh.name} bumpMap`).not.toBeNull();
+          // `L10` shipped a bump map beside the paint. T5 drops it from the materials with a number:
+          // the bump is authored at 1 024 texels over the same uv space as the 2 048 atlas, so a
+          // bump texel is ~1.5 mm on the hull, while S2's 2 m condition is 1.8 mm to the pixel —
+          // the relief it carries is sub-pixel where the owner judges the finish, and the same
+          // texels are already dark in the livery and dull in the roughness map. It is the
+          // 4 194 304 bytes the texture budget is brought down by; the authored raster stays on
+          // disk, versioned and reproducible, for a round that measures it.
+          expect(standard.bumpMap, `${mesh.name} bumpMap`).toBeNull();
           expect(standard.roughness).toBeGreaterThan(0.5);
           const image = standard.map?.image as { data?: Uint8Array } | undefined;
           expect(image?.data, `${mesh.name} map pixels`).toBeDefined();

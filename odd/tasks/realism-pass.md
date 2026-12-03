@@ -458,3 +458,189 @@ uv parts), `TypeError: Cannot read properties of undefined` on the three scheme 
 `AIRFRAME_LIVERY_SCHEMES`), `expected 2974 to be 3294` (the checker block was not submitted) and the
 old `side` golden hash. Green after the implementation: the focused files pass, and the full suite is
 676 passed / 3 skipped with `npx tsc --noEmit` clean and `npm run sign-off` 17 passed.
+
+**L11** — T5 built: the environment generated in code, the display transform, the 30 m legibility
+condition as three numbers, the contact shadow and the texture budget, with `src/render/{world,viewer,cameras,airframe}.ts`,
+`tools/fit/{shade,quality}.ts` and the pins moved by measurement. `src/core/**`, `src/data/**`,
+`src/app/**`, `src/assets/airframe/**`, `tests/render/architecture.test.ts` and the geometry module are
+untouched, and no image, HDRI or dependency entered the tree.
+
+**The environment is a gradient, and it is code.** Three radiances — zenith `0x7faeea`, horizon
+`0xb8cde4`, the field `0x46572f` — are interpolated by elevation into a 64 x 32 equirectangular
+`DataTexture` (8 KB, sRGB bytes, `SRGBColorSpace`), and `applyEnvironment` hands it to a
+`PMREMGenerator` in the viewer and attaches the bakes cube map as `scene.environment` at intensity 1.
+No file, no fetch, no HDRI: the airfield's "generated in code" rule (S8 of `scene-terrain.md`, narrowed
+by ADR 0005 to the airframe's own images) still holds, and the architecture guard still rejects a
+texture loaded from a file in `world.ts`. Three light terms come out of that one derivation, so none of
+them can drift:
+
+- the **ambient** is the gradient's mean radiance as irradiance, `pi x mean` = `(0.889, 1.286, 1.807)`,
+  published as an `AmbientLight` named `skyFill` because a rasteriser has no `PMREMGenerator`;
+- the **environment map** supplies the same diffuse term in the browser *and* the specular reflection,
+  which is the whole point: `metalness` 0.65 on the legs, 0.5 on the hardware and 0.05 on the hubs used
+  to read as grey-black because there was nothing to reflect;
+- **`FILL_IRRADIANCE`** is the sum the picture is calibrated against — `2 x pi x mean` =
+  `(1.778, 2.572, 3.614)` — and the instrument shades with that constant exactly as the browser shades
+  with the two terms. That the fill is the gradient's mean twice is declared in `world.ts` rather than
+  discovered: the environment and the ambient are one quantity published twice, and a renderer that
+  cannot integrate a PMREM gets the second copy.
+
+The **sky is not tone mapped**, and that is not a choice: `WebGLBackground` clears to the sRGB of
+`SKY_COLOR`, and `fog_fragment` runs *after* `tonemapping_fragment`, so the fog colour is that same
+display value. The instrument reproduces the order (`writeDisplay` tone maps and encodes, then mixes
+the fog), which is why the horizon fades into the sky instead of into a darker version of it.
+
+**The display transform is ACES filmic at 0.42 exposure into sRGB, declared once.** `TONE_MAPPING_EXPOSURE`
+and `toneMap` live in `world.ts`; the viewer sets three's own `ACESFilmicToneMapping`,
+`toneMappingExposure` and `outputColorSpace = SRGBColorSpace`, and the instrument calls `toneMap` +
+`encodeSrgb`. Two implementations of one operator drift, so the agreement is asserted on numbers:
+`tests/render/world.test.ts` reads three's `tonemapping_pars_fragment.glsl.js` out of the installed
+package, parses the ACES input/output matrices and the RRT-and-ODT coefficients out of the shader, and
+evaluates them against `toneMap` on seven probes to 1e-9, including the `1/0.6` scale three applies
+(three #19621). The exposure was chosen by measurement, not taste: at 0.42 the airfield's grass lands at
+0.403 of the display range, the sky at 0.765, the Ranger's livery at 0.289 mean and the Cub's at 0.413,
+and the share of pixels at the top of the range is **0.00000** on both aircraft — the picture is
+exposed, not clipped. The sun went 2.6 -> **6.0**: with a real sky lighting every surface, the key light
+has to out-shine the fill or there is no shadow left (`6.0` against a `~2.5` horizontal fill is 6.7:1
+of direct to sky, and the shadow reads at 43 % of the lit grass).
+
+**The pilot view is the picture, and it is the whole model.** 1920 x 1080, `PILOT_SUPERSAMPLE = 2`
+(four sub-pixel samples a pixel, averaged), **every mounted part** — the gear, the three wheels, the
+hubs, the propeller, the hardware, the panel lines — and the field behind it: grass, sky and the
+model's own shadow, all from `world.ts`'s own constants (the pasture's base colour, the clear colour,
+the fog, the sun). The one exclusion is the propeller disc, 12 % opaque, which an opaque z-buffered
+raster cannot draw honestly and which the eye does not see at 30 m either; the reported triangle count
+is the model's own minus that disc's, and the test says so.
+
+Two things had to change for S2's sentence to be measurable at all, and both are decisions worth the
+space:
+
+1. **The station was the model's own cockpit eye (0.10 m up) and is now a standing pilot's** — 1.6 m
+   above the ground the model stands on (`PILOT_EYE_HEIGHT_M`), 30 m aft of it, 25 degrees across the
+   thrust line so the sun's own side is in view (`PILOT_STATION_AZIMUTH_DEG`). From a tenth of a metre
+   the ground plane is edge-on: the aircraft's shadow subtends **0.08 px** of ground depth and is
+   outside the picture entirely, so "se distingue de su propia sombra" could not be measured, only
+   asserted. The ground plane is derived from the mesh (`modelBounds`), so the aircraft stands on it
+   instead of being cut by the thrust-line plane, and the shadow is projected onto the same plane.
+   The dead-aft station (0 degrees, the aircraft's shadowed side) is measured too and held to the same
+   floor, so the declared azimuth cannot be chosen to flatter the model.
+2. **The field is drawn without the model as well**, into `fieldDisplay`. The shadow of a 1.2 m
+   aeroplane 30 m away is a band a fraction of a pixel tall, and what it darkens is mostly the ground
+   the aeroplane covers — so the shadow's own reading is taken on the same pixels with the model
+   removed, and solved out of the antialiased blend: `(pixel - (1 - s) * grass) / s`, because the
+   sub-samples are averaged in display space and a blend of lit grass and shadow is exactly that.
+
+**The legibility definition, and the three numbers.** "Legible at 30 m in Vista de piloto" is: the
+model's covered area in pixels, its mean display-luminance difference from the local background (the
+ground and shadow within four pixels of the silhouette), and the mean display-luminance step across
+its own boundary — plus the difference against its own shadow, which S2 names separately, and the
+per-channel colour difference, which is the reading a yellow airframe passes and a luminance cannot.
+
+| | Ranger | Cub | threshold |
+| --- | --- | --- | --- |
+| covered pixels of 1920 x 1080 | **91.5** | **146.5** | >= 60 |
+| mean luminance difference | **0.1053** | **0.0191** | >= 0.015 |
+| chroma difference (per channel) | **0.1217** | **0.0747** | >= 0.05 |
+| edge contrast | **0.1463** | **0.1417** | >= 0.05 |
+| difference from its own shadow | **0.1138** | **0.2377** | >= 0.05 |
+| boundary pixels | 122 | 216 | — |
+| dead-aft: covered / chroma / edge / shadow | 76.25 / 0.1072 / 0.1376 / 0.1566 | 92.25 / 0.0633 / 0.1439 / 0.2240 | same floors, luminance excepted |
+| model / grass / shadow / sky luminance | 0.2885 / 0.4034 / 0.1747 / 0.7650 | 0.4129 / 0.4036 / 0.1752 / 0.7650 | — |
+
+**Before** the same three numbers could not be taken: `L7` measured **22 px** on the Ranger and **6**
+on the Cub at 640 x 480, over the silhouette's part families only, with no background and no shadow in
+the buffer, so a luminance difference and an edge contrast had nothing to be a difference *from*. That
+is the honest "before": one number, and it was an aliasing artefact (a wing row either hit a sample
+row or missed it). **After**: the area is 4.2x and 24x larger, and the two numbers that were missing
+exist and are pinned. The one that came out *smaller than expected* is stated rather than tuned: the
+Cub's luminance difference is 0.019 because a yellow airframe and green grass have the same brightness
+— the chroma reading (0.0747) and the edge (0.1417) are what carry it, and the luminance floor is
+declared at 0.015 for that reason. A red one is darker than the grass (0.2885 against 0.4034) and a
+yellow one is level with it; the picture the owner reads in both cases is the model against its
+shadow, which is 0.1138 and 0.2377.
+
+**Shadow and contact.** The shadow map is a declared `SHADOW_MAP_SIZE_PX = 2048` on `SHADOW_RADIUS_M
+= 8`: **7.81 mm a texel**, against the pilot frame's own pixel footprint at 30 m of **28.9 mm**
+(1080 rows over the 55-degree field) — 3.7 shadow texels to the eye's pixel, so the shadow's edge
+cannot be softer than the display it lands in. The bias is unchanged (a 20 mm normal offset, not a
+large depth bias, so the shadow stays attached to the wing instead of sliding off it), the ground and
+the strip still receive it, and the field's cost is **unchanged: 12 draw calls and 17 524 triangles**
+against the pinned 16 / 40 000. In the picture the shadow is 43 % of the lit grass and the model reads
+0.11-0.24 above it; the model's lowest pixel stands one row above ground (`groundGapPixels`), and its
+shadow is attached at the same contact (`contactGapPixels` = 1 on both).
+
+**Texture memory: 25 165 824 -> 20 971 520 bytes an aircraft (-16.7 %).** Measured on the model as
+mounted (`textureMemoryStats`): every material's every texture slot, each distinct texture once, at
+the GPU's own 8-bit RGBA. What shipped in `T4` was the 2 048 x 2 048 livery (16 777 216 B), a
+1 024 x 1 024 roughness map (4 194 304 B) and a 1 024 x 1 024 bump map (4 194 304 B). The bump map is
+**given back**, and the number that decides it is one `T4` itself supplied: the bump is painted over
+the same uv space as the atlas at half the resolution, so a bump texel is ~1.5 mm on the hull, while
+S2's 2 m condition is 1.8 mm to the pixel — the relief it carries is sub-pixel where the owner judges
+the finish, and the same texels are already dark in the livery and dull in the roughness map. The
+authored raster stays on disk, versioned and reproducible, for a round that can measure it. Total
+**20 971 520 B** under a declared ceiling of **21 000 000 B**.
+
+Two things were refused with their numbers rather than done:
+
+- **A mip chain** would add a third on top (6 991 040 B, reported as `mipmappedBytes`) and to buy
+  minification filtering for a picture 60:1 minified. The instrument samples bilinearly with no chain,
+  so a filter the golden cannot see would be a claim the tests cannot check; `generateMipmaps = false`
+  is now set explicitly instead of riding on three's default plus a filter choice. **T8 may revisit
+  this with a measurement**: the atlas is the map to chain, and the cost is 5.6 MB.
+- **A coarser roughness map** (512, -3 145 728 B) was refused because the map's texels align with the
+  livery's panel lines and wear, and halving it would move those marks; the atlas cannot shrink either,
+  because `L10`'s texel density is measured against `LIVERY_TEXTURE_SIZE_PX` and the Cub's wing is
+  already at 1.99 texels/mm.
+
+**Every re-pinned value**, so the owner can see exactly what moved. The six goldens are the livery
+under a new light, so all six hashes changed; the *shapes* did not, and neither did coverage on the
+drawing-frame views (the paint is colour, not pixels the model adds).
+
+- `tests/presentation.test.ts` — Ranger: `side` `46b37341…` -> `4b592219…` (linear 0.1391 -> 0.4223,
+  display 0.3479), `plan` `cce280f9…` -> `3072e1d0…` (0.1061 -> 0.2679, display 0.1719), `pilot`
+  `f3276b6e…` -> `88515b6c…` at 1920 x 1080, coverage 0.0000716 -> 0.0000593 (123 px >= half covered),
+  linear 0.0651 -> 0.3017, display 0.2924.
+- `tests/presentation.test.ts` — Cub: `side` `e2b2526d…` -> `e7ea9d11…` (0.2115 -> 0.5914, display
+  0.5279), `plan` `15df31c5…` -> `4195b9cc…` (0.3869 -> 0.9937, display 0.6951), `pilot` `5606c78e…` ->
+  `8d97e63c…` at 1920 x 1080, coverage 0.0000195 -> 0.0000921 (191 px), linear 0.1838 -> 0.4755, display
+  0.4307.
+- `tests/presentation.test.ts` — new pins: `meanDisplayLuminance` on all six goldens (the picture a
+  screenshot would carry, beside the linear lambda the history is comparable in), the five legibility
+  numbers per aircraft above, and `decodedBytes = 20 971 520` per aircraft.
+- The livery assertion's **measured** ratios moved with the light and still clear the declared floor of
+  2: registration 101.99 -> **99.42 : 1** on the Ranger and 219.50 -> **188.25 : 1** on the Cub, ink
+  share 23.1 % (unchanged) and 33.4 -> **27.7 %**, accent band 3.15 -> **2.62 : 1** and 5.57 -> **5.20 :
+  1**, wingtip checkers 116.51 -> **114.44 : 1**.
+- `tests/render/airframe.test.ts` — the painted surfaces' `bumpMap` is now **null** (and the reason,
+  with the millimetres, is in the assertion); `roughnessMap` and `map` are unchanged.
+- `tests/render/world.test.ts` — new: the gradient's shape and the ambient that agrees with it
+  (`skyFill` = `pi x mean` to 1e-12, `FILL_IRRADIANCE` = twice it), the environment bake through one
+  call and no file in `world.ts`, the tone curve against three's own shader to 1e-9, the sRGB encode
+  against its own inverse, and the shadow texel compared with the instrument's declared pixel
+  footprint (3.7 texels to the pixel). The scene budget and every existing pin are unchanged.
+- `tests/fit.test.ts`, `tests/render/geometry.test.ts`, `tests/render/cameras.test.ts` — untouched and
+  green: T5 changed no vertex, no normal, no uv and no planform. `cockpitEye` moved out of
+  `CameraRig.placeCockpit` into an export, and the camera tests still pass on the same placements.
+
+**RED, then GREEN, observed.** Before the implementation, `npx vitest run tests/render/world.test.ts
+tests/presentation.test.ts` failed **12 of 33**: `environmentTexture`/`applyEnvironment`/`toneMap`/
+`encodeSrgb`/`legibility`/`textureMemoryStats` did not exist, the scene had no fill to find, the
+`SHADOW_MAP_SIZE_PX` pin read undefined, the pilot frame was 640 x 480 rather than 1920 x 1080, and the
+goldens carried no display luminance. Green after: **35 files, 686 passed, 3 skipped** (was 676 and 3),
+`npx tsc --noEmit` clean, `npm run sign-off` 17 passed, and `PRESENTATION_SHADE_OUT=<temp dir>` writes
+six inspection PNGs (the two pilot frames are 1920 x 1080 and show the aeroplane on its shadow in the
+grass).
+
+**What T6 and T8 inherit.** T6 (audio) inherits nothing of the light, but two of this round's numbers
+are its peers: the pilot frame's station and distance are declared constants, and "the picture and the
+sound are both measurable or neither is" is the same rule applied twice. T8 inherits **the costs of
+this round, which are the ones that can now un-measure 60 fps**: one PMREM bake at construction, an
+environment map sampled per fragment (real GPU work, invisible to `sceneBudget`'s draw calls), ACES in
+every material, and the 20 971 520 B texture ceiling, which must be measured on the owner's GPU before
+it is believed. It also inherits three open decisions stated with their numbers: the mip chain
+(6 991 040 B), the bump map's return (4 194 304 B, if a measurement ever wants it), and the pilot
+station — a standing pilot's eye at 30 m is a different picture from `T1`'s cockpit eye at 0.10 m, and
+if the owner means the sim's `cockpit` camera by "Vista de piloto" then the numbers above are the
+wrong station's. The 2 m material condition of S2 still has no metric of its own: the instrument
+measures the *map* it samples and nothing of roughness or bump, so T5 could move the surface's response
+without a number failing, and the log says so rather than implying otherwise.

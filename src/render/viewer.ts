@@ -11,6 +11,14 @@
  * wherever the model is over the field, which is what makes the shadow usable as a
  * height cue on a flare anywhere along a 180 m strip.
  *
+ * **The light is a gradient and the picture has a curve.** The scene's environment is
+ * a sky/ground gradient generated in code and baked by `PMREMGenerator` — there is no
+ * HDRI and no fetched image, which is the airfield's own rule — and its mean radiance
+ * is published as an ambient light beside it, so the software instrument in `tools/fit`
+ * can shade an airframe with the same fill without a GPU. The renderer then writes the
+ * frame through ACES filmic tone mapping at a declared exposure into sRGB, and both
+ * numbers live in `world.ts` so the browser and the instrument cannot drift apart.
+ *
  * The wind sock is the field's own instrument, so it is told the air the model is
  * flying in — `windAt(simulated time)`, the same wind the core integrates — and not
  * a number the renderer invents. It is refreshed twice a second rather than every
@@ -18,10 +26,14 @@
  */
 
 import {
+  ACESFilmicToneMapping,
   PCFSoftShadowMap,
+  PMREMGenerator,
+  SRGBColorSpace,
   WebGLRenderer,
   type DirectionalLight,
   type Scene,
+  type Texture,
 } from 'three';
 
 import { STILL_AIR, type Atmosphere } from '../core/atmosphere';
@@ -30,7 +42,13 @@ import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
 import type { FlightState } from '../core/simulation';
 import { buildAirframe, disposeAirframe, type AirframeModel } from './airframe';
 import { CameraRig, type CameraMode } from './cameras';
-import { SUN_OFFSET, buildWorld, type WindSock } from './world';
+import {
+  SUN_OFFSET,
+  TONE_MAPPING_EXPOSURE,
+  applyEnvironment,
+  buildWorld,
+  type WindSock,
+} from './world';
 
 /** How often the wind sock is told the wind, in simulated seconds. */
 const WIND_SOCK_PERIOD_SECONDS = 0.5;
@@ -49,6 +67,9 @@ export class Viewer {
 
   /** The model on the screen. Replaced, and the old one disposed, by `setAircraft`. */
   airframe: AirframeModel;
+
+  /** The baked environment map the scene's materials sample, kept so it can be disposed. */
+  readonly environment: Texture;
 
   private readonly sun: DirectionalLight;
 
@@ -104,12 +125,26 @@ export class Viewer {
     this.renderer.setPixelRatio(Math.min(globalThis.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
+    // **The display transform.** ACES filmic at a declared exposure, written into an sRGB buffer:
+    // the curve is `toneMap` in `world.ts`, which the software instrument in `tools/fit` calls, so a
+    // golden measures the picture this renderer writes and not a linear buffer nobody displays.
+    // `tests/render/world.test.ts` holds the two to three's own shader, numerically.
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = TONE_MAPPING_EXPOSURE;
+    this.renderer.outputColorSpace = SRGBColorSpace;
 
     const world = buildWorld();
     this.scene = world.scene;
     this.sun = world.sun;
     this.windSock = world.windSock;
     this.air = air;
+
+    // **The light.** A sky/ground gradient generated in code, baked into the cube map the standard
+    // materials sample, so a metal has something to reflect and a shadow is lit by a sky instead of
+    // by a constant. No image, no fetch: the airfield stays code (ADR 0005).
+    const pmrem = new PMREMGenerator(this.renderer);
+    this.environment = applyEnvironment(this.scene, pmrem);
+    pmrem.dispose();
 
     this.airframe = buildAirframe(aircraft);
     this.scene.add(this.airframe.group);
