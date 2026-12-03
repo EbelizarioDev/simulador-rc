@@ -14,9 +14,11 @@
  *
  * - **The same model, the same parts, the same frame as the silhouette.** The airframe is built with
  *   `buildAirframe`, every part's triangles are transformed by that part's own `matrixWorld` exactly
- *   as `silhouette.ts` does, and only the parts the silhouette projects are drawn
+ *   as `silhouette.ts` does, and the parts the silhouette projects are drawn
  *   (`SILHOUETTE_GROUPS` of `SILHOUETTE_SHAPES.airframe`: the hull, the wing, the tailplane, the fin
- *   and the struts). Wheels, gear legs, the propeller and the external hardware are outside, because
+ *   and the struts), plus the painted checker block — a marking that lies inside the wing's own
+ *   outline, so drawing it cannot change the mask's coverage. Wheels, gear legs, the propeller and
+ *   the external hardware are outside, because
  *   the drawing's curves are: an image that included them could not be laid over the traced
  *   three-view at all. The orthographic views are therefore *the same raster* the mask fills — the
  *   same one-pixel-per-millimetre grid, the same half-open edge test, the same frame taken from the
@@ -29,10 +31,11 @@
  * - **The light is the viewer's, the numbers are not.** One key directional light along
  *   `SUN_OFFSET` from `src/render/world.ts`, plus an ambient fill, and the same Lambert response
  *   three applies to a `MeshStandardMaterial`: `albedo / π` times the irradiance sum. The albedo is
- *   the material's own colour and, where the airframe paints one, the geometry's per-vertex `color`
- *   attribute — the airframe carries no `map` (a texture would be a binary asset in a text-only
- *   repository), so there is nothing else to sample. Values are **linear**, before any tone mapping
- *   or output encoding: that is the stage the viewer's own numbers live at.
+ *   the material's own colour, the geometry's per-vertex `color` where the airframe paints one, and —
+ *   since `T4` — the material's `map` sampled bilinearly through the geometry's `uv` (sRGB decoded to
+ *   linear first). A material without a `map` takes the pre-`T4` path exactly: no uv read, no
+ *   multiply. Values are **linear**, before any tone mapping or output encoding: that is the stage
+ *   the viewer's own numbers live at.
  *
  * The sun's *direction* is imported from the world; its colour and intensity are not exported there
  * (`buildWorld` holds them as literals) and this instrument may not edit `src/`, so they are declared
@@ -47,7 +50,7 @@
  * no drawing frame, and the `Mask` reads are world reads.
  */
 
-import { Color, Matrix3, Matrix4, PerspectiveCamera, type BufferGeometry } from 'three';
+import { Color, Matrix3, Matrix4, PerspectiveCamera, SRGBColorSpace, type BufferGeometry, type Texture } from 'three';
 
 import type { Aircraft } from '../../src/core/aircraft';
 import { buildAirframe, type AirframeModel } from '../../src/render/airframe';
@@ -106,16 +109,34 @@ interface Corner {
   readonly nx: number;
   readonly ny: number;
   readonly nz: number;
+  /** The livery atlas coordinate, only meaningful when the triangle's material has a `map`. */
+  readonly u: number;
+  readonly v: number;
   /** Linear albedo, already the material's colour times the geometry's vertex colour. */
   readonly r: number;
   readonly g: number;
   readonly b: number;
 }
 
+/** A material's `map` as the rasteriser can read it: its pixels, already in the texture's own order. */
+interface MapPixels {
+  readonly data: ArrayLike<number>;
+  readonly width: number;
+  readonly height: number;
+  /** 3 for RGB, 4 for RGBA. */
+  readonly channels: 3 | 4;
+  /** Whether the stored values are sRGB and have to be decoded to linear light before shading. */
+  readonly srgb: boolean;
+}
+
 interface ShadeTriangle {
   /** The part the triangle belongs to, so a report can say what was drawn. */
   readonly part: string;
   readonly corners: readonly [Corner, Corner, Corner];
+  /** The material's livery map, when it has one; `undefined` is the untextured path. */
+  readonly map: MapPixels | undefined;
+  /** Whether this triangle is part of the measured silhouette, or paint laid on top of it. */
+  readonly silhouette: boolean;
 }
 
 /** A corner after projection: where it lands and how far away it is. */
@@ -174,6 +195,8 @@ export interface ShadedImage {
   readonly view: ShadeView;
   readonly width: number;
   readonly height: number;
+  /** Local `x` of the spinner, metres: the drawing frame's origin, for `shadedPixel`. */
+  readonly noseX: number;
   /** Linear RGB, three floats per pixel, top row first, before any tone mapping. */
   readonly rgb: Float32Array;
   /** Metres along the view axis, smaller is nearer; `Infinity` where no triangle was drawn. */
@@ -190,7 +213,7 @@ export interface ShadedImage {
   readonly mask?: Mask;
   /** The parts drawn, in the model's own traversal order. */
   readonly parts: readonly string[];
-  /** Triangles submitted to the rasteriser, which are the mask's own count. */
+  /** Triangles submitted to the rasteriser: the silhouette's own parts plus the painted details. */
   readonly triangles: number;
 }
 
@@ -203,21 +226,40 @@ interface ModelMesh {
   readonly material?: ModelMaterial | readonly ModelMaterial[];
 }
 
-/** The two material fields the shading needs: the base colour and whether vertices tint it. */
+/** The two material fields the shading needs: the base colour, whether vertices tint it, and its map. */
 interface ModelMaterial {
   readonly color?: Color;
   readonly vertexColors?: boolean;
+  readonly map?: Texture | null;
 }
 
-/** The part names `SILHOUETTE_SHAPES.airframe` selects, in one set. */
-function airframeParts(): ReadonlySet<string> {
-  const names = new Set<string>();
+/**
+ * The painted detail geometry the picture draws on top of the structural parts.
+ *
+ * `wingTipCheckers` is a marking, not a structure: the silhouette does not project it (it lies
+ * inside the wing's own outline), so adding it to the raster cannot change the mask's coverage —
+ * `tests/presentation.test.ts` still holds the two to an IoU of 1. It is drawn because `T4`'s paint
+ * has to be visible to the instrument: a checkerboard that only the browser could see would be a
+ * claim, not a measurement.
+ */
+const PAINTED_DETAIL_PARTS: readonly string[] = ['wingTipCheckers'];
+
+/** The part names `SILHOUETTE_SHAPES.airframe` selects, and the union with the painted details. */
+function airframeParts(): {
+  readonly names: ReadonlySet<string>;
+  readonly silhouette: ReadonlySet<string>;
+} {
+  const silhouette = new Set<string>();
   for (const family of SILHOUETTE_SHAPES.airframe) {
     for (const name of SILHOUETTE_GROUPS[family]) {
-      names.add(name);
+      silhouette.add(name);
     }
   }
-  return names;
+  const names = new Set(silhouette);
+  for (const name of PAINTED_DETAIL_PARTS) {
+    names.add(name);
+  }
+  return { names, silhouette };
 }
 
 /** The material a mesh draws with, when it draws with one. */
@@ -230,17 +272,57 @@ function materialOf(mesh: ModelMesh): ModelMaterial | undefined {
 }
 
 /**
+ * A material's `map` as pixels, when it has any.
+ *
+ * The airframe's textures are `DataTexture`s under Node (`airframe.ts` paints the same raster the
+ * versioned PNG encodes, so the software rasteriser needs no decoder) and file-loaded `Texture`s in a
+ * browser. Only the first route is read here: `shade.ts` is a Node instrument. A texture whose image
+ * has not arrived — which is what a file-loaded one looks like before its `onLoad` — is reported as
+ * absent, so `fill` falls back to the vertex-colour path rather than shading against nothing.
+ */
+function mapPixelsOf(map: Texture | null | undefined): MapPixels | undefined {
+  if (map === null || map === undefined) {
+    return undefined;
+  }
+  const source = map.source as unknown as
+    | { readonly data?: { readonly data?: ArrayLike<number>; readonly width?: number; readonly height?: number } }
+    | undefined;
+  const image = (map.image ?? source?.data) as unknown as
+    | { readonly data?: ArrayLike<number>; readonly width?: number; readonly height?: number }
+    | undefined;
+  const data = image?.data;
+  const width = image?.width;
+  const height = image?.height;
+  if (data === undefined || width === undefined || height === undefined) {
+    return undefined;
+  }
+  const channels = data.length / (width * height);
+  if ((channels !== 3 && channels !== 4) || width <= 0 || height <= 0) {
+    return undefined;
+  }
+  return {
+    data,
+    width,
+    height,
+    channels,
+    srgb: map.colorSpace === SRGBColorSpace,
+  };
+}
+
+/**
  * Every triangle of the airframe the silhouette projects, with its world transform applied.
  *
  * The traversal is `silhouette.ts`'s: the group's matrices are updated once, each mesh is looked up by
  * the name `buildAirframe` gave it, and each corner is transformed by that mesh's own `matrixWorld`
  * by hand (no `Vector3`, no allocation per vertex). The extras are what a picture needs and a mask
- * does not — the normal, turned by the same transform's normal matrix, and the albedo, the material's
- * colour times the geometry's per-vertex `color` where the material reads it.
+ * does not — the normal, turned by the same transform's normal matrix, the albedo, the material's
+ * colour times the geometry's per-vertex `color` where the material reads it, and the `uv` the
+ * material's `map` is sampled through.
  */
 function collectTriangles(
   model: AirframeModel,
   names: ReadonlySet<string>,
+  silhouette: ReadonlySet<string>,
 ): { triangles: ShadeTriangle[]; parts: string[] } {
   model.group.updateMatrixWorld(true);
   const triangles: ShadeTriangle[] = [];
@@ -255,10 +337,12 @@ function collectTriangles(
     const position = geometry.getAttribute('position');
     const normal = geometry.getAttribute('normal');
     const colour = geometry.getAttribute('color');
+    const uv = geometry.getAttribute('uv');
     const index = geometry.getIndex();
     const material = materialOf(mesh);
     const base = material?.color;
     const tinted = material?.vertexColors === true && colour !== undefined;
+    const map = mapPixelsOf(material?.map);
 
     const m = mesh.matrixWorld.elements;
     const n = new Matrix3().getNormalMatrix(mesh.matrixWorld).elements;
@@ -293,8 +377,10 @@ function collectTriangles(
           nx: wx * unit,
           ny: wy * unit,
           nz: wz * unit,
-          // The airframe is untextured: the material is white where the geometry tints it and the
-          // profile's paint where it does not, so this product is the whole albedo.
+          u: uv === undefined || map === undefined ? 0 : uv.getX(at),
+          v: uv === undefined || map === undefined ? 0 : uv.getY(at),
+          // The airframe's paint: the material's colour, the geometry's vertex tint where the
+          // material reads one, and — below — the livery map's own texel at this corner's `uv`.
           r: tinted ? r * colour.getX(at) : r,
           g: tinted ? g * colour.getY(at) : g,
           b: tinted ? b * colour.getZ(at) : b,
@@ -303,6 +389,8 @@ function collectTriangles(
       triangles.push({
         part: mesh.name,
         corners: [corners[0] as Corner, corners[1] as Corner, corners[2] as Corner],
+        map,
+        silhouette: silhouette.has(mesh.name),
       });
     }
   });
@@ -432,6 +520,64 @@ function irradiance(nx: number, ny: number, nz: number): { readonly r: number; r
   };
 }
 
+/** One channel of sRGB to linear light, by the standard transfer function. */
+function srgbToLinear(value: number): number {
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+/**
+ * Bilinear sample of a material's map, with the texture's repeat on both axes.
+ *
+ * Three's `map` is sampled linearly between the four texels around a `uv`, after decoding the stored
+ * sRGB values to linear light; this is that, written out so the instrument's albedo is the renderer's.
+ * The wrap is the atlas' declared one: the hull's circumference is the texture's vertical axis and
+ * the seam triangles were unwrapped to `v > 1` by `geometry.ts`, so a sample at `v = 1.01` has to read
+ * row 1 and not a clamped stripe. The result is written into `out` to keep the inner loop allocation
+ * free.
+ */
+function sampleMap(
+  map: MapPixels,
+  u: number,
+  v: number,
+  out: [number, number, number],
+): void {
+  const { data, width, height, channels } = map;
+  // `u * width - 0.5` names a texel centre at an integer coordinate, which is the convention a GPU
+  // sampler uses; the four neighbours are then the texels around the sample.
+  const x = u * width - 0.5;
+  const y = v * height - 0.5;
+  const x0 = Math.floor(x);
+  const y0 = Math.floor(y);
+  const fx = x - x0;
+  const fy = y - y0;
+  const wrap = (value: number, size: number): number => {
+    const wrapped = value % size;
+    return wrapped < 0 ? wrapped + size : wrapped;
+  };
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (let row = 0; row < 2; row += 1) {
+    const weightY = row === 0 ? 1 - fy : fy;
+    const py = wrap(y0 + row, height);
+    for (let column = 0; column < 2; column += 1) {
+      const weightX = column === 0 ? 1 - fx : fx;
+      const px = wrap(x0 + column, width);
+      const weight = weightX * weightY;
+      const offset = (py * width + px) * channels;
+      r += weight * (data[offset] as number);
+      g += weight * (data[offset + 1] as number);
+      b += weight * (data[offset + 2] as number);
+    }
+  }
+  r /= 255;
+  g /= 255;
+  b /= 255;
+  out[0] = map.srgb ? srgbToLinear(r) : r;
+  out[1] = map.srgb ? srgbToLinear(g) : g;
+  out[2] = map.srgb ? srgbToLinear(b) : b;
+}
+
 /**
  * Fill `rgb`, `depth` and `coverage` from the triangles, in the view's raster space.
  *
@@ -439,6 +585,10 @@ function irradiance(nx: number, ny: number, nz: number): { readonly r: number; r
  * mask's pixels. The depth test is a plain z-buffer, nearer wins, and the first triangle to claim a
  * pixel at a given depth keeps it: the raster is a function of the triangle order and nothing else,
  * which is what makes two runs byte-identical.
+ *
+ * The albedo is the material's colour times the vertex tint, and — **only when the material carries a
+ * `map`** — the bilinear texel at the interpolated `uv`. A material without one takes exactly the
+ * arithmetic T1 pinned: no uv read, no multiply, no changed float.
  */
 function fill(
   triangles: readonly ShadeTriangle[],
@@ -454,6 +604,7 @@ function fill(
     { x: 0, y: 0, depth: 0, invW: 1, behind: false },
     { x: 0, y: 0, depth: 0, invW: 1, behind: false },
   ];
+  const texel: [number, number, number] = [1, 1, 1];
 
   for (const triangle of triangles) {
     let behind = false;
@@ -522,7 +673,12 @@ function fill(
           continue;
         }
         depth[offset] = here;
-        coverage[offset] = 1;
+        // A painted detail writes colour and depth but not coverage: the mask is the silhouette's,
+        // and a checker that pokes a proud half-millimetre past the wing's outline must not enlarge
+        // the shape the drawing is measured against.
+        if (triangle.silhouette) {
+          coverage[offset] = 1;
+        }
 
         let nx = wa * c0.nx + wb * c1.nx + wc * c2.nx;
         let ny = wa * c0.ny + wb * c1.ny + wc * c2.ny;
@@ -535,9 +691,23 @@ function fill(
         }
         const light = irradiance(nx, ny, nz);
         const pixel = offset * 3;
-        rgb[pixel] = (wa * c0.r + wb * c1.r + wc * c2.r) * light.r * INV_PI;
-        rgb[pixel + 1] = (wa * c0.g + wb * c1.g + wc * c2.g) * light.g * INV_PI;
-        rgb[pixel + 2] = (wa * c0.b + wb * c1.b + wc * c2.b) * light.b * INV_PI;
+        let albedoR = wa * c0.r + wb * c1.r + wc * c2.r;
+        let albedoG = wa * c0.g + wb * c1.g + wc * c2.g;
+        let albedoB = wa * c0.b + wb * c1.b + wc * c2.b;
+        if (triangle.map !== undefined) {
+          sampleMap(
+            triangle.map,
+            wa * c0.u + wb * c1.u + wc * c2.u,
+            wa * c0.v + wb * c1.v + wc * c2.v,
+            texel,
+          );
+          albedoR *= texel[0];
+          albedoG *= texel[1];
+          albedoB *= texel[2];
+        }
+        rgb[pixel] = albedoR * light.r * INV_PI;
+        rgb[pixel + 1] = albedoG * light.g * INV_PI;
+        rgb[pixel + 2] = albedoB * light.b * INV_PI;
       }
     }
   }
@@ -553,7 +723,8 @@ function fill(
  */
 export function shade(aircraft: Aircraft, view: ShadeView, options: ShadeOptions = {}): ShadedImage {
   const model = buildAirframe(aircraft);
-  const { triangles, parts } = collectTriangles(model, airframeParts());
+  const parts = airframeParts();
+  const { triangles, parts: drawnParts } = collectTriangles(model, parts.names, parts.silhouette);
 
   let placement: Placement;
   let mask: Mask | undefined;
@@ -586,13 +757,49 @@ export function shade(aircraft: Aircraft, view: ShadeView, options: ShadeOptions
     view,
     width,
     height,
+    noseX: model.dimensions.noseX,
     rgb,
     depth,
     coverage,
     ...(mask === undefined ? {} : { mask: maskFrom({ ...mask, data: coverage }) }),
-    parts,
+    parts: drawnParts,
     triangles: triangles.length,
   };
+}
+
+/**
+ * The linear colour one model point renders as, in a drawing-frame view.
+ *
+ * The orthographic views are the silhouette's own raster, so a model `x` (metres aft of the spinner
+ * is `noseX - x`) and a vertical coordinate (`y` on the side view, `z` on the plan view) name exactly
+ * one pixel. This is how the livery assertion in `tests/presentation.test.ts` samples a marking "on
+ * the model" instead of at a hand-picked pixel: the station is the scheme's, and the pixel follows.
+ *
+ * `null` when the point is off the image, uncovered, or in the pilot view, which has no world frame.
+ */
+export function shadedPixel(
+  image: ShadedImage,
+  modelX: number,
+  modelVertical: number,
+): { readonly r: number; readonly g: number; readonly b: number; readonly luminance: number } | null {
+  const mask = image.mask;
+  if (mask === undefined) {
+    return null;
+  }
+  const column = Math.floor((image.noseX - modelX - mask.minX) * mask.pxPerMetre);
+  const row = Math.floor((mask.maxY - modelVertical) * mask.pxPerMetre);
+  if (column < 0 || row < 0 || column >= image.width || row >= image.height) {
+    return null;
+  }
+  const offset = row * image.width + column;
+  if (image.coverage[offset] !== 1) {
+    return null;
+  }
+  const pixel = offset * 3;
+  const r = image.rgb[pixel] as number;
+  const g = image.rgb[pixel + 1] as number;
+  const b = image.rgb[pixel + 2] as number;
+  return { r, g, b, luminance: 0.2126 * r + 0.7152 * g + 0.0722 * b };
 }
 
 /** Linear light to one 8-bit sRGB channel, by the standard transfer function. */
@@ -605,9 +812,11 @@ function encodeChannel(linear: number): number {
 /**
  * The image as a PNG, for a human to look at.
  *
- * Inspection only, never a committed artefact: the golden is a hash, and a binary image in a
- * text-only repository would be a second source of truth nobody can diff. The pixels are encoded to
- * sRGB because that is what a viewer expects; the buffer the golden hashes stays linear.
+ * Inspection only, never a committed artefact: the golden is a hash, and a binary image beside it
+ * would be a second source of truth nobody can diff. (The versioned livery PNGs are assets, not
+ * evidence: their bytes are asserted against a fresh generation, not against a picture a human
+ * approved.) The pixels are encoded to sRGB because that is what a viewer expects; the buffer the
+ * golden hashes stays linear.
  */
 export function shadedPng(image: ShadedImage): Buffer {
   const canvas = createCanvas(image.width, image.height, GREY);

@@ -26,18 +26,19 @@
  * out of 11 637 and 13 659 pairs, and `crease` is most of the rest — which is the shape of a model
  * whose edges are either smooth or corners.
  *
- * **One of them was not what the task document expected.** `L6` recorded that "the airframe carries
- * no `uv` attribute, only `color`". Measured, nine mounted parts *do* carry one, because three's own
- * primitives bring it: the fin and rudder plates (`ExtrudeGeometry`), the navigation-light lenses
- * (`SphereGeometry`), the tyres (`LatheGeometry`) and the propeller disc (`CircleGeometry`). What the
- * airframe does not have is an **authored** layout: no material carries a `map`, and those nine parts
- * are a tenth of the model's surface. The pin therefore reads `has: true`, `areaCoverage: 0.097` /
- * `0.101` and `texelDensity: null`, which is the honest state T4 changes.
+ * **T4 changed what the picture is a picture of.** `L6` recorded that "the airframe carries no `uv`
+ * attribute, only `color`"; `L7` measured a tenth of the surface carrying three's own primitive
+ * layouts and no material with a `map`. Since T4 every mounted geometry has an authored `uv` from a
+ * declared projection per part family, `areaCoverage` is 1, and the livery atlas gives a texel
+ * density — so the old tenth is history, not the pin. The goldens below are the **livery** now: the
+ * registration, the cheat line and the checker block are sampled at the stations their scheme
+ * declares, and a marking that smeared into the paint would fail the contrast assertion before any
+ * hash did.
  *
- * The golden is a **hash plus sampled statistics**, never a committed PNG: a binary image in a
- * text-only repository is a second source of truth nobody can diff. `PRESENTATION_SHADE_OUT=<dir>`
- * (a directory under the system temp dir) writes the PNGs for a human to look at; the suite never
- * needs it.
+ * The golden is a **hash plus sampled statistics**, never a committed PNG: a binary image beside the
+ * hash would be a second source of truth nobody can diff (the versioned livery PNGs are assets, not
+ * evidence). `PRESENTATION_SHADE_OUT=<dir>` (a directory under the system temp dir) writes the PNGs
+ * for a human to look at; the suite never needs it.
  */
 
 import { Buffer } from 'node:buffer';
@@ -54,8 +55,17 @@ import {
   surfaceStats,
   uvStats,
 } from '../tools/fit/quality';
-import { AIRFRAME_CREASE_ANGLE_DEG } from '../src/render/geometry';
-import { SHADE_VIEWS, shade, type ShadedImage, type ShadeView } from '../tools/fit/shade';
+import {
+  AIRFRAME_LIVERY_SCHEMES,
+  AIRFRAME_CREASE_ANGLE_DEG,
+  CHECKER_SPAN_TO_TIP_CHORD,
+  HULL_UV_REGION,
+  LIVERY_CONTRAST_RATIO,
+  LIVERY_TEXTURE_SIZE_PX,
+  registrationUvRect,
+} from '../src/render/geometry';
+import { buildAirframe } from '../src/render/airframe';
+import { SHADE_VIEWS, shade, shadedPixel, type ShadedImage, type ShadeView } from '../tools/fit/shade';
 import { buildSilhouettes } from '../tools/fit/silhouette';
 
 /** One golden, as the picture it hashes and the two sampled statistics that say what it looks like. */
@@ -99,10 +109,11 @@ interface PinnedAircraft {
     readonly areaM2: number;
     readonly trianglesPerM2: number;
   };
-  /** The UV state: a primitive layout on nine parts, no authored one anywhere. */
+  /** The UV state: every mounted surface, and the livery atlas' texel density. */
   readonly uv: {
     readonly areaCoverage: number;
     readonly partsWithUv: number;
+    readonly texelsPerMetre: number;
   };
   readonly golden: Readonly<Record<ShadeView, PinnedGolden>>;
 }
@@ -129,28 +140,28 @@ const PINNED: readonly PinnedAircraft[] = [
     },
     // 7 990 -> 8 198 triangles: the trailing-edge lands, the chamfered tips and the cowl lip.
     surface: { triangles: 8198, areaM2: 1.3608351586266234, trianglesPerM2: 6024.241766558672 },
-    uv: { areaCoverage: 0.09599984292684001, partsWithUv: 9 },
+    uv: { areaCoverage: 1, partsWithUv: 30, texelsPerMetre: 4690.249429153377 },
     golden: {
       side: {
-        sha256: 'c63bcf7d8de4d49d24b8b13e888581c2fc391315a20457b0d3867d19b15368cc',
+        sha256: '46b373416f8d0acef1c1890e34afc55a58a3429b53c5c30b18f24a5c082d8a83',
         width: 950,
         height: 285,
         coverageFraction: 0.4496509695290859,
-        meanLuminance: 0.14706234604013804,
+        meanLuminance: 0.13907660606084904,
       },
       plan: {
-        sha256: '79be292c69688e27d3ac046c289e17693031a40d09d9ff47738a9eb1ba8d36ad',
+        sha256: 'cce280f9c838261fcc9d6d9c93b43e16e225b1a48031fe50c5b28e6772053a5a',
         width: 950,
         height: 1223,
         coverageFraction: 0.29366355381503634,
-        meanLuminance: 0.09380096399748784,
+        meanLuminance: 0.10610853330313355,
       },
       pilot: {
-        sha256: 'be4d2584cace8d4ed4fb0c76227d632b1b0e14e941d49c047f6a7e91f5b0769e',
+        sha256: 'f3276b6e5f7838b81b18064f84f334b4bdad3d46af714d8ef0d8fed31655cfca',
         width: 640,
         height: 480,
         coverageFraction: 0.00007161458333333333,
-        meanLuminance: 0.06748429584652185,
+        meanLuminance: 0.06511413151054346,
       },
     },
   },
@@ -176,28 +187,28 @@ const PINNED: readonly PinnedAircraft[] = [
     },
     // 9 318 -> 9 594 triangles.
     surface: { triangles: 9594, areaM2: 2.3249726665722594, trianglesPerM2: 4126.500125330322 },
-    uv: { areaCoverage: 0.10059886968255705, partsWithUv: 9 },
+    uv: { areaCoverage: 1, partsWithUv: 32, texelsPerMetre: 3792.675429008921 },
     golden: {
       side: {
-        sha256: '730d370f3fa0c90f5250a094fd6059c7a25974153d4827fce81f58707b935264',
+        sha256: 'e2b2526d0914cfd7321a3af8e1917f8faec35890af3ab345409c563c7d4d0009',
         width: 1139,
         height: 333,
         coverageFraction: 0.48437462923854496,
-        meanLuminance: 0.22372609165561907,
+        meanLuminance: 0.21145099053364444,
       },
       plan: {
-        sha256: 'c2217b733bb41ad20d6d9f360d3483fd508f6435e1382a7e44bc2a8817388d7c',
+        sha256: '15df31c500e27baa3b14c552e614f4d6366df9242f139ede3020ac8421f42d95',
         width: 1139,
         height: 1703,
         coverageFraction: 0.27847876777901104,
-        meanLuminance: 0.411932315712254,
+        meanLuminance: 0.38691902704222836,
       },
       pilot: {
-        sha256: '868e351800924bb8a3ac394e150af9b0409dc42565bdf26632de3a9c2b415d07',
+        sha256: '5606c78ec786a7fc527dffbce75e9ecaf776f9d5d9749164ac8689b2ed148d46',
         width: 640,
         height: 480,
         coverageFraction: 0.00001953125,
-        meanLuminance: 0.21769095515975886,
+        meanLuminance: 0.1838298352837097,
       },
     },
   },
@@ -283,22 +294,174 @@ describe('the presentation instrument, pinned on both aircraft', () => {
     }
   });
 
-  it('reports the uv state honestly: a primitive layout, no authored one', () => {
+  it('lays a uv out on every mounted surface, at a density the atlas carries', () => {
     for (const one of PINNED) {
       const uv = uvStats(one.aircraft);
-      // Measured, not assumed — see the file's docblock. `has` is about the attribute existing, and
-      // on nine parts it does; what is absent is a layout anyone authored.
+      // `L7` pinned a tenth: nine of three's own primitives brought a layout and the rest carried
+      // none. Since `T4` every mounted geometry is projected, so coverage is the whole surface and the
+      // "without" list is empty rather than a list of the parts that matter.
       expect(uv.has).toBe(true);
       expect(uv.partsWithUv.length).toBe(one.uv.partsWithUv);
-      expect(uv.areaCoverage).toBeCloseTo(one.uv.areaCoverage, 8);
-      // The parts whose UVs matter — the skin, the wing, the tailplane — carry none.
-      expect(uv.partsWithoutUv).toContain('fuselage');
-      expect(uv.partsWithoutUv).toContain('wing');
-      expect(uv.partsWithoutUv).toContain('canopy');
-      expect(uv.partsWithUv).toContain('fin');
-      // No texture size exists to divide by, so no texel density is invented.
-      expect(uv.texelDensity).toBeNull();
-      expect(uv.note).toContain('no texture size');
+      expect(uv.partsWithoutUv).toEqual([]);
+      expect(uv.areaCoverage).toBeCloseTo(one.uv.areaCoverage, 12);
+      expect(uv.areaCoverage).toBe(1);
+      for (const part of ['fuselage', 'wing', 'tailplane', 'fin', 'canopy', 'cabin'] as const) {
+        expect(uv.partsWithUv).toContain(part);
+      }
+      // The layout is measured against the atlas' own size, not a round number invented here.
+      expect(uv.texelDensity).not.toBeNull();
+      expect(uv.texelDensity?.textureWidthPx).toBe(LIVERY_TEXTURE_SIZE_PX);
+      expect(uv.texelDensity?.textureHeightPx).toBe(LIVERY_TEXTURE_SIZE_PX);
+      expect(uv.texelDensity?.texelsPerMetre).toBeCloseTo(one.uv.texelsPerMetre, 6);
+      // `L9` left T4 the bar: below ~1 texel/mm the 2 mm chamfers read as one texel. Every family the
+      // paint actually samples clears it, and the hull — which carries the lettering — clears 1/mm
+      // with room to spare.
+      expect(uv.texelDensity?.texelsPerMetre).toBeGreaterThan(3000);
+      expect(uv.texelDensity?.perPart.fuselage).toBeGreaterThan(2000);
+      expect(uv.texelDensity?.perPart.wing).toBeGreaterThan(1500);
+      expect(uv.note).toContain('every mounted geometry carries a uv attribute');
+    }
+  });
+
+  it('paints the registration where the scheme says, at the declared contrast', () => {
+    for (const one of PINNED) {
+      const model = buildAirframe(one.aircraft);
+      const dimensions = model.dimensions;
+      const scheme = AIRFRAME_LIVERY_SCHEMES[dimensions.profile.textureStem];
+      const rect = registrationUvRect(scheme);
+      // The scheme's atlas rectangle is the only statement of where the paint is: its axial edges
+      // become two model stations, and the circumferential station becomes the row the strokes sit
+      // on. Nothing in this test guesses a pixel.
+      const axialFrom =
+        (rect.u0 - HULL_UV_REGION.u0) / (HULL_UV_REGION.u1 - HULL_UV_REGION.u0);
+      const axialTo = (rect.u1 - HULL_UV_REGION.u0) / (HULL_UV_REGION.u1 - HULL_UV_REGION.u0);
+      const xA = dimensions.noseX - axialFrom * dimensions.length;
+      const xB = dimensions.noseX - axialTo * dimensions.length;
+      const xMin = Math.min(xA, xB);
+      const xMax = Math.max(xA, xB);
+
+      // The row: the starboard hull vertex whose `v` is nearest the scheme's circumferential station,
+      // found through the same `uv` the atlas is sampled with.
+      const geometry = model.parts.fuselage.geometry;
+      const position = geometry.getAttribute('position');
+      const uv = geometry.getAttribute('uv');
+      let closest = Infinity;
+      let rowCentre = 0;
+      for (let index = 0; index < position.count; index += 1) {
+        if (position.getZ(index) <= 0) {
+          continue;
+        }
+        const x = position.getX(index);
+        if (x < xMin - 0.04 || x > xMax + 0.04) {
+          continue;
+        }
+        const distance = Math.abs(uv.getY(index) - scheme.registrationCircumferential);
+        if (distance < closest) {
+          closest = distance;
+          rowCentre = position.getY(index);
+        }
+      }
+      expect(closest).toBeLessThan(0.02);
+
+      const image = shade(one.aircraft, 'side');
+      const luminances: number[] = [];
+      for (let column = 0; column <= 80; column += 1) {
+        const x = xMin + ((xMax - xMin) * column) / 80;
+        for (let row = 0; row <= 30; row += 1) {
+          const y = rowCentre - 0.02 + (0.03 * row) / 30;
+          const pixel = shadedPixel(image, x, y);
+          if (pixel !== null) {
+            luminances.push(pixel.luminance);
+          }
+        }
+      }
+      expect(luminances.length).toBeGreaterThan(500);
+      const darkest = Math.min(...luminances);
+      const brightest = Math.max(...luminances);
+      // The strokes are there and they are a marking, not a wash: a hard luminance step against the
+      // white paint, and a mixed block rather than a solid rectangle either way.
+      expect(brightest / darkest).toBeGreaterThanOrEqual(LIVERY_CONTRAST_RATIO);
+      const darkFraction =
+        luminances.filter((value) => value < brightest * 0.5).length / luminances.length;
+      expect(darkFraction).toBeGreaterThan(0.05);
+      expect(darkFraction).toBeLessThan(0.6);
+    }
+  });
+
+  it('paints the accent band at its declared station, above the contrast floor', () => {
+    for (const one of PINNED) {
+      const model = buildAirframe(one.aircraft);
+      const dimensions = model.dimensions;
+      const scheme = AIRFRAME_LIVERY_SCHEMES[dimensions.profile.textureStem];
+      // The station is the scheme's: 0.84 L on the Ranger's tail cone, 0.68 L just aft of the Cub's
+      // cabin — both places where the cheat line is full height and the paint above it is the body.
+      const x = dimensions.noseX - scheme.accentBandAxial * dimensions.length;
+      const stripe = model.parts.fuselageStripe.geometry;
+      const position = stripe.getAttribute('position');
+      let low = Infinity;
+      let high = -Infinity;
+      for (let index = 0; index < position.count; index += 1) {
+        if (Math.abs(position.getX(index) - x) > 0.02) {
+          continue;
+        }
+        low = Math.min(low, position.getY(index));
+        high = Math.max(high, position.getY(index));
+      }
+      expect(low).toBeLessThan(high);
+      const image = shade(one.aircraft, 'side');
+      const band = shadedPixel(image, x, (low + high) / 2);
+      const body = shadedPixel(image, x, high + 0.02);
+      expect(band, `the band is covered at x=${x}`).not.toBeNull();
+      expect(body, `the body above the band is covered at x=${x}`).not.toBeNull();
+      expect((body as { luminance: number }).luminance / (band as { luminance: number }).luminance).toBeGreaterThanOrEqual(
+        LIVERY_CONTRAST_RATIO,
+      );
+    }
+  });
+
+  it('paints the wingtip checkers where the scheme says, at the declared contrast', () => {
+    for (const one of PINNED) {
+      const model = buildAirframe(one.aircraft);
+      const scheme = AIRFRAME_LIVERY_SCHEMES[model.dimensions.profile.textureStem];
+      const checkers = model.parts.wingTipCheckers.geometry;
+      if (!scheme.checkers) {
+        // The Cub is single-colour: its named part exists (every model has the same parts) and holds
+        // no geometry, so there is nothing to sample and the scheme says so.
+        expect(checkers.getAttribute('position').count).toBe(0);
+        continue;
+      }
+      checkers.computeBoundingBox();
+      const box = checkers.boundingBox;
+      if (box === null) {
+        throw new Error('the Ranger must draw a checker block');
+      }
+      const semi = model.dimensions.wing.span / 2;
+      const blockSpan = CHECKER_SPAN_TO_TIP_CHORD * model.dimensions.wing.tipChord;
+      // The starboard tip only: the block is mirrored on both tips, and sampling one of them is the
+      // scheme's own assertion that the checkers are on the wingtip.
+      expect(box.max.z).toBeCloseTo(semi, 6);
+      const innerZ = semi - blockSpan;
+      const image = shade(one.aircraft, 'plan');
+      const luminances: number[] = [];
+      for (let column = 0; column <= 60; column += 1) {
+        const x = box.min.x + ((box.max.x - box.min.x) * column) / 60;
+        for (let row = 0; row <= 20; row += 1) {
+          const z = innerZ + ((semi - innerZ) * row) / 20;
+          const pixel = shadedPixel(image, x, z);
+          if (pixel !== null) {
+            luminances.push(pixel.luminance);
+          }
+        }
+      }
+      expect(luminances.length).toBeGreaterThan(200);
+      const darkest = Math.min(...luminances);
+      const brightest = Math.max(...luminances);
+      expect(brightest / darkest).toBeGreaterThanOrEqual(LIVERY_CONTRAST_RATIO);
+      // Both colours are present and neither swamps the other: a checker is two cells, not a slab.
+      const darkFraction =
+        luminances.filter((value) => value < brightest * 0.5).length / luminances.length;
+      expect(darkFraction).toBeGreaterThan(0.05);
+      expect(darkFraction).toBeLessThan(0.95);
     }
   });
 
@@ -323,6 +486,13 @@ describe('the presentation instrument, pinned on both aircraft', () => {
   it('draws exactly the coverage the silhouette instrument measures', () => {
     for (const one of PINNED) {
       const silhouettes = buildSilhouettes(one.aircraft);
+      // The painted checker block is submitted to the rasteriser but is not a silhouette part: it lies
+      // inside the wing's own outline, so it can add paint and not coverage. The triangle count is the
+      // silhouette's plus that block's, and the IoU below proves the extra triangles added no pixel.
+      const model = buildAirframe(one.aircraft);
+      const detailTriangles = Math.floor(
+        model.parts.wingTipCheckers.geometry.getAttribute('position').count / 3,
+      );
       for (const view of ['side', 'plan'] as const) {
         const image = shade(one.aircraft, view);
         const reference = silhouettes[view].airframe;
@@ -340,7 +510,7 @@ describe('the presentation instrument, pinned on both aircraft', () => {
         // The rasteriser walks the same parts with the same world matrices: every pixel it fills is
         // a pixel the silhouette fills, and no pixel is left behind.
         expect(maskIou(mask, reference)).toBe(1);
-        expect(image.triangles).toBe(silhouettes.triangleCount);
+        expect(image.triangles).toBe(silhouettes.triangleCount + detailTriangles);
       }
     }
   });

@@ -17,7 +17,7 @@
  * for it: the part exists, it is where the axes say, and it comes from the data.
  */
 
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 
 import { Box3, Color, Vector3, type Mesh, type MeshStandardMaterial } from 'three';
 import { describe, expect, it } from 'vitest';
@@ -44,6 +44,9 @@ import {
 import { restHeight, restingPitchRad, steerAngle } from '../../src/core/ground';
 import { initialState } from '../../src/core/simulation';
 import { buildAirframe, type AirframePartName } from '../../src/render/airframe';
+import { AIRFRAME_TEXTURE_FILES, airframeTextureRasters } from '../../src/render/airframe';
+import { artFiles } from '../../tools/art/generate';
+import { uvFamilyForPart } from '../../src/render/geometry';
 import { aircraftById } from '../../src/data/aircraft/registry';
 import {
   airframeDimensions,
@@ -267,8 +270,21 @@ describe('the airframe reads as the owner\'s Ranger, part by part', () => {
     expect(struts.min.z).toBeLessThan(-0.2);
   });
 
-  it('uses no image anywhere: flat colours and vertex-free geometry only', () => {
+  it('paints the airframe from its generated image assets, and nowhere else', () => {
+    const painted = new Set([
+      'fuselage',
+      'cabin',
+      'wing',
+      'tailplane',
+      'fin',
+      'trim',
+      'aileronLeft',
+      'aileronRight',
+      'elevator',
+      'rudder',
+    ]);
     let materials = 0;
+    let paintedParts = 0;
     model.group.traverse((object) => {
       const mesh = object as Mesh;
       if (mesh.material === undefined) {
@@ -277,23 +293,120 @@ describe('the airframe reads as the owner\'s Ranger, part by part', () => {
       for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
         const standard = material as MeshStandardMaterial;
         materials += 1;
-        expect(standard.map).toBeNull();
+        // The airframe's exemption is for the livery atlas and the two material maps beside it; a
+        // normal map, an environment map or an alpha map would be a second, unmeasured source.
         expect(standard.alphaMap).toBeNull();
         expect(standard.normalMap).toBeNull();
-        expect(standard.roughnessMap).toBeNull();
         expect(standard.envMap).toBeNull();
+        if (painted.has(mesh.name)) {
+          paintedParts += 1;
+          expect(standard.map, `${mesh.name} map`).not.toBeNull();
+          expect(standard.roughnessMap, `${mesh.name} roughnessMap`).not.toBeNull();
+          expect(standard.bumpMap, `${mesh.name} bumpMap`).not.toBeNull();
+          expect(standard.roughness).toBeGreaterThan(0.5);
+          const image = standard.map?.image as { data?: Uint8Array } | undefined;
+          expect(image?.data, `${mesh.name} map pixels`).toBeDefined();
+        } else {
+          // The propeller disc, the nav lights, the tyres, the hubs, the hardware and the checker
+          // block keep their flat colours: T4 did not turn every surface into a texture.
+          expect(standard.map, `${mesh.name} map`).toBeNull();
+        }
       }
     });
     expect(materials).toBeGreaterThan(8);
+    expect(paintedParts).toBeGreaterThan(5);
 
-    // And no source file of this feature loads a texture at all: the repository
-    // stays text-only, so a `data:` URL or a CDN image would be a defect.
+    // The boundary, in source: the airframe may load a file, what it must never do is make an image
+    // at runtime or fetch one from outside the repository. `\.load(` is not itself forbidden here —
+    // it is the airframe's own `TextureLoader` — only the data URL, element, canvas and CDN forms.
+    const airframeSource = readFileSync(
+      new URL('../../src/render/airframe.ts', import.meta.url),
+      'utf8',
+    );
+    expect(airframeSource).toMatch(/TextureLoader/);
+    expect(airframeSource).toMatch(/\.\.\/assets\/airframe\//);
     for (const file of ['airframe.ts', 'geometry.ts', 'viewer.ts'] as const) {
       const source = readFileSync(new URL(`../../src/render/${file}`, import.meta.url), 'utf8');
-      expect(source, file).not.toMatch(/TextureLoader|CanvasTexture|data:image|\.load\(/);
-      expect(source, file).not.toMatch(/https?:\/\//);
+      expect(source, file).not.toMatch(/data:image|CanvasTexture|toDataURL|https?:\/\//);
     }
   });
+
+  it('gives every mounted surface a uv from its declared projection', () => {
+    let meshes = 0;
+    model.group.traverse((object) => {
+      const mesh = object as Mesh;
+      if (mesh.geometry === undefined) {
+        return;
+      }
+      meshes += 1;
+      expect(mesh.geometry.getAttribute('uv'), `${mesh.name} uv`).toBeDefined();
+      // The family is declared for every part the builders name; `side` is the small hardware's own
+      // frame, not a fallback that swallowed an unnamed part.
+      expect(['hull', 'panel', 'plate', 'side', 'wheel', 'lens', 'front']).toContain(
+        uvFamilyForPart(mesh.name),
+      );
+    });
+    expect(meshes).toBeGreaterThan(20);
+  });
+
+  it('generates the same bytes every time, and the committed assets are those bytes', () => {
+    const first = artFiles();
+    const second = artFiles();
+    expect(first.length).toBe(6);
+    expect(second.map((file) => file.file)).toEqual(first.map((file) => file.file));
+    for (let index = 0; index < first.length; index += 1) {
+      const one = first[index] as (typeof first)[number];
+      const again = second[index] as (typeof first)[number];
+      // Same input, identical bytes: the generator has no clock, no `Math.random` and no third-party
+      // encoder, so a re-run is a byte comparison and not a diff.
+      expect(again.png.equals(one.png), `${one.file} is reproducible`).toBe(true);
+      const committed = readFileSync(
+        new URL(`../../src/assets/airframe/${one.file}`, import.meta.url),
+      );
+      expect(committed.equals(one.png), `${one.file} matches its committed bytes`).toBe(true);
+    }
+  }, 60_000);
+
+  it('paints a livery, a roughness map and a bump map for each airframe', () => {
+    for (const aircraft of [AIRCRAFT, PA18]) {
+      const profile = airframeDimensions(aircraft).profile;
+      const rasters = airframeTextureRasters(profile);
+      expect(rasters.map((raster) => raster.kind)).toEqual(['livery', 'roughness', 'bump']);
+      expect(rasters[0]?.width).toBe(2048);
+      expect(rasters[1]?.width).toBe(1024);
+      expect(rasters[2]?.width).toBe(1024);
+      for (const raster of rasters) {
+        expect(raster.data.length).toBe(raster.width * raster.height * 3);
+        // A painted map, not a flat fill: the grain, the seams and the lettering all land in it.
+        const values = new Set<number>();
+        for (let index = 0; index < raster.data.length; index += 997) {
+          values.add(raster.data[index] as number);
+        }
+        expect(values.size, `${profile.label} ${raster.kind} is painted`).toBeGreaterThan(4);
+      }
+    }
+  });
+
+  it('gives every asset a provenance sidecar and keeps the directory to images only', () => {
+    const directory = new URL('../../src/assets/airframe/', import.meta.url);
+    const files = artFiles();
+    const expected = files.flatMap((file) => [file.file, `${file.file}.provenance.md`]).sort();
+    expect(readdirSync(directory).sort()).toEqual(expected);
+    // Every image named in the table is one of the generated files and nothing else is in the
+    // directory: no mesh, no data URL, no external reference.
+    const generated = new Set(files.map((file) => file.file));
+    for (const file of Object.values(AIRFRAME_TEXTURE_FILES).flatMap((set) => Object.values(set))) {
+      expect(generated.has(file), `${file} is generated`).toBe(true);
+    }
+    for (const file of files) {
+      const sidecar = readFileSync(new URL(`${file.file}.provenance.md`, directory), 'utf8');
+      expect(sidecar).toContain('tools/art/generate.ts');
+      expect(sidecar).toMatch(/commit: [0-9a-f]{40}/);
+      expect(sidecar).toContain('third-party: **none**');
+      expect(sidecar).toContain('licence:');
+      expect(sidecar).toContain('reproducible: yes');
+    }
+  }, 30_000);
 });
 
 describe('the model sits on the airframe axes', () => {

@@ -338,3 +338,123 @@ every hash and luminance here will move when it does. And the pilot view at 30 m
 pixels on the Ranger and 6 on the Cub — 0.0071 % and 0.0020 % of the frame — because it draws only
 the parts the silhouette measures; S2's legibility condition stays unmeasurable until T5 draws the
 whole model (gear, propeller, wheels) and supersamples it.
+
+**L10** — T4 built: UVs everywhere, three generated images per aircraft, the paint schemes and the
+livery assertion, with `src/render/geometry.ts`, `src/render/airframe.ts`, `tools/art/`,
+`src/assets/airframe/`, `tools/fit/shade.ts`, `tools/fit/quality.ts` and the pins moved by
+measurement. `src/core/**`, `src/data/**`, `src/app/**` and the architecture guard are untouched.
+
+**The projection table.** Every mounted geometry gets a `uv` from one declared family, and the three
+families that carry paint share one 2 048-texel atlas whose horizontal axis is split between them —
+hull `u` 0..0.66, wing/tailplane `u` 0.66..0.86, fin/rudder `u` 0.86..1 — with the full vertical axis
+for the long dimension. Texels per metre are measured on the Ranger (0.947 m fuselage, 0.44 m
+perimeter, 0.187 m wing chord, 0.61 m half span):
+
+| family | the projection | seam | horizontal / vertical texels/m | stretch |
+| --- | --- | --- | --- | --- |
+| hull | cylindrical around the fuselage axis: `u` axial (nose 0, tailpost 1), `v` circumference (**0 crown, 0.25 starboard, 0.5 belly**) | top centreline, hidden by the wing root and roof rail; crossing triangles are unwrapped to `v > 1` and read through the texture's repeat | 1 427 / 4 650 | 3.3 : 1 |
+| panel | planar from above: `u` chord (leading edge 0, trailing 1), `v` `\|z\|` over the part's own half span, so both wings share one mirrored half | centreline `z = 0` | 2 204 / 3 357 | 1.5 : 1 |
+| plate | planar from the side: `u` chord, `v` root-to-tip | leading edge `u = 0` | 2 390 / 8 715 | 3.6 : 1 |
+| side / wheel / lens / front | the small un-mapped hardware: planar from the side, cylindrical about the axle, spherical about the lens, planar from the front for the propeller | each part's own box | measured, not painted | — |
+
+Every painted family clears the bar `L9` set — **1 texel/mm** — in both directions, so T3's 2 mm
+chamfers are at least two texels wide. A hull cap's centre stands on the axis where a circumference
+has no meaning, and takes the circular mean of its triangle's ring corners so the nose and tail
+continue the paint instead of spiralling it around a point. The families and the seams are declared
+beside `applyAirframeUv` in `geometry.ts`, not inferred in a builder.
+
+**The generator and its provenance rule.** `tools/art/generate.ts` paints through
+`airframeTextureRasters` in `src/render/airframe.ts` and encodes with the repository's own
+`tools/fit/png.ts` — `zlib`, no dependency, no decoder. Per airframe it writes `<stem>-livery.png`
+(the registration, panel lines, foam grain and edge wear), `<stem>-roughness.png` (foam matte and
+grainy, fabric slightly satin, seams and lettering glossier, wear shinier still) and `<stem>-bump.png`
+(the grain and the panel-line grooves), plus a `<file>.provenance.md` sidecar beside each. The sidecar
+names the generator, the commit the generation ran against (the parent of the commit that carries the
+file — a file cannot name its own commit), the PNG's sha256, **no third-party asset** (no photograph,
+drawing, scan, font file or third-party texture; the 5x7 glyphs are the table in `airframe.ts`) and
+S5's licence position (deferred while nothing is published, to be settled before a public release).
+Same input, identical bytes: two runs are compared byte for byte by
+`tests/render/airframe.test.ts`, and every committed PNG is compared with a fresh one. The directory
+contains only the six PNGs and their six sidecars; the architecture guard admits both (an image under
+`src/assets/airframe/`, and a text sidecar that is neither image, mesh nor external reference). Total:
+5 012 994 bytes (`ranger`: 816 377 + 313 365 + 281 154; `cub`: 2 240 385 + 655 196 + 706 517).
+
+**The schemes, chosen under the owner's delegation.** Ranger V2 keeps his red-over-white with the
+navy cheat line and the geometry checker block, and gains **N1220R** on both sides. PA-18 is yellow
+with the accent band now **blue** (`0x1d4f9c`, replacing the near-black it carried) and **N5188C**.
+The registration is the one marking a flat vertex colour cannot carry, so it is painted in the atlas;
+the checkers stay geometry, because their squares must not depend on the atlas' resolution. A glyph
+column is 4 texels by 20 (`letterWidthPx` / `letterHeightPx`): on the hull that is a 30 mm tall,
+2.8 mm-stroke registration, legible in the 1 000 px/m side view, and the scheme's own rectangle is
+what the painter and the assertion both read (`registrationUvRect`). The two-tone itself is still
+per-vertex colour: a wing's two skins share one planar `uv`, so a texture cannot tell them apart.
+
+**Materials.** `map`, `roughnessMap` and `bumpMap` on the fuselage, cabin, wing, tailplane, fin and
+the hinged trim (ailerons, elevator, flaps, rudder); the propeller disc keeps its transparency, the nav
+lights their emission, the tyres and hubs their metals, and every un-mapped part (canopy, frame,
+stripe, checkers, hardware, propeller) keeps its flat colour. Ranger surfaces are roughness 1.0 × a
+~0.93 map (foam, matte and grainy); Cub surfaces 0.8 × a ~0.80 map (fabric, slightly satin). Node gets
+a `DataTexture` from the same raster the PNG encodes, so the instrument can sample it without a
+decoder; a browser gets `TextureLoader` on the versioned file, with Vite's asset URL written as
+literals. `flipY = false` because the painter writes row 0 as `v = 0`; `wrapT` repeats for the hull's
+circumference.
+
+**The instrument sees it.** `tools/fit/shade.ts` now samples the material's `map` bilinearly through
+`uv`, decoding sRGB to linear, with the same repeat three's texture declares. A material without a
+`map` takes the pre-T4 path exactly — no uv read, no multiply — which is why the world and the
+propeller's un-mapped materials are unchanged. The checker block is submitted as a **painted detail**:
+it writes colour and depth but not coverage, so the silhouette mask is still the structural parts' and
+the map IoU stays 1; it is submitted because a marking only the browser could see would be a claim.
+The livery assertion in `tests/presentation.test.ts` samples the rendered side and plan views at the
+scheme's own stations and thresholds (`LIVERY_CONTRAST_RATIO = 2`, a stated 50 % luminance step):
+
+| assertion | Ranger | Cub |
+| --- | --- | --- |
+| registration, brightest / darkest in its rectangle | 101.99 : 1 | 219.50 : 1 |
+| registration ink share of the sampled block | 23.1 % | 33.4 % |
+| accent band, body / band at the declared station | 3.15 : 1 | 5.57 : 1 |
+| wingtip checkers, brightest / darkest | 116.51 : 1 | declared none |
+
+**The UV state, before and after.**
+
+| | Ranger, `L9` | Ranger, `L10` | Cub, `L9` | Cub, `L10` |
+| --- | --- | --- | --- | --- |
+| area coverage | 9.60 % | **100 %** | 10.06 % | **100 %** |
+| parts with a `uv` / without | 9 / 21 | **30 / 0** | 9 / 23 | **32 / 0** |
+| texel density | `null` | **4 690.2** | `null` | **3 792.7** |
+| fuselage / wing / tailplane / fin | — | 2 829.7 / 2 671.7 / 7 636.7 / 3 926.3 | — | 2 404.3 / 1 985.8 / 4 500.6 / 4 718.7 |
+
+The overall number is texels per metre pooled over all mounted geometry; the hull, which carries the
+lettering, is 2.4–2.8 texels/mm, and the lowest painted family (the Cub's wing) is 1.99 texels/mm.
+`uvStats` reports the per-part figures and divides by `LIVERY_TEXTURE_SIZE_PX`, so a layout that
+changed without its region changing moves the number.
+
+**The picture.** The goldens are re-taken, as `L9` said they would be: Ranger `side` `46b37341…`
+(mean luminance 0.1390766), `plan` `cce280f9…` (0.1061085), `pilot` `f3276b6e…` (0.0651141); Cub
+`side` `e2b2526d…` (0.2114510), `plan` `15df31c5…` (0.3869190), `pilot` `5606c78e…` (0.1838298).
+Coverage and image sizes did not move: the paint is colour, not pixels the model adds. The Ranger's
+side view is visibly a red-over-white aeroplane with `N1220R`, the navy cheat line and panel lines;
+the Cub's is yellow with its blue band and `N5188C`. The silhouette pins, the facet band, the triangle
+budget (8 198 / 9 594, unchanged), the World and demo behaviour, the sign-off report (17 passed) and
+the architecture guard all stay green — `npx vitest run`: 35 files, **676 passed, 3 skipped**;
+`npx tsc --noEmit` clean.
+
+**What T5 inherits.** (1) Every golden and luminance here was taken under the declared sun and ambient
+with no environment map and no tone mapping; T5's IBL and tone mapping will move all six hashes and
+mean luminances, and the livery assertion's ratios must be re-taken rather than assumed. (2) The
+texture set is 2 048² livery + 2 × 1 024² maps per aircraft: 25.2 MB decoded RGBA each before
+mipmaps, so S7's texture-memory budget has to count it. (3) `shade` samples only `map`; roughness and
+bump are material response the instrument does not yet measure, so T5 can change the surface's
+response without a failing number — unless it extends the instrument. (4) The pilot view still draws
+only the silhouette parts plus the checker block; at 30 m it still covers 22 px on the Ranger and 6 on
+the Cub, so S2's legibility condition still waits for the whole model and supersampling. (5) The
+checker block is geometry and the registration is texture; a later round that moves the checkers into
+the atlas would have to move the livery assertion with it.
+
+**RED, then GREEN, observed.** The new tests were run against the base commit in a `mktemp -d` copy
+(`git archive HEAD`): `tests/render/airframe.test.ts` failed to load (`Cannot find module
+'../../tools/art/generate'`), and `tests/presentation.test.ts` failed with `expected 9 to be 30` (the
+uv parts), `TypeError: Cannot read properties of undefined` on the three scheme assertions (no
+`AIRFRAME_LIVERY_SCHEMES`), `expected 2974 to be 3294` (the checker block was not submitted) and the
+old `side` golden hash. Green after the implementation: the focused files pass, and the full suite is
+676 passed / 3 skipped with `npx tsc --noEmit` clean and `npm run sign-off` 17 passed.

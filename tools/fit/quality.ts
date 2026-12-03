@@ -51,7 +51,7 @@ import type { BufferGeometry } from 'three';
 
 import type { Aircraft } from '../../src/core/aircraft';
 import { buildAirframe } from '../../src/render/airframe';
-import { AIRFRAME_CREASE_ANGLE_DEG } from '../../src/render/geometry';
+import { AIRFRAME_CREASE_ANGLE_DEG, LIVERY_TEXTURE_SIZE_PX } from '../../src/render/geometry';
 import { shade, shadedPng, type ShadeOptions, type ShadeView } from './shade';
 import type { Mask } from './silhouette';
 
@@ -141,9 +141,12 @@ export interface SurfaceReport {
 
 /** What a texel density needs to be a number: a layout to measure and a texture size to divide by. */
 export interface TexelDensity {
+  /** Texels per metre of surface, pooled over every mapped part: `sqrt(uvArea x W x H / areaM2)`. */
   readonly texelsPerMetre: number;
   readonly textureWidthPx: number;
   readonly textureHeightPx: number;
+  /** The same reading per part, so a test can ask whether the hull carries lettering at 1 texel/mm. */
+  readonly perPart: Readonly<Record<string, number>>;
 }
 
 export interface UvStats {
@@ -556,26 +559,48 @@ export function surfaceStats(aircraft: Aircraft): SurfaceReport {
   };
 }
 
+/** The area a geometry covers in UV space, in squared texture fractions. */
+function geometryUvArea(geometry: BufferGeometry): number {
+  const position = geometry.getAttribute('position');
+  const uv = geometry.getAttribute('uv');
+  if (position === undefined || uv === undefined) {
+    return 0;
+  }
+  const index = geometry.getIndex();
+  const vertices = vertexCount(geometry);
+  const vertexAt = (vertex: number): number => (index === null ? vertex : index.getX(vertex));
+  let area = 0;
+  for (let vertex = 0; vertex + 2 < vertices; vertex += 3) {
+    const a = vertexAt(vertex);
+    const b = vertexAt(vertex + 1);
+    const c = vertexAt(vertex + 2);
+    const ux = uv.getX(b) - uv.getX(a);
+    const uy = uv.getY(b) - uv.getY(a);
+    const vx = uv.getX(c) - uv.getX(a);
+    const vy = uv.getY(c) - uv.getY(a);
+    area += 0.5 * Math.abs(ux * vy - uy * vx);
+  }
+  return area;
+}
+
 /**
- * The UV state of both aircraft today: a primitive layout on nine parts, no authored one anywhere.
+ * The UV state of both aircraft.
  *
- * The task document's `L6` recorded that "the airframe carries no `uv` attribute, only `color`", and
- * that reading was taken from the tinting helper that only sets `color`. Measured over the assembled
- * model, it is not true of nine parts: three's own primitives bring a `uv` attribute with them — the
- * fin and rudder plates (`ExtrudeGeometry`), the navigation-light lenses (`SphereGeometry`), the tyres
- * (`LatheGeometry`) and the propeller disc (`CircleGeometry`). No material carries a `map`, so none
- * of those layouts is read or authored, and between them they cover a tenth of the model's surface.
- *
- * Both facts are reported instead of one being chosen: `has` is whether the attribute exists at all
- * (it does), `areaCoverage` is the share of the surface it covers (a tenth), and `texelDensity` is
- * `null` because there is no texture size to divide by. A metric that returned `false` here would be
- * reporting the state the document expected rather than the state the mesh is in.
+ * Since `T4` every mounted geometry carries an authored layout, so `areaCoverage` is 1 and the
+ * density is a real number: the livery atlas' size squared, times the layout's own area, over the
+ * surface that layout covers. The atlas is 2 048 texels a side (`LIVERY_TEXTURE_SIZE_PX`), and the
+ * projection is `geometry.ts`'s declared one per part family — cylindrical for the hull, planar from
+ * above for the wing and tailplane, planar from the side for the fin and rudder. The number is read
+ * from the **mesh**, not restated: a layout that changed without its region changing would move it.
  */
 export function uvStats(aircraft: Aircraft): UvStats {
   const withUv: string[] = [];
   const withoutUv: string[] = [];
+  const perPart: Record<string, number> = {};
   let coveredArea = 0;
   let totalArea = 0;
+  let uvArea = 0;
+  const texelsPerSquareMetre = LIVERY_TEXTURE_SIZE_PX * LIVERY_TEXTURE_SIZE_PX;
   for (const part of mountedParts(aircraft)) {
     const area = geometryArea(part.geometry);
     totalArea += area;
@@ -585,6 +610,10 @@ export function uvStats(aircraft: Aircraft): UvStats {
     }
     withUv.push(part.name);
     coveredArea += area;
+    const partUvArea = geometryUvArea(part.geometry);
+    uvArea += partUvArea;
+    perPart[part.name] =
+      area > 0 ? Math.sqrt((partUvArea * texelsPerSquareMetre) / area) : 0;
   }
   const has = withUv.length > 0;
   return {
@@ -592,12 +621,18 @@ export function uvStats(aircraft: Aircraft): UvStats {
     areaCoverage: totalArea > 0 ? coveredArea / totalArea : 0,
     partsWithUv: withUv,
     partsWithoutUv: withoutUv,
-    // A texel density is texels per metre on the model: it needs a layout and a texture size, and
-    // today the airframe has neither that is authored. `null` is the honest reading, not a zero.
-    texelDensity: null,
-    note: has
-      ? 'the listed parts carry three\'s own primitive uv layout; no material carries a map and no texture size has been assigned, so there is no texel density to report'
-      : 'no mounted geometry carries a uv attribute and no material carries a map, so there is no texture size to divide by',
+    texelDensity: has
+      ? {
+          texelsPerMetre:
+            totalArea > 0 ? Math.sqrt((uvArea * texelsPerSquareMetre) / totalArea) : 0,
+          textureWidthPx: LIVERY_TEXTURE_SIZE_PX,
+          textureHeightPx: LIVERY_TEXTURE_SIZE_PX,
+          perPart,
+        }
+      : null,
+    note:
+      'every mounted geometry carries a uv attribute declared per part family; the livery atlas is ' +
+      `${LIVERY_TEXTURE_SIZE_PX} x ${LIVERY_TEXTURE_SIZE_PX} texels, so the density is measured against it`,
   };
 }
 

@@ -31,8 +31,12 @@
  * dihedral, rounded tips and ailerons, a tailplane with an elevator, a rounded fin
  * with a dorsal fillet and a rudder, and the sprung steerable leg the layout puts at
  * the third station — a sprung nose leg on a tricycle, a short tail leg on a
- * taildragger. Shape and proportion carry that reading; the repository is text-only, so
- * there is no image anywhere and the livery is flat colour.
+ * taildragger. Shape and proportion carry that reading. Since `T4` the airframe also carries
+ * generated image assets — a livery, a roughness map and a bump map per aircraft, produced by
+ * `tools/art/generate.ts` and versioned under `src/assets/airframe/` — while the airfield stays
+ * code-generated; `docs/adr/0005-model-fidelity-and-appearance.md` is the narrowing, and
+ * `tests/render/architecture.test.ts` is its guard. The two-tone paint is still per-vertex colour,
+ * because a wing's two skins share one planar `uv` and a texture cannot tell them apart.
  *
  * **Two airframes, one set of builders, and one seam between them.** The registry
  * flies two models (S6 of `odd/tasks/pa18-super-cub.md`), and the second one is not
@@ -621,8 +625,9 @@ export interface LiveryPalette {
  * fuselage side; a dark canopy frame with a roof band; a black propeller with white
  * tips; a light spinner and light wheel hubs. `Tres cuartos - superior.jpg` shows
  * the wing's *upper* surface red and the underside white, which is what the vertex
- * tints carry. The "RANGER" lettering, the checkered markings and the fin's flag are
- * images, so they are absent by rule.
+ * tints carry. The checkered markings stay geometry (their squares must not depend on the
+ * atlas' resolution); the registration is painted into the generated livery atlas
+ * (`AIRFRAME_LIVERY_SCHEMES`), which is the one image `T4` lets the airframe carry.
  */
 export const LIVERY: LiveryPalette = {
   body: 0xb3261c,
@@ -654,7 +659,9 @@ export const LIVERY: LiveryPalette = {
 export const CUB_LIVERY: LiveryPalette = {
   body: 0xe8b21a,
   underside: 0xe8b21a,
-  accent: 0x1a1c1f,
+  // The Cub's accent band is the scheme's blue, not the near-black it was before `T4`: the owner's
+  // second airframe is yellow with a blue cheat line, and the accent is the only field that carries it.
+  accent: 0x1d4f9c,
   glass: 0x0b0f13,
   spinner: 0xdcdcd8,
   hub: 0xe8e8e4,
@@ -666,6 +673,156 @@ export const CUB_LIVERY: LiveryPalette = {
   hardwareMetal: 0x8c9298,
   hardwareLight: 0xdcdcd8,
 };
+
+/* -------------------------------------------------------------------------- */
+/* The generated livery atlas, its UV regions and the schemes painted into it   */
+/* -------------------------------------------------------------------------- */
+
+/** Which generated image set an airframe uses: the stem of its files under `src/assets/airframe/`. */
+export type AirframeTextureStem = 'ranger' | 'cub';
+
+/**
+ * The livery atlas: one square texture per airframe, packed into three UV regions.
+ *
+ * `T4` replaces the repository's "flat colours only" rule for the airframe with three generated
+ * images per aircraft — the colour livery, a roughness map and a bump map — and this is the single
+ * layout all three share, so a feature painted dark in the livery sits in the same texels as the
+ * groove it bumps and the satin it polishes.
+ *
+ * The regions are deliberately **not** equal thirds, because their surfaces are not: the hull is the
+ * largest skin and carries the only lettering, the wing/tailplane family is the next, and the fin and
+ * rudder are small. What each region buys is stated beside the projection below, in texels per
+ * metre, and the aggregate is what `uvStats` reports.
+ *
+ * The vertical axis is a full 0..1 in every region: the hull wraps its circumference around it
+ * (so a seam triangle can be unwrapped to `v > 1` and read through the texture's repeat), and the
+ * planar families spend it on their long dimension. The horizontal axis splits into the regions.
+ */
+export const HULL_UV_REGION = { u0: 0, u1: 0.66, v0: 0, v1: 1 } as const;
+export const PANEL_UV_REGION = { u0: 0.66, u1: 0.86, v0: 0, v1: 1 } as const;
+export const PLATE_UV_REGION = { u0: 0.86, u1: 1, v0: 0, v1: 1 } as const;
+
+/**
+ * The livery atlas' resolution, texels a side.
+ *
+ * The number is the instrument's as much as the texture's: `uvStats` divides by it to report a texel
+ * density, and the livery assertion in `tests/presentation.test.ts` samples a marking at the density
+ * this size gives. `L9` left T4 the rule "below ~1 texel/mm the 2 mm chamfers read as one texel", so
+ * the size is chosen against the surface, not picked round: see the projection table below.
+ */
+export const LIVERY_TEXTURE_SIZE_PX = 2048;
+
+/** The roughness map's size: the material's response is low-frequency next to the paint. */
+export const ROUGHNESS_TEXTURE_SIZE_PX = 1024;
+
+/** The bump map's size: grain and groove are read at the same scale as the roughness. */
+export const BUMP_TEXTURE_SIZE_PX = 1024;
+
+/**
+ * The livery scheme: what is painted on one airframe, in the atlas' own coordinates.
+ *
+ * The owner delegated the liveries ("lo que te parezca mejor, solo dame modelos decentes"), so the
+ * schemes are declared here rather than inferred from a photograph: the Ranger keeps the red and
+ * white of his own airframe and gains a registration, the Cub is yellow with a blue cheat line and
+ * its own registration. The registration is fictional-looking on purpose — it is this simulator's
+ * own paint, not a reproduction of a real aircraft's paperwork — and the sidecar next to every PNG
+ * says so.
+ */
+export interface LiveryScheme {
+  readonly textureStem: AirframeTextureStem;
+  /** The registration painted on the starboard side, e.g. `N1220R`. */
+  readonly registration: string;
+  /** Axial fraction where the registration starts, nose 0 to tail 1. */
+  readonly registrationAxialFrom: number;
+  /** Circumferential fraction of the starboard side: 0 crown, 0.25 mid-side, 0.5 belly. */
+  readonly registrationCircumferential: number;
+  /** A glyph column's width in atlas texels, and its height in atlas texels. */
+  readonly letterWidthPx: number;
+  readonly letterHeightPx: number;
+  /**
+   * Axial fraction (nose 0, tail 1) of the accent band's *assertion station*: a place on the hull
+   * where the cheat line is a clean, unobstructed band and the paint above it is the body colour. The
+   * livery test samples the rendered side view there; it is declared beside the scheme so the station
+   * is part of the paint, not a number a test happened to like.
+   */
+  readonly accentBandAxial: number;
+  /** Whether the wings carry the geometry checker block (the Ranger's paint, not the Cub's). */
+  readonly checkers: boolean;
+}
+
+/**
+ * The two schemes, chosen and declared here so the painter and the assertion read one source.
+ *
+ * The sizes are set by the atlas' own density. The hull's axial axis is 0.66 of 2048 texels over
+ * 0.947 m on the Ranger: 1 427 texels/m, so a glyph column of 4 texels is 2.8 mm and the registration
+ * is 0.10 m long; its circumferential axis is 2 048 texels over the 0.44 m perimeter, so a 7-row
+ * glyph at 20 texels a row is 140 texels, 30 mm tall. A tall, narrow registration is what a 5x7
+ * font at 4x20 gives, and it is legible in the 1000 px/m side view at 30 mm by 2.8 mm strokes. The
+ * Cub's hull is longer and slightly slimmer, so the same 4x20 is 27 mm tall and 0.11 m long: both
+ * clear the 1 texel/mm bar, and neither is stretched into mush.
+ */
+export const AIRFRAME_LIVERY_SCHEMES: Readonly<Record<AirframeTextureStem, LiveryScheme>> = {
+  ranger: {
+    textureStem: 'ranger',
+    registration: 'N1220R',
+    registrationAxialFrom: 0.63,
+    registrationCircumferential: 0.32,
+    letterWidthPx: 4,
+    letterHeightPx: 20,
+    // 0.84 L is the tail cone, aft of the cabin and clear of the registration.
+    accentBandAxial: 0.84,
+    checkers: true,
+  },
+  cub: {
+    textureStem: 'cub',
+    registration: 'N5188C',
+    registrationAxialFrom: 0.64,
+    registrationCircumferential: 0.32,
+    letterWidthPx: 4,
+    letterHeightPx: 20,
+    // 0.68 L is just aft of the Cub's cabin, where its 13 mm cheat line is full height.
+    accentBandAxial: 0.68,
+    checkers: false,
+  },
+};
+
+/**
+ * The contrast a livery marking has to show against the paint beside it, as a luminance ratio.
+ *
+ * Two is a *stated* threshold rather than a measured one: it is the smallest ratio at which a mark
+ * reads as a mark in the software rasteriser's linear light (a 50 % darker patch), and both schemes
+ * clear it by a wide margin — the registration is near-black navy on white, and the dark checker on
+ * the light one. The assertion in `tests/presentation.test.ts` fails if a marking is smeared into the
+ * paint below this number, which is what "do not ship mush" means as a test.
+ */
+export const LIVERY_CONTRAST_RATIO = 2;
+
+/**
+ * The registration's rectangle in the livery atlas, texels and fractions.
+ *
+ * Exported so the painter (`airframe.ts`), the generator (`tools/art/generate.ts`) and the assertion
+ * in `tests/presentation.test.ts` cannot disagree about where the paint is: all three call this.
+ * `u` runs nose to tail across the hull region; `v` runs the circumference, so the text's top edge is
+ * half a glyph above the declared circumferential station and its bottom edge half below.
+ */
+export function registrationUvRect(scheme: LiveryScheme): {
+  readonly u0: number;
+  readonly u1: number;
+  readonly v0: number;
+  readonly v1: number;
+} {
+  const u0 =
+    HULL_UV_REGION.u0 +
+    (HULL_UV_REGION.u1 - HULL_UV_REGION.u0) * scheme.registrationAxialFrom;
+  const u1 = u0 + (scheme.registration.length * 6 * scheme.letterWidthPx) / LIVERY_TEXTURE_SIZE_PX;
+  const half = (7 * scheme.letterHeightPx) / (2 * LIVERY_TEXTURE_SIZE_PX);
+  return {
+    u0,
+    u1,
+    v0: scheme.registrationCircumferential - half,
+    v1: scheme.registrationCircumferential + half,
+  };
+}
 
 /**
  * Points a fuselage section's ring is sampled with: twenty-three, three on each flat run
@@ -1708,6 +1865,15 @@ export interface ShapeProfile {
   };
   readonly livery: LiveryPalette;
   /**
+   * The stem of this airframe's generated image assets: `ranger-livery.png` is
+   * `src/assets/airframe/${textureStem}-livery.png`.
+   *
+   * The files are generated by `tools/art/generate.ts`, not authored by hand, so the name is a
+   * declaration and not a path: one stem selects the livery scheme, the roughness map and the bump
+   * map together, and a third airframe is a third row instead of a search through string literals.
+   */
+  readonly textureStem: AirframeTextureStem;
+  /**
    * The navigation lights' lens radius, over the main wheel's radius.
    *
    * The Ranger's lamps are a share of its 0.028 m wheel. The Cub stands on 0.0794 m balloon
@@ -1775,6 +1941,7 @@ export const RANGER_PROFILE: ShapeProfile = {
   },
   nose: { spinnerLengthToPropRadius: SPINNER_LENGTH_TO_PROP_RADIUS, cowling: 'blunt' },
   livery: LIVERY,
+  textureStem: 'ranger',
   navLightRadiusToWheelRadius: NAV_LIGHT_RADIUS_TO_WHEEL_RADIUS,
   markings: { wingTipCheckers: true },
 };
@@ -2020,6 +2187,7 @@ export const CUB_PROFILE: ShapeProfile = {
   // A 4 mm lens on the 0.0794 m balloon tyre: the Ranger's 0.12 would give 9.5 mm and a
   // fairing 4 mm wider than the published span.
   navLightRadiusToWheelRadius: 0.0504,
+  textureStem: 'cub',
   markings: { wingTipCheckers: false },
 };
 
@@ -3362,6 +3530,312 @@ function finish(positions: readonly number[]): BufferGeometry {
   return finished;
 }
 
+/* -------------------------------------------------------------------------- */
+/* UV projections: one declared family per part, and one atlas for all of them */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * The projection a part's UVs are laid out with: one family, one formula, no per-part special cases.
+ *
+ * The choice is stated in the table below, in the words the docblock of `airframeTextureRasters` uses.
+ * A family is a **projection**, not a texture layout: the layout is the atlas' shared regions
+ * (`HULL_UV_REGION` and the two beside it), so the families differ only in how a point is turned into
+ * a pair of fractions.
+ */
+export type UvPartFamily = 'hull' | 'panel' | 'plate' | 'side' | 'wheel' | 'lens' | 'front';
+
+/** The parts the hull's cylindrical unwrap is declared for, spelled as `buildAirframe` names them. */
+const HULL_UV_PARTS: ReadonlySet<string> = new Set([
+  'fuselage',
+  'fuselageStripe',
+  'canopy',
+  'canopyFrame',
+  'cabin',
+]);
+
+/**
+ * Which projection a mounted part uses.
+ *
+ * The families, and why each is the one for its parts:
+ *
+ * - **`hull`** — cylindrical around the fuselage's own axis: `u` is the axial fraction from the
+ *   spinner (0) to the tailpost (1), and `v` is the circumferential fraction, **0 on the crown and
+ *   0.25 on the starboard side**, so the seam is the top centreline and it is hidden under the wing
+ *   and the roof rail. The hull's perimeter is 0.44 m on the Ranger over 2 048 rows, so the seam is
+ *   the only place the unwrap is discontinuous, and the triangles that cross it are unwrapped to
+ *   `v > 1` and read through the texture's repeat rather than smeared across the atlas.
+ * - **`panel`** — planar from above for the wing, tailplane and their hinged surfaces: `u` is the
+ *   chordwise fraction (leading edge 0, trailing edge 1) and `v` is `|z|` over the part's own half
+ *   span, so both wings share one half of the region mirrored about the **centreline seam at
+ *   z = 0**. `u` is the atlas' short axis and `v` its long one, which is the orientation that keeps
+ *   the two texel spacings within 1.5:1 instead of the 15:1 a span-on-`u` layout would give.
+ * - **`plate`** — planar from the side for the fin and rudder: `u` chordwise, `v` from the root to the
+ *   tip, which is the face the drawing gives and the face whose bevel `T3` cut.
+ * - **`side`** — planar from the side for the gear legs, struts, pitot, antenna, hinges and the panel
+ *   lines: small parts whose own bounding box is the only sensible frame, and whose materials carry
+ *   no map, so their layout is measured by `uvStats` and not sampled by a shader.
+ * - **`wheel`**, **`lens`**, **`front`** — cylindrical around an axle, spherical around a lens and
+ *   planar from the front for the propeller: the same rule for the same reason, and equally
+ *   un-mapped. They are here because "every airframe surface gets a `uv`" means every mesh, and a
+ *   metric that skipped the tyres would be reporting the state the document expected rather than the
+ *   state the mesh is in.
+ *
+ * The stretch each projection implies is in the docblock of `applyAirframeUv` below, beside the
+ * texels-per-metre it produces, because the number and the choice are the same argument.
+ */
+export function uvFamilyForPart(name: string): UvPartFamily {
+  if (HULL_UV_PARTS.has(name)) {
+    return 'hull';
+  }
+  if (
+    name === 'wing' ||
+    name === 'tailplane' ||
+    name === 'elevator' ||
+    name === 'wingTipCheckers' ||
+    name.startsWith('aileron') ||
+    name.startsWith('flap')
+  ) {
+    return 'panel';
+  }
+  if (name === 'fin' || name === 'rudder' || name === 'panelLines') {
+    return 'plate';
+  }
+  if (name.startsWith('wheel-') || name.startsWith('hub-')) {
+    return 'wheel';
+  }
+  if (name.startsWith('navLight')) {
+    return 'lens';
+  }
+  if (name.startsWith('propeller')) {
+    return 'front';
+  }
+  return 'side';
+}
+
+/** `x` clamped to the unit interval, with a non-finite input read as zero. */
+function unit(x: number): number {
+  if (!Number.isFinite(x)) {
+    return 0;
+  }
+  return x < 0 ? 0 : x > 1 ? 1 : x;
+}
+
+/** A fraction wrapped into `[0, 1)`: the seam of a cylindrical projection. */
+function wrapped(fraction: number): number {
+  const value = fraction - Math.floor(fraction);
+  return value < 0 ? value + 1 : value;
+}
+
+/** The circular mean of two circumferential fractions, across the seam if need be. */
+function circularMean(a: number, b: number): number {
+  let delta = b - a;
+  if (delta > 0.5) {
+    delta -= 1;
+  } else if (delta < -0.5) {
+    delta += 1;
+  }
+  return a + delta / 2;
+}
+
+/**
+ * Write a `uv` attribute from a part's declared projection, into the shared livery atlas.
+ *
+ * **The choice, and the stretch it implies.** Texels per metre are measured on the Ranger, whose
+ * fuselage is 0.947 m long with a 0.44 m perimeter and whose wing chord is 0.187 m over a 0.61 m
+ * half span:
+ *
+ * | family | atlas region | horizontal texels/m | vertical texels/m | stretch |
+ * | --- | --- | --- | --- | --- |
+ * | hull | `u` 0..0.66, `v` full height | 1 427 (axial) | 4 650 (circumferential) | 3.3 : 1 |
+ * | panel | `u` 0.66..0.86, `v` full height | 2 204 (chord) | 3 357 (span) | 1.5 : 1 |
+ * | plate | `u` 0.86..1, `v` full height | 2 390 (chord) | 8 715 (height) | 3.6 : 1 |
+ *
+ * Every family clears the bar `L9` set T4 — **1 texel/mm** — in both directions, so a 2 mm chamfer
+ * is at least two texels wide in the livery. The hull's 3.3:1 is the price of a cylindrical unwrap:
+ * the circumference is small and the length is long, and the alternative (equal texel spacing) would
+ * need an atlas two and a bit times wider to resolve the axial direction. The panel's 1.5:1 is
+ * deliberately the most balanced of the three, because the wing is what the owner photographs at 2 m.
+ *
+ * **The seams.** The hull's is the **top centreline**, so it falls under the wing root and the roof
+ * rail; the triangles that cross it are unwrapped to `v > 1` and the texture repeats there. The
+ * panel's is the **centreline at z = 0**, with both wings sharing one mirrored half. The plate's is
+ * the **leading edge** (u = 0), which is the edge a bevel already reads as a line. All three are
+ * declared stations, not accidents of a bounding box.
+ *
+ * A cap's centre stands on the axis, where a circumference has no meaning; those corners take the
+ * circular mean of the triangle's own ring corners, so the nose and tail caps continue the hull's
+ * paint instead of spiralling it around a point. Geometries that are already indexed (three's own
+ * primitives) get their layout per vertex, which is what an index can share; every hull and panel
+ * built here is de-indexed by `creaseNormals`, so a seam can be split per corner.
+ */
+export function applyAirframeUv(
+  name: string,
+  geometry: BufferGeometry,
+  dimensions: AirframeDimensions,
+): void {
+  const position = geometry.getAttribute('position');
+  if (position === undefined) {
+    geometry.setAttribute('uv', new Float32BufferAttribute([], 2));
+    return;
+  }
+  const count = position.count;
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  const minX = box === null ? 0 : box.min.x;
+  const maxX = box === null ? 0 : box.max.x;
+  const minY = box === null ? 0 : box.min.y;
+  const maxY = box === null ? 0 : box.max.y;
+  const minZ = box === null ? 0 : box.min.z;
+  const maxZ = box === null ? 0 : box.max.z;
+  const chordSpan = maxX - minX;
+  const heightSpan = maxY - minY;
+  const depthSpan = maxZ - minZ;
+  const halfSpanZ = Math.max(Math.abs(minZ), Math.abs(maxZ));
+  const centreX = (minX + maxX) / 2;
+  const centreY = (minY + maxY) / 2;
+  const centreZ = (minZ + maxZ) / 2;
+  const axisLength = dimensions.noseX - dimensions.tailX;
+  const family = uvFamilyForPart(name);
+
+  const lateral = new Float64Array(count);
+  const uValues = new Float64Array(count);
+  const vValues = new Float64Array(count);
+  for (let index = 0; index < count; index += 1) {
+    const x = position.getX(index);
+    const y = position.getY(index);
+    const z = position.getZ(index);
+    switch (family) {
+      case 'hull': {
+        lateral[index] = Math.hypot(y, z);
+        const axial = unit((dimensions.noseX - x) / axisLength);
+        // The region's u is the axial fraction; v is the circumference itself (full height), so a
+        // seam triangle can be unwrapped past 1 and read through the texture's repeat.
+        uValues[index] = HULL_UV_REGION.u0 + (HULL_UV_REGION.u1 - HULL_UV_REGION.u0) * axial;
+        vValues[index] =
+          (lateral[index] as number) < 1e-9
+            ? Number.NaN
+            : wrapped(Math.atan2(z, y) / (2 * Math.PI));
+        break;
+      }
+      case 'panel': {
+        const chord = unit(chordSpan > 0 ? (maxX - x) / chordSpan : 0);
+        const span = unit(halfSpanZ > 0 ? Math.abs(z) / halfSpanZ : 0);
+        uValues[index] =
+          PANEL_UV_REGION.u0 + (PANEL_UV_REGION.u1 - PANEL_UV_REGION.u0) * chord;
+        vValues[index] = span;
+        break;
+      }
+      case 'plate':
+      case 'side': {
+        const chord = unit(chordSpan > 0 ? (maxX - x) / chordSpan : 0);
+        const height = unit(heightSpan > 0 ? (y - minY) / heightSpan : 0);
+        uValues[index] =
+          PLATE_UV_REGION.u0 + (PLATE_UV_REGION.u1 - PLATE_UV_REGION.u0) * chord;
+        vValues[index] = height;
+        break;
+      }
+      case 'wheel': {
+        const around = wrapped(Math.atan2(y - centreY, x - centreX) / (2 * Math.PI) + 0.5);
+        const across = unit(depthSpan > 0 ? (z - minZ) / depthSpan : 0);
+        uValues[index] =
+          PLATE_UV_REGION.u0 + (PLATE_UV_REGION.u1 - PLATE_UV_REGION.u0) * around;
+        vValues[index] = across;
+        break;
+      }
+      case 'lens': {
+        const around = wrapped(Math.atan2(z - centreZ, x - centreX) / (2 * Math.PI) + 0.5);
+        const up = unit(heightSpan > 0 ? (y - minY) / heightSpan : 0);
+        uValues[index] =
+          PLATE_UV_REGION.u0 + (PLATE_UV_REGION.u1 - PLATE_UV_REGION.u0) * around;
+        vValues[index] = up;
+        break;
+      }
+      case 'front': {
+        const across = unit(depthSpan > 0 ? (z - minZ) / depthSpan : 0);
+        const up = unit(heightSpan > 0 ? (maxY - y) / heightSpan : 0);
+        uValues[index] =
+          PLATE_UV_REGION.u0 + (PLATE_UV_REGION.u1 - PLATE_UV_REGION.u0) * across;
+        vValues[index] = up;
+        break;
+      }
+    }
+  }
+
+  // The hull's seam: one triangle at a time, so the interpolation the rasteriser does runs across the
+  // wrap instead of backwards through the atlas. A cap's centre (on the axis, no circumference) takes
+  // the circular mean of the triangle's own ring corners.
+  if (family === 'hull') {
+    const index = geometry.getIndex();
+    const vertexAt = (slot: number): number => (index === null ? slot : index.getX(slot));
+    const slots = index === null ? count : index.count;
+    let maxLateral = 0;
+    for (const value of lateral) {
+      if (value > maxLateral) {
+        maxLateral = value;
+      }
+    }
+    const axisTolerance = Math.max(1e-9, maxLateral * 0.02);
+    for (let slot = 0; slot + 2 < slots; slot += 3) {
+      const corners = [vertexAt(slot), vertexAt(slot + 1), vertexAt(slot + 2)] as const;
+      const ring: number[] = [];
+      const caps: number[] = [];
+      for (const corner of corners) {
+        if ((lateral[corner] as number) < axisTolerance) {
+          caps.push(corner);
+        } else {
+          ring.push(corner);
+        }
+      }
+      if (caps.length > 0) {
+        const finite = ring
+          .map((corner) => vValues[corner] as number)
+          .filter((value) => Number.isFinite(value));
+        const mean =
+          finite.length === 2
+            ? circularMean(finite[0] as number, finite[1] as number)
+            : finite.length === 1
+              ? (finite[0] as number)
+              : finite.length === 0
+                ? 0
+                : finite.reduce((sum, value) => sum + value, 0) / finite.length;
+        for (const cap of caps) {
+          vValues[cap] = mean;
+        }
+      }
+      // Unwrap: a triangle that spans the seam is shifted to one side of it.
+      let lowest = Infinity;
+      let highest = -Infinity;
+      for (const corner of corners) {
+        const value = vValues[corner] as number;
+        if (!Number.isFinite(value)) {
+          continue;
+        }
+        lowest = Math.min(lowest, value);
+        highest = Math.max(highest, value);
+      }
+      if (Number.isFinite(lowest) && highest - lowest > 0.5) {
+        for (const corner of corners) {
+          const value = vValues[corner] as number;
+          if (Number.isFinite(value) && value < 0.5) {
+            vValues[corner] = value + 1;
+          }
+        }
+      }
+    }
+  }
+
+  const uvValues = new Float64Array(count * 2);
+  for (let index = 0; index < count; index += 1) {
+    uvValues[index * 2] = uValues[index] as number;
+    // A corner the seam pass could not resolve — a degenerate sliver with two on-axis corners —
+    // still needs a finite coordinate: a NaN would propagate through the rasteriser's interpolation
+    // and shade the triangle black, which is a worse lie than the crown's own row.
+    const v = vValues[index] as number;
+    uvValues[index * 2 + 1] = Number.isFinite(v) ? v : 0;
+  }
+  geometry.setAttribute('uv', new Float32BufferAttribute(uvValues, 2));
+}
+
 /**
  * Push one triangle, wound so its normal points away from `inside`.
  *
@@ -3522,10 +3996,10 @@ function liveryTints(livery: LiveryPalette): LiveryTints {
 /**
  * Give a geometry per-vertex colours.
  *
- * This is how a text-only repository paints two tones on one surface: the owner's
- * photographs show a red upper airframe and white beneath the belt line, and a
- * texture at that boundary would be a binary asset. Flat materials, vertex colours
- * and geometry only — the rule from S1 of the first render slice.
+ * The two-tone paint is carried by vertices, not by the livery atlas: the owner's photographs show a
+ * red upper airframe and white beneath the belt line, the wing's upper and lower skins share one
+ * planar `uv`, and a texture cannot tell them apart. The atlas carries what a vertex colour cannot
+ * (registration, panel lines, grain and wear), and the two multiply in the material.
  */
 function tinted(
   geometry: BufferGeometry,
@@ -5737,8 +6211,8 @@ export function wingTipCheckerGrid(dimensions: AirframeDimensions): CheckerGrid 
  * This is the most identifiable marking the Ranger carries: a black-and-white
  * checkerboard on both tips, upper and lower surface (`Tres cuartos - superior.jpg`,
  * `Tren de aterrizaje-Vista inferior.jpg`). It is cut into a grid of small quads laid
- * on the wing's own skin, each cell a flat colour, so it is geometry and not a
- * texture — the repository stays text-only. The grid's chordwise limits are the
+ * on the wing's own skin, each cell a flat colour, so its squares do not depend on the livery
+ * atlas' resolution and cannot be smeared by a bilinear sample. The grid's chordwise limits are the
  * aileron's hinge, derived in `wingTipCheckerGrid`, so no sticker reaches the moving
  * surface.
  */
