@@ -22,7 +22,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 344 tests: unit, calibration scenarios, the airframe geometry, the demo smoke run
+pnpm test          # 769 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -48,8 +48,12 @@ with a shadow, and the owner's aircraft built from the dimensions in its own dat
 from `src/data/aircraft/ranger-v2-1220.json` or the PA-18 Super Cub from
 `src/data/aircraft/pa18-super-cub-1700.json`, whichever he selected: tapered fuselage, high wing with
 the published span and area, tailplane, fin, propeller disc at the published diameter, three wheels
-on the published stations and a canopy. No texture is shipped — the grass is a `DataTexture` generated
-in code and the runway markings are geometry — so the repository stays text-only. No CDN, no GLTF, no
+on the published stations and a canopy. The finish is generated in code and **shipped as versioned
+images for the airframe**: `src/assets/airframe/` holds a livery, a roughness map and a bump map per
+aircraft, painted by `tools/art/generate.ts`, reproducible byte for byte, each file beside a
+`.provenance.md` sidecar that names the generator and records that no third-party asset went into it
+(ADR 0005). The **airfield** is still code: the grass is a `DataTexture` generated at runtime, the
+runway markings are geometry, and no image file is loaded for it from anywhere. No CDN, no GLTF, no
 download at runtime: `three` is the only dependency the scene adds.
 
 The aircraft is placed from `FlightState` — position, attitude and nothing else — and the physics
@@ -95,15 +99,17 @@ constants so they can be changed in one place.
 | `R` | reset to the strip, at rest, sticks centred, flaps up |
 | `M` | next aircraft: the registry's other model, back on the strip at rest |
 | `C` | cycle the camera: chase, cockpit, side, free |
+| `P` | measure 8 s of frame time — the protocol is [below](#measure-the-frame-rate-s7) |
 
 `M` picks which aircraft you fly. The list lives in `src/data/aircraft/registry.ts`, keyed by a stable
 id and loaded through the same validation the flight model uses, so adding a third model is a row
 there plus its data file — nothing in the app names an airframe. Switching is not a reskin: the new
 aircraft's own data, gear, HUD and physics, back on the strip at rest with the sticks centred and the
 flaps up, and the model rebuilt from the new dimensions. Its HUD row says which aircraft you are
-flying, and a second row says whose **shapes** are on the screen: the shapes in
-`src/render/geometry.ts` are still the Ranger's until the Cub's own three-view is drawn (T4), so a
-PA-18 is a Cub-proportioned Ranger and the HUD says so rather than letting it pass as the real thing.
+flying, and a second row says whose **shapes** are on the screen: each airframe is drawn from its own
+profile in `src/render/geometry.ts` — the Ranger's traced stations and cabin, the Cub's
+drawing-measured ones — and that row reads the profile the model was built from, so a model that ever
+fell back on another aircraft's shapes would be named as such instead of passed off as its own.
 
 The three sticks are **digital and spring-loaded** on a keyboard: a key puts its channel at full
 deflection and letting go springs it back to centre, the way a transmitter stick does, because a key
@@ -136,6 +142,45 @@ control positions, the flap setting and its deflection in degrees when the airfr
 per-wheel gear state (`ON THE STRIP`, `ROTATING`, `AIRBORNE`, or
 `BELOW THE STRIP` after a tumble), the brake, the wind, the camera in use, the aircraft being
 flown and the model whose shapes are actually drawn.
+
+### Measure the frame rate (S7)
+
+S7's budget is **60 fps at 1080p on the owner's machine**, and this repository cannot measure it: the
+software rasteriser under `tools/` shades a picture on the CPU and knows nothing about a browser, a
+compositor or a GPU. So the browser measures itself, through a protocol declared in `src/app/perf.ts`
+so that two runs compare the same thing, and it reports a **p95-equivalent** frame rate because a
+percentile divided into 1000 ms is an equivalent, not a rate anybody observed. `P` is the whole
+interface: no GPU timer, no new dependency, no panel.
+
+1. Fly to the view and the aircraft you want to measure and **let the scene settle**. After `M` the
+   new airframe's livery and roughness maps are uploaded and its shaders compiled, so the frames
+   straight after a switch are upload cost rather than aeroplane.
+2. Set the **actual drawing buffer** to 1920 x 1080. The row prints both numbers —
+   `1512 x 864 CSS   1920 x 1080 drawing buffer` — because the second pair is the WebGL buffer
+   (CSS size times the device pixel ratio), and a CSS window size is not 1080p. Zoom the browser out
+   or set the pixel ratio until the second pair reads `1920 x 1080`.
+3. Press **`P`**. It measures 8 s: the first 2000 ms are discarded (uploads, shader compile, the
+   environment bake), the next 6000 ms are collected, and the run finalises on the first frame after
+   8000 ms. `P` again restarts it. **Resizing the window, `M` or `R` cancels a run in flight**, because
+   the frames would no longer be the ones being measured; `M` after a completed run leaves the result
+   on screen, labelled with the aircraft it measured, until the next `P`.
+4. Run it on **both aircraft** — the Ranger V2 1220 and the PA-18 Super Cub 1700 — and record, next to
+   the numbers, the machine: browser and version, GPU and driver, CPU, and the two resolutions the row
+   printed. Record every number the row reports: `n`, mean frame time, the nearest-rank `p50`/`p95`/`max`
+   in milliseconds, the mean fps (`1000 / mean`), the p95-equivalent fps (`1000 / p95`, labelled as
+   such) and the interruption count.
+5. A **stutter is not an outlier to delete**. An interval that is not finite or not positive, or that
+   is longer than the loop's own 250 ms frame cap, invalidates the run and is counted; fewer than 100
+   collected frames, or a buffer that filled, invalidates it too. The row then says why and publishes
+   no number — report it as interrupted and take the run again once the machine is quiet. Never quote
+   the mean of a run that was invalidated.
+
+Two limits, stated rather than implied. It is **not GPU time**: a frame interval contains the browser's
+work, the compositor, the display's vertical sync and whatever else the machine was doing. And it is
+**not a supported minimum**: one run on one machine at one buffer size is the claim, and no supported
+hardware list is derived from it. **No 60 fps at 1080p has been measured in this repository yet** —
+that measurement is the owner's to take with the protocol above, and until he takes it S7 is an open
+measurement and not a result.
 
 ### The terminal demo
 
@@ -209,7 +254,7 @@ Two runs print byte-identical output, because the core has no clock and the demo
 | `src/sim/replay.ts` | replay from an input script on the core's own fixed step; ten minutes of flight takes ~0.4 s here against M1's one-second criterion |
 | `src/data/aircraft/` | the airframe parameters, each value with provenance and assumption |
 | `src/render/` | the 3D scene: airframe geometry from the data file, world, cameras, viewer |
-| `src/app/` | the browser app: the one physics path, the input ramp, the fixed-step clock, the HUD, and the synthesised sound |
+| `src/app/` | the browser app: the one physics path, the input ramp, the fixed-step clock, the HUD, the synthesised sound, and the frame-time sampler |
 | `index.html` | the page, and the only place in the program that reads a clock |
 | `tools/demo/` | the terminal demo: fixed-step real-time loop, keyboard, HUD, smoke mode |
 | `tests/unit/` | one module at a time, plus the conventions they pin |

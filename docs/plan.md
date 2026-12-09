@@ -162,8 +162,13 @@ second.
 
 **M2 · Rendering and the pilot's eye.** Field geometry (strip, grass, horizon markers),
 pilot-position camera, chase cam, model at realistic apparent size at 50–150 m. Acceptance:
-a pilot can judge height and distance over the strip; the horizon is never ambiguous;
-60 fps on an integrated GPU with the default aircraft.
+a pilot can judge height and distance over the strip; the horizon is never ambiguous; in the
+pilot view the model is legible at the declared station — a standing pilot's eye 1.6 m above the
+ground, 30 m aft at 25° from the thrust line, 1920 x 1080 — and frame time at 1080p (a 1920 x 1080
+drawing buffer) meets the declared 60 fps budget **measured on the owner's machine**, the only
+machine S7 of `odd/tasks/realism-pass.md` declares it for. No supported minimum is declared and none
+is invented: the budget is measured on his machine and recorded there with its browser, GPU and CPU,
+and is never extrapolated to other hardware.
 
 ### F1 — Control and configuration
 
@@ -221,7 +226,7 @@ of opening the link, without reading anything.
 | Grading | golden passing and failing traces per lesson, as fixtures |
 | Damage | zone/energy → expected parameter deltas; critical damage ends flight; nothing persists |
 | Integration | device adapters against a recorded HID report stream (no hardware needed in CI) |
-| Manual (documented) | real radio, real controller, integrated GPU, weakest supported browser |
+| Manual (documented) | real radio, real controller, frame time measured on the owner's machine at a 1920 x 1080 drawing buffer (S7 — no supported minimum is declared) |
 
 A scenario test asserts everything the rule claims: exit state, the specific invariant, and
 that a failing input leaves the trajectory and lesson counters unchanged.

@@ -3,9 +3,12 @@
  *
  * `npm run dev` serves `index.html` from the repository root and transforms the
  * TypeScript as it is asked for it, so the viewer runs with no build step of its
- * own. `npm run build` writes `dist/`, which `.gitignore` already excludes — the
- * repository stays text-only and ships no binary asset, and every texture in the
- * scene is generated in code at runtime.
+ * own. `npm run build` writes `dist/`, which `.gitignore` already excludes. The
+ * bundle does carry the airframe's own versioned images — `src/assets/airframe/`,
+ * imported as asset URLs by `src/render/airframe.ts` — because ADR 0005 admits
+ * images for the airframe and nowhere else. The airfield is still generated in
+ * code at runtime: no image, mesh or external URL is loaded for it, and nothing in
+ * the scene is fetched at runtime.
  *
  * Nothing here changes how the tests run: `vitest.config.ts` is a separate file
  * and `npm test` never loads this one.

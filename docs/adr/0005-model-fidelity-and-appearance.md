@@ -14,8 +14,10 @@ loses the measuring instrument has to earn its place.
 ## Consequences
 
 - "Looks wrong" becomes a number: adjacent-face-normal angle, UV coverage and texel density, silhouette
-  IoU and edge distance against the drawings, and shaded goldens, with a software rasteriser in `tools/`
-  so that no GPU and no new dependency are needed.
+  IoU and shaded goldens, with a software rasteriser in `tools/` so that no GPU and no new dependency
+  are needed. **Edge distance against the drawings is not built**: the reference images are not
+  versioned, so the metric would only ever run on the owner's machine, and a metric that cannot run in
+  the repository is not a metric.
 - S8 of `scene-terrain.md` must be amended, and the architecture test that enforces it relaxed for the
   airframe only.
 - Licences are deferred while nothing is published, and must be settled before any public release.

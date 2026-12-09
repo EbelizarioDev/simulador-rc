@@ -1,0 +1,201 @@
+/**
+ * The frame-cadence sampler is wired into the page, and nothing else in the page moved.
+ *
+ * The sampler itself is pure and tested in `tests/app/perf.test.ts`; what cannot be mounted in
+ * Node is the page. `FrameSampler` has to be started by the keyboard the page already listens to,
+ * fed once a frame from the **host's own clock**, and shown in the HUD that already exists — and
+ * the cheap ways to get that wrong are: a second listener, a `P` smuggled into the pilot's key map
+ * so it also moves the aircraft, a sampler that measures the physics-clamped `elapsed` instead of
+ * the real interval, rows that reach the document at frame rate instead of HUD rate, or a viewer
+ * whose constructor grew an argument to be asked how big its buffer is.
+ *
+ * The documentation half of the close is here for the same reason: the statements this task
+ * reconciles were stale text, and text is what keeps them true or false.
+ */
+
+import { readFileSync } from 'node:fs';
+
+import { describe, expect, it } from 'vitest';
+
+import { AIRCRAFT } from '../../src/app/flight';
+import { KEY_ACTIONS, Pilot } from '../../src/app/input';
+
+const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
+
+const MAIN = read('../../src/app/main.ts');
+const HUD = read('../../src/app/hud.ts');
+const INDEX = read('../../index.html');
+const README = read('../../README.md');
+const VITE = read('../../vite.config.ts');
+const PLAN = read('../../docs/plan.md');
+const ADR = read('../../docs/adr/0005-model-fidelity-and-appearance.md');
+
+/** The block of `main.ts` from one listener to the next, so a call site has a home. */
+function listenerSource(event: string, next: string): string {
+  const start = MAIN.indexOf(`addEventListener('${event}'`);
+  expect(start, `main.ts has no ${event} listener`).toBeGreaterThan(0);
+  const end = MAIN.indexOf(next, start);
+  expect(end, `main.ts has no ${next} after the ${event} listener`).toBeGreaterThan(start);
+  return MAIN.slice(start, end);
+}
+
+/** The frame callback, from its declaration to the line that asks for the next one. */
+function frameSource(): string {
+  const start = MAIN.indexOf('const frame = (');
+  expect(start, 'main.ts no longer has a frame callback').toBeGreaterThan(0);
+  const end = MAIN.indexOf('host.scheduleFrame(frame)', start);
+  expect(end).toBeGreaterThan(start);
+  return MAIN.slice(start, end);
+}
+
+describe('P starts a measurement from the keyboard the page already has', () => {
+  it('uses the existing keydown listener, and does not add a second one', () => {
+    expect(MAIN.match(/addEventListener\('keydown'/g) ?? []).toHaveLength(1);
+    const keyboard = listenerSource('keydown', "addEventListener('keyup'");
+    expect(keyboard, 'the keydown listener does not know P').toMatch(/PERF_KEY/);
+  });
+
+  it('starts the run before the stick is handed the key', () => {
+    const keyboard = listenerSource('keydown', "addEventListener('keyup'");
+    const start = keyboard.indexOf('perf.start(');
+    const press = keyboard.indexOf('pilot.press(');
+    expect(start, 'main.ts never starts a run').toBeGreaterThan(0);
+    // Before `pilot.press`, and P is not a flight key: see the next test.
+    expect(press).toBeGreaterThan(0);
+    expect(start).toBeLessThan(press);
+    // The five-key branch chain (`C`, `M`, `P`) cannot have swallowed the flight keys.
+    expect(keyboard).toMatch(/pilot\.press\(event\.code\);/);
+  });
+
+  it('keeps P out of the pilot and out of the key map', () => {
+    expect(KEY_ACTIONS.KeyP).toBeUndefined();
+    // And the press is inert in the pilot: no throttle, no flap, no reset request.
+    const pilot = new Pilot(AIRCRAFT);
+    pilot.press('KeyP');
+    expect(pilot.throttle).toBe(0);
+    expect(pilot.flap).toBe(0);
+    expect(pilot.takeReset()).toBe(false);
+  });
+
+  it('starts the run with the host clock, the aircraft and the real frame size', () => {
+    const started = /perf\.start\(([\s\S]*?)\);/.exec(MAIN);
+    expect(started, 'main.ts no longer starts a run').not.toBeNull();
+    const args = (started as RegExpExecArray)[1] as string;
+    // The injected clock — never a clock of the sampler's own.
+    expect(args).toMatch(/host\.now\(\)/);
+    // The aircraft the owner is flying, so a result cannot outlive its label.
+    expect(args).toMatch(/selected\.label/);
+    // The CSS viewport and the actual WebGL drawing buffer, read at the press.
+    expect(args).toMatch(/cssWidth:\s*window\.innerWidth/);
+    expect(args).toMatch(/cssHeight:\s*window\.innerHeight/);
+    expect(args).toMatch(/bufferWidth:\s*canvas\.width/);
+    expect(args).toMatch(/bufferHeight:\s*canvas\.height/);
+  });
+});
+
+describe('the frame feeds the sampler and the HUD shows it', () => {
+  it('samples every frame from the same host clock the frame already read', () => {
+    const frame = frameSource();
+    expect(frame).toMatch(/const now = host\.now\(\);/);
+    const sample = /perf\.sample\(([^)]*)\);/.exec(frame);
+    expect(sample, 'the frame does not sample').not.toBeNull();
+    expect(((sample as RegExpExecArray)[1] as string).trim()).toBe('now');
+    // Never the clamped `elapsed`: a 250 ms cap would report a stutter as a good frame.
+    expect(frame).not.toMatch(/perf\.sample\(elapsed\)/);
+    // Raw frame to frame, before the frame's own work: it is the interval that is measured.
+    expect(frame.indexOf('perf.sample(')).toBeLessThan(frame.indexOf('if (now - lastHud'));
+  });
+
+  it('puts the three rows in the HUD that exists, at the cadence it already runs at', () => {
+    const frame = frameSource();
+    const hud = frame.slice(frame.indexOf('if (now - lastHud'));
+    expect(hud).toMatch(/hud\.update\(/);
+    expect(hud).toMatch(/hudRows\(readings,/);
+    expect(hud, 'the perf rows do not reach the HUD').toMatch(/\.\.\.perfRows\(/);
+    // One DOM write per HUD tick: the sampler cannot update the panel at frame rate.
+    expect(frame.match(/hud\.update\(/g) ?? []).toHaveLength(1);
+    // No new panel and no change to the overlay: the rows are data, appended by main.
+    expect(INDEX).not.toMatch(/id="(?:perf|fps|frame)(?:-[a-z]+)?"/);
+    expect(HUD).not.toMatch(/perf/i);
+  });
+
+  it('cancels the run in flight wherever the page changes the view or the flight', () => {
+    const resizeStart = MAIN.indexOf('const resize = (');
+    expect(resizeStart, 'main.ts no longer resizes the viewer').toBeGreaterThan(0);
+    const resize = MAIN.slice(resizeStart, MAIN.indexOf("addEventListener('resize'", resizeStart));
+    expect(resize, 'a resize does not cancel the run').toMatch(/perf\.cancel\('resize'\)/);
+    expect(resize).toMatch(/viewer\.resize\(window\.innerWidth, window\.innerHeight\)/);
+
+    const keyboard = listenerSource('keydown', "addEventListener('keyup'");
+    const aircraft = keyboard.slice(keyboard.indexOf('AIRCRAFT_KEY'));
+    expect(aircraft, 'an aircraft change does not cancel the run').toMatch(
+      /perf\.cancel\('aircraft'\)/,
+    );
+
+    const resetStart = MAIN.indexOf('if (pilot.takeReset())');
+    expect(resetStart, 'main.ts no longer handles a reset').toBeGreaterThan(0);
+    const reset = MAIN.slice(resetStart, MAIN.indexOf('if (pilot.windOn', resetStart));
+    expect(reset, 'a reset does not cancel the run').toMatch(/perf\.cancel\('reset'\)/);
+  });
+});
+
+describe('the viewer and the physics are untouched by the measurement', () => {
+  it('constructs and drives the viewer exactly as it did', () => {
+    const built = /new Viewer\(([\s\S]*?)\);/.exec(MAIN);
+    expect(built, 'main.ts no longer constructs a Viewer').not.toBeNull();
+    expect(((built as RegExpExecArray)[1] as string).replace(/\s+/g, ' ').trim()).toBe(
+      'canvas, flight.aircraft, () => flight.atmosphere',
+    );
+    expect(MAIN).toMatch(
+      /viewer\.render\(\s*flight\.state,\s*Math\.min\(Math\.max\(elapsed, 0\), MAX_FRAME_SECONDS\),\s*flight\.controls,?\s*\)/,
+    );
+    // No new door into the renderer: the buffer size comes from the canvas the page owns.
+    expect(MAIN).not.toMatch(/viewer\.renderer|viewer\.canvas|viewer\.gl\b/);
+  });
+
+  it('leaves the keys, the sound and the reset wired as they were', () => {
+    const keyboard = listenerSource('keydown', "addEventListener('keyup'");
+    // The gesture that unlocks the sound is still the first thing the listener does.
+    expect(keyboard.indexOf('audio.unlock()')).toBeLessThan(keyboard.indexOf('event.repeat'));
+    expect(keyboard).toMatch(/event\.code === CAMERA_KEY[\s\S]*viewer\.cycleCamera\(\)/);
+    expect(keyboard).toMatch(/viewer\.setAircraft\(selected\.aircraft\)/);
+    expect(keyboard).toMatch(/audio\.setAircraft\(selected\.aircraft\)/);
+    expect(keyboard).toMatch(/pilot\.useAircraft\(selected\.aircraft\)/);
+    expect(keyboard).toMatch(/pilot\.centre\(\)/);
+
+    const keyup = MAIN.slice(MAIN.indexOf("addEventListener('keyup'"));
+    expect(keyup).toMatch(/pilot\.release\(event\.code\)/);
+
+    const frame = frameSource();
+    expect(frame).toMatch(/audio\.update\(/);
+    expect(frame).toMatch(/audio\.reset\(\)/);
+  });
+});
+
+describe('the documentation the close reconciles', () => {
+  it('stops saying the repository ships no texture and that the Cub is a Ranger', () => {
+    expect(README).not.toMatch(/No texture is shipped/);
+    expect(README).not.toMatch(/Cub-proportioned Ranger/);
+    expect(README).not.toMatch(/until the Cub's own three-view is drawn/);
+    expect(INDEX).not.toMatch(/until the PA-18's own are modelled/);
+    expect(VITE).not.toMatch(/ships no binary asset/);
+  });
+
+  it('declares the P protocol in the page legend and in the README', () => {
+    expect(INDEX).toMatch(/<b>P<\/b> measures 8 s of frame time/);
+    expect(README).toMatch(/8 s of frame time/);
+    expect(README).toMatch(/drawing buffer/);
+    expect(README).toMatch(/1920/);
+    // Both aircraft, and the hardware the number is recorded against.
+    expect(README).toMatch(/Ranger V2 1220[\s\S]{0,800}PA-18 Super Cub 1700/);
+    expect(README).toMatch(/GPU/);
+  });
+
+  it('no longer promises an integrated-GPU budget or an edge distance that is not built', () => {
+    expect(PLAN).not.toMatch(/integrated GPU/i);
+    expect(PLAN).toMatch(/owner's machine/);
+    expect(PLAN).toMatch(/1080p/);
+    expect(PLAN).toMatch(/30 m/);
+    expect(ADR).toMatch(/[Ee]dge distance[^.]*not built/);
+  });
+});

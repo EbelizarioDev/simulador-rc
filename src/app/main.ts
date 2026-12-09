@@ -22,7 +22,8 @@
  *
  * Keys are the terminal demo's (`W`/`S` throttle, arrows for elevator and aileron,
  * `A`/`D` rudder and nose wheel, `F` flaps, `B` brakes, `G` wind, `R` reset) plus
- * `C` for the camera cycle and `M` for the aircraft. `F` steps the flap lever one
+ * `C` for the camera cycle, `M` for the aircraft and `P` for the frame-time
+ * sampler. `F` steps the flap lever one
  * declared setting per press, and on the Ranger — which has no flaps — it does
  * nothing at all. `M` swaps the airframe for the next one in the registry: the
  * flight goes back to the strip at rest with the new one, the model is rebuilt from
@@ -48,6 +49,21 @@
  * it is handed pixel and notch deltas and never sees an event. The keyboard keeps
  * flying the aircraft in every view, including this one: the mouse chooses where to
  * look, never what the model does.
+ *
+ * **`P` measures, and this file only wires it.** S7's 60 fps at 1080p is a
+ * measurement of a browser drawing this scene on the owner's machine, and no test
+ * in this repository can take it: `tools/fit` shades on the CPU and knows nothing
+ * of a display or a GPU. `P` therefore starts the sampler in
+ * `src/app/perf.ts` — a declared 8 s protocol, real frame intervals, nearest-rank
+ * percentiles — and the three rows it reports are appended to the rows the HUD
+ * already builds, at the HUD's own 25 Hz, so the page gains no panel and the
+ * sampling path gains no DOM work. The time it measures is the `now()` this frame
+ * already read from the host, never the clamped `elapsed` the physics is given: a
+ * 400 ms stall is a stall here, not a 250 ms frame.
+ *
+ * The measurement is cancelled by anything that changes what is being drawn — a
+ * window resize, `M`, or `R` — and a completed result is not: it stays on screen,
+ * labelled with the aircraft it measured, until the next `P`.
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
@@ -58,6 +74,7 @@ import { AppFlight } from './flight';
 import { HudOverlay, hudRows } from './hud';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
+import { FrameSampler, PERF_KEY, perfRows } from './perf';
 
 /** How often the HUD is rewritten: 25 Hz, the terminal demo's display rate. */
 export const HUD_RATE_HZ = 25;
@@ -109,6 +126,7 @@ export function startViewer(host: FrameHost): void {
   const flight = new AppFlight(false, selected.aircraft);
   const pilot = new Pilot(selected.aircraft);
   const hud = new HudOverlay(hudElement);
+  const perf = new FrameSampler();
 
   let viewer: Viewer;
   try {
@@ -127,6 +145,9 @@ export function startViewer(host: FrameHost): void {
 
   const resize = (): void => {
     viewer.resize(window.innerWidth, window.innerHeight);
+    // The frame size just changed under a run in flight: its numbers would be a
+    // mixture of two sizes, so the run is dropped rather than averaged across them.
+    perf.cancel('resize');
   };
   window.addEventListener('resize', resize);
   resize();
@@ -164,6 +185,21 @@ export function startViewer(host: FrameHost): void {
       // The new airframe's own rpm and blade count, from silence: the previous
       // model's frequency is not left humming under the new one.
       audio.setAircraft(selected.aircraft);
+      // A run in flight would be measuring the other model's frames, and its
+      // label would name the aircraft that just left the screen. A completed
+      // result is left alone: it keeps the label of the aircraft it measured.
+      perf.cancel('aircraft');
+      return;
+    }
+    if (event.code === PERF_KEY) {
+      // P is not a flight control — it is not in `KEY_ACTIONS` and the pilot never
+      // sees it — so it is handled here, before the stick is handed anything.
+      perf.start(host.now(), selected.label, {
+        cssWidth: window.innerWidth,
+        cssHeight: window.innerHeight,
+        bufferWidth: canvas.width,
+        bufferHeight: canvas.height,
+      });
       return;
     }
     pilot.press(event.code);
@@ -262,6 +298,11 @@ export function startViewer(host: FrameHost): void {
     const elapsed = (now - previous) / 1000;
     previous = now;
 
+    // The sampler is fed the timestamp this frame already read, before the frame
+    // does any work: it measures the interval between consecutive frames, not the
+    // clamped `elapsed` the physics is handed.
+    perf.sample(now);
+
     clock.advance(elapsed, () => {
       pilot.tick(FIXED_STEP_SECONDS);
       flight.controls = pilot.controls();
@@ -275,6 +316,8 @@ export function startViewer(host: FrameHost): void {
       // `R` is not a transient: the flight is back on the strip at rest, so the
       // sound is at rest on this frame rather than spooling down over eighty ms.
       audio.reset();
+      // And a measurement in flight is measuring a flight that no longer exists.
+      perf.cancel('reset');
     }
     if (pilot.windOn !== flight.windOn) {
       flight.setWind(pilot.windOn);
@@ -298,7 +341,12 @@ export function startViewer(host: FrameHost): void {
 
     if (now - lastHud >= HUD_PERIOD_MS) {
       lastHud = now;
-      hud.update(hudRows(readings, viewer.cameras.mode, flight.aircraft));
+      hud.update([
+        ...hudRows(readings, viewer.cameras.mode, flight.aircraft),
+        // At most three rows, and none at all until a run, a result or a
+        // cancellation exists. At the HUD's cadence, never at frame rate.
+        ...perfRows(perf.snapshot()),
+      ]);
     }
 
     host.scheduleFrame(frame);
