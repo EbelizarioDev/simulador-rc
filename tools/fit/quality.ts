@@ -918,7 +918,10 @@ function mean(values: readonly number[]): number {
  * S2's 30 m legibility condition, measured on the pilot view.
  *
  * The picture is `shade(aircraft, 'pilot')`: 1920 x 1080, supersampled, every mounted part, drawn
- * into the field (grass, sky and the model's own shadow). The statistics are read off its **display**
+ * into the field (grass, sky and the model's own shadow). `shade` renders a (aircraft, view, options)
+ * once per run and hands the same buffer to every reader, so the readings here cost the frame and not
+ * a second frame per assertion; the picture's own determinism is proved on `shadeFrame` in
+ * `tests/presentation.test.ts`. The statistics are read off its **display**
  * buffer — the tone-mapped, sRGB-encoded values — because that is the image the owner looks at.
  *
  * Two definitions matter and are written down rather than left to a reader:
@@ -1206,6 +1209,10 @@ function inspectionPath(aircraft: string, view: ShadeView): string | undefined {
  * one region, which is what separates a light that moved from a shape that moved. The signature
  * carries the aircraft because two airframes are measured by the same instrument (S9): a golden that
  * does not say which airframe it belongs to is a number that can be compared against the wrong one.
+ *
+ * The frame is `shade`'s, so a golden asked for twice is the same buffer and the same hash: the
+ * measurement is memoised, and the determinism the hash rests on is proved separately, on a fresh
+ * render (`shadeFrame`).
  */
 export function shadedGolden(
   aircraft: Aircraft,

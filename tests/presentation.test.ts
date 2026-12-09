@@ -84,6 +84,8 @@ import {
   SHADE_VIEWS,
   TRANSPARENT_SKIP_OPACITY,
   shade,
+  shadeFrame,
+  shadeKey,
   shadedPixel,
   type ShadedImage,
   type ShadeView,
@@ -578,10 +580,31 @@ describe('the presentation instrument, pinned on both aircraft', () => {
   });
 
   it('renders the same aircraft and view to the same bytes, twice', () => {
+    // **Once, and then the same bytes.** `T5` draws the pilot frame at 1920 x 1080 with four
+    // sub-pixel samples a pixel, and every assertion about that picture re-reads it: rendering it
+    // per assertion made this file the slowest in the suite (41.9 s of test time for 14 tests) and on
+    // a loaded machine the run ended in `Timeout calling "onTaskUpdate"` instead of a result. `shade`
+    // is now a memo, so the second call is the first picture — the same buffer — and what proves the
+    // memo did not make the measurement weaker is the fresh render below: `shadeFrame` draws the view
+    // from scratch and must land on the very same bytes as the shared image.
     for (const one of PINNED) {
       for (const view of SHADE_VIEWS) {
         const first = shade(one.aircraft, view);
-        const second = shade(one.aircraft, view);
+        // The same question asked twice is answered by the same buffer, and the unresolved default
+        // is the same frame as the default spelled out: one picture, one entry.
+        expect(shade(one.aircraft, view)).toBe(first);
+        expect(shade(one.aircraft, view, {})).toBe(first);
+        // The key carries every option that changes a pixel, so a different frame is a different
+        // picture and can never be served from this entry.
+        expect(shadeKey(view, {})).toBe(shadeKey(view, { distanceM: 30 }));
+        expect(shadeKey('side', { pxPerMetre: 500 })).not.toBe(shadeKey('side'));
+        expect(shadeKey('pilot', { distanceM: 20 })).not.toBe(shadeKey('pilot'));
+        expect(shadeKey('pilot', { azimuthDeg: 0 })).not.toBe(shadeKey('pilot'));
+        expect(shadeKey('pilot', { widthPx: 960, heightPx: 540 })).not.toBe(shadeKey('pilot'));
+
+        // A fresh render, not the memo: the rasteriser is deterministic by construction and this is
+        // the test that says so, because the goldens are hashes.
+        const second = shadeFrame(one.aircraft, view);
         expect(second.width).toBe(first.width);
         expect(second.height).toBe(first.height);
         expect(second.triangles).toBe(first.triangles);
@@ -814,7 +837,15 @@ describe('the presentation instrument, pinned on both aircraft', () => {
     // not commute with a curve. So the pilot frame is held to the parts that are exact — every
     // pure-sky pixel is the clear colour, and every pure-grass pixel not yet fogged is the curve of
     // its own radiance — and the blended pixels are left to the luminance statistics.
-    const skyLuminanceValue = encodeSrgb(new Color(SKY_COLOR).r);
+    // The clear colour, per channel: the sky is `SKY_COLOR` written without the tone curve, and the
+    // three channels encode differently, so each is asserted against its own value rather than one
+    // channel being taken to stand for the other two.
+    const skyColour = new Color(SKY_COLOR);
+    const skyDisplay = [
+      encodeSrgb(skyColour.r),
+      encodeSrgb(skyColour.g),
+      encodeSrgb(skyColour.b),
+    ] as const;
     for (const one of PINNED) {
       for (const view of SHADE_VIEWS) {
         const image = shade(one.aircraft, view);
@@ -833,6 +864,11 @@ describe('the presentation instrument, pinned on both aircraft', () => {
         let worst = 0;
         let checked = 0;
         let skyChecked = 0;
+        // The sky is one colour over a million pixels, so its reading is accumulated and asserted
+        // once: an `expect` a pixel is 1.6 M assertions a frame, which is a bookkeeping cost with no
+        // extra evidence in it. The accumulated worst case is the *stricter* statement — it is the
+        // maximum over every sky pixel and every channel, not a sample of them.
+        let worstSky = 0;
         const stride = view === 'pilot' ? 1 : 37;
         for (let offset = 0; offset < pixels; offset += stride) {
           const pixel = offset * 3;
@@ -841,7 +877,12 @@ describe('the presentation instrument, pinned on both aircraft', () => {
             const onGround = (image.ground?.[offset] as number) ?? 0;
             if (coverage === 0 && onGround === 0) {
               // Pure sky: the clear colour, which is not the tone curve's business.
-              expect(image.display[pixel] as number).toBeCloseTo(skyLuminanceValue, 6);
+              worstSky = Math.max(
+                worstSky,
+                Math.abs((image.display[pixel] as number) - (skyDisplay[0] as number)),
+                Math.abs((image.display[pixel + 1] as number) - (skyDisplay[1] as number)),
+                Math.abs((image.display[pixel + 2] as number) - (skyDisplay[2] as number)),
+              );
               skyChecked += 1;
               continue;
             }
@@ -879,6 +920,10 @@ describe('the presentation instrument, pinned on both aircraft', () => {
         expect(worst, `${view} display buffer`).toBeLessThan(1e-6);
         if (view === 'pilot') {
           expect(skyChecked).toBeGreaterThan(10_000);
+          // Every pure-sky pixel the loop met, on all three channels: the clear colour to the float's
+          // own precision (`toBeCloseTo(…, 6)` was 5e-7 on one channel; this is 5e-7 on all of them
+          // and over all of them).
+          expect(worstSky, 'the sky is the clear colour').toBeLessThan(5e-7);
         }
         for (let index = 0; index < image.display.length; index += 911) {
           const value = image.display[index] as number;

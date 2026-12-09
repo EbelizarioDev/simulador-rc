@@ -588,7 +588,11 @@ function drawingPlacement(mask: Mask, view: 'side' | 'plan', noseX: number): Pla
   };
 }
 
-/** A direction in the model's own frame, written in place to keep the background loop allocation free. */
+/**
+ * The world-space offset from the eye to a point on the far plane: a ray **before** it is
+ * normalised. The sky test needs only the sign of its `y`, and the ground path divides by the length
+ * once, so normalising here would take a square root for every pixel of sky for nothing.
+ */
 interface Ray {
   x: number;
   y: number;
@@ -598,8 +602,14 @@ interface Ray {
 /** The pilot camera: its projection, the ray each sample looks along, and where the eye is. */
 interface PilotCamera {
   readonly placement: Placement;
-  /** The world-space unit direction through a raster sample, at the eye. */
-  readonly ray: (column: number, row: number, out: Ray) => void;
+  /**
+   * The world-space offset to the far plane through a raster sample, at the eye.
+   *
+   * **Not normalised**: `drawBackground` needs a unit direction only for the pixels that land on the
+   * ground, and dividing only ever by a positive length leaves the sign of `y` — which is the whole
+   * of the sky test — unchanged.
+   */
+  readonly rayOffset: (column: number, row: number, out: Ray) => void;
   readonly eye: { readonly x: number; readonly y: number; readonly z: number };
   /** The camera's viewing axis, unit: what the fog is measured along. */
   readonly forward: { readonly x: number; readonly y: number; readonly z: number };
@@ -674,7 +684,7 @@ function pilotCamera(
     placement,
     eye: position,
     forward: { x: direction.x, y: direction.y, z: direction.z },
-    ray: (column, row, out) => {
+    rayOffset: (column, row, out) => {
       // The pixel's own centre, with this sample's offset, in normalised device coordinates.
       const ndcX = ((column + offsetX) / width) * 2 - 1;
       const ndcY = 1 - ((row + offsetY) / height) * 2;
@@ -688,13 +698,9 @@ function pilotCamera(
         ((inv[1] as number) * ndcX + (inv[5] as number) * ndcY + (inv[9] as number) + (inv[13] as number)) / w;
       const z =
         ((inv[2] as number) * ndcX + (inv[6] as number) * ndcY + (inv[10] as number) + (inv[14] as number)) / w;
-      const dx = x - position.x;
-      const dy = y - position.y;
-      const dz = z - position.z;
-      const length = Math.hypot(dx, dy, dz);
-      out.x = dx / length;
-      out.y = dy / length;
-      out.z = dz / length;
+      out.x = x - position.x;
+      out.y = y - position.y;
+      out.z = z - position.z;
     },
   };
 }
@@ -1130,6 +1136,36 @@ function drawShadow(
 }
 
 /**
+ * The radiance of the field's own ground under one sun term: the grass albedo times the irradiance.
+ *
+ * `sun` is the whole difference between the two states the ground has — the sun's Lambert term on a
+ * horizontal surface, or `0` where the model's own shadow falls on it — so this is `writeDisplay`'s
+ * input written once per state instead of once per pixel.
+ */
+function grassRadiance(sun: number, out: LinearRgb): LinearRgb {
+  out.r = GRASS_ALBEDO.r * (FILL_IRRADIANCE.r + SUN_COLOUR.r * sun) * INV_PI;
+  out.g = GRASS_ALBEDO.g * (FILL_IRRADIANCE.g + SUN_COLOUR.g * sun) * INV_PI;
+  out.b = GRASS_ALBEDO.b * (FILL_IRRADIANCE.b + SUN_COLOUR.b * sun) * INV_PI;
+  return out;
+}
+
+/**
+ * The displayed value of a radiance **before the fog**: `writeDisplay`'s first half.
+ *
+ * The field's ground carries two radiances in the whole 2 MP frame, so the tone curve and the sRGB
+ * encode are evaluated twice instead of 8.3 million times. The arithmetic is not simplified — it is
+ * the same two calls on the same value — and the per-pixel fog mix that follows is `writeDisplay`'s
+ * own last three lines, so the buffer is the arithmetic it always was.
+ */
+function displayBaseOf(radiance: LinearRgb, out: LinearRgb): LinearRgb {
+  toneMap(radiance.r, radiance.g, radiance.b, toned);
+  out.r = encodeSrgb(toned.r);
+  out.g = encodeSrgb(toned.g);
+  out.b = encodeSrgb(toned.b);
+  return out;
+}
+
+/**
  * Draw the field behind the model: the grass under a sky, with the model's shadow on it.
  *
  * The pilot view is the picture S2's condition is written about — "the model can be told apart from
@@ -1149,43 +1185,66 @@ function drawBackground(
   const { width, height } = camera.placement.raster;
   const { rgb, display, depth } = target;
   const ray: Ray = { x: 0, y: 0, z: 0 };
-  const radiance: LinearRgb = { r: 0, g: 0, b: 0 };
-  const lambert = SUN_DIRECTION.y;
-  const litSun = SUN_INTENSITY * lambert;
-  const groundIrradiance = { r: 0, g: 0, b: 0 };
+  const litSun = SUN_INTENSITY * SUN_DIRECTION.y;
+  // The ground has exactly two radiances — lit by the sun plus the fill, or inside the model's own
+  // shadow and lit by the fill alone — and the display base of each is computed once, above.
+  const litRadiance = grassRadiance(litSun, { r: 0, g: 0, b: 0 });
+  const shadowRadiance = grassRadiance(0, { r: 0, g: 0, b: 0 });
+  const litBase = displayBaseOf(litRadiance, { r: 0, g: 0, b: 0 });
+  const shadowBase = displayBaseOf(shadowRadiance, { r: 0, g: 0, b: 0 });
+
+  /** Sky: the clear colour, which three writes without the tone curve. */
+  const writeSky = (pixel: number): void => {
+    rgb[pixel] = SKY_LINEAR.r;
+    rgb[pixel + 1] = SKY_LINEAR.g;
+    rgb[pixel + 2] = SKY_LINEAR.b;
+    display[pixel] = SKY_DISPLAY.r;
+    display[pixel + 1] = SKY_DISPLAY.g;
+    display[pixel + 2] = SKY_DISPLAY.b;
+  };
 
   for (let row = 0; row < height; row += 1) {
     for (let column = 0; column < width; column += 1) {
       const offset = row * width + column;
       const pixel = offset * 3;
-      camera.ray(column, row, ray);
+      camera.rayOffset(column, row, ray);
+      // `!(ray.y < -1e-6)` on the unit direction is the sky test, and normalising divides by a
+      // positive length: a ray whose unnormalised `y` is non-negative points up, so it is sky
+      // without the square root. Only a downward ray is normalised, and only one within 1e-6 of the
+      // horizon of it can still come back as sky.
+      if (ray.y >= 0) {
+        writeSky(pixel);
+        continue;
+      }
+      const length = Math.hypot(ray.x, ray.y, ray.z);
+      ray.x /= length;
+      ray.y /= length;
+      ray.z /= length;
       if (!(ray.y < -1e-6)) {
-        // Sky: the clear colour, which three writes without the tone curve.
-        rgb[pixel] = SKY_LINEAR.r;
-        rgb[pixel + 1] = SKY_LINEAR.g;
-        rgb[pixel + 2] = SKY_LINEAR.b;
-        display[pixel] = SKY_DISPLAY.r;
-        display[pixel + 1] = SKY_DISPLAY.g;
-        display[pixel + 2] = SKY_DISPLAY.b;
+        writeSky(pixel);
         continue;
       }
       const along = (groundY - camera.eye.y) / ray.y;
       const depthAlong =
         along * (ray.x * camera.forward.x + ray.y * camera.forward.y + ray.z * camera.forward.z);
-      const sun = shadow[offset] === 1 ? 0 : litSun;
-      groundIrradiance.r = FILL_IRRADIANCE.r + SUN_COLOUR.r * sun;
-      groundIrradiance.g = FILL_IRRADIANCE.g + SUN_COLOUR.g * sun;
-      groundIrradiance.b = FILL_IRRADIANCE.b + SUN_COLOUR.b * sun;
-      radiance.r = GRASS_ALBEDO.r * groundIrradiance.r * INV_PI;
-      radiance.g = GRASS_ALBEDO.g * groundIrradiance.g * INV_PI;
-      radiance.b = GRASS_ALBEDO.b * groundIrradiance.b * INV_PI;
+      const shaded = shadow[offset] === 1;
+      const radiance = shaded ? shadowRadiance : litRadiance;
+      const base = shaded ? shadowBase : litBase;
       rgb[pixel] = radiance.r;
       rgb[pixel + 1] = radiance.g;
       rgb[pixel + 2] = radiance.b;
-      writeDisplay(radiance.r, radiance.g, radiance.b, depthAlong, displayed);
-      display[pixel] = displayed.r;
-      display[pixel + 1] = displayed.g;
-      display[pixel + 2] = displayed.b;
+      const fog = fogFactor(depthAlong);
+      if (fog === 0) {
+        display[pixel] = base.r;
+        display[pixel + 1] = base.g;
+        display[pixel + 2] = base.b;
+      } else {
+        // `writeDisplay`'s fog, in display space and after the encode, exactly as `fog_fragment`
+        // runs after `tonemapping_fragment` in three.
+        display[pixel] = base.r + (SKY_DISPLAY.r - base.r) * fog;
+        display[pixel + 1] = base.g + (SKY_DISPLAY.g - base.g) * fog;
+        display[pixel + 2] = base.b + (SKY_DISPLAY.b - base.b) * fog;
+      }
       // The ground is behind the model, but its depth has to be in the buffer: a pixel of grass that
       // is nearer than a triangle of the model must not be painted over by it.
       depth[offset] = depthAlong;
@@ -1206,8 +1265,12 @@ function drawBackground(
  * field and the whole model, then averaged. That is what turns S2's "at 30 m the model can be told
  * apart" from a coin toss into a number: at that distance the silhouette is thinner than a pixel and
  * a single sample either catches a wing row or misses it.
+ *
+ * **This draws; `shade` below is the reading.** `shadeFrame` is the raster itself — always a fresh
+ * render, byte-identical for the same input — and `shade` is the memoised façade every caller in
+ * `quality.ts` and in the tests goes through.
  */
-export function shade(aircraft: Aircraft, view: ShadeView, options: ShadeOptions = {}): ShadedImage {
+export function shadeFrame(aircraft: Aircraft, view: ShadeView, options: ShadeOptions = {}): ShadedImage {
   const model = buildAirframe(aircraft);
   const pilot = view === 'pilot';
   const selected = airframeParts();
@@ -1302,8 +1365,14 @@ export function shade(aircraft: Aircraft, view: ShadeView, options: ShadeOptions
 
   for (let sampleY = 0; sampleY < supersample; sampleY += 1) {
     for (let sampleX = 0; sampleX < supersample; sampleX += 1) {
-      passRgb.fill(0);
-      passDisplay.fill(0);
+      // The pilot pass writes every pixel of `passRgb` and `passDisplay` — the field is drawn before
+      // the model, over the whole frame — so those two need no clearing there; the two orthographic
+      // views are a single pass into arrays that were allocated at zero. The depth, the coverage, the
+      // ground and the shadow are masks that are *added to*, so each is cleared on every sample.
+      if (!pilot) {
+        passRgb.fill(0);
+        passDisplay.fill(0);
+      }
       passDepth.fill(Infinity);
       passCoverage.fill(0);
       passGround?.fill(0);
@@ -1422,6 +1491,71 @@ export function shade(aircraft: Aircraft, view: ShadeView, options: ShadeOptions
     parts,
     triangles: triangles.length,
   };
+}
+
+/**
+ * The memo's key: **everything in `ShadeOptions` that changes a pixel**, normalised to the value the
+ * renderer actually uses.
+ *
+ * A cache keyed on less than the whole input is a wrong answer waiting for the second caller: `side`
+ * and `plan` change with `pxPerMetre` (the drawing frame's own scale, and the mask's), and `pilot`
+ * changes with the distance, the station's azimuth and the frame size. The unresolved option is not
+ * part of the key — `{}` and `{ distanceM: 30 }` ask for the same picture, so they must find one
+ * entry — and the aircraft is not in the string because `shade` keys the table by the aircraft object
+ * itself: two airframes are two models, whatever they are named.
+ */
+export function shadeKey(view: ShadeView, options: ShadeOptions = {}): string {
+  return [
+    view,
+    options.pxPerMetre ?? DEFAULT_PX_PER_METRE,
+    options.distanceM ?? DEFAULT_PILOT_DISTANCE_M,
+    options.azimuthDeg ?? PILOT_STATION_AZIMUTH_DEG,
+    options.widthPx ?? PILOT_VIEW_WIDTH_PX,
+    options.heightPx ?? PILOT_VIEW_HEIGHT_PX,
+  ].join('|');
+}
+
+/**
+ * The rendered frames, one per (aircraft, view, options): a `T5` pilot frame is 1920 x 1080 drawn four
+ * times per pixel and it is re-read by every assertion about it.
+ *
+ * The picture is a **pure function of the model and the frame**, so rendering it twice cannot teach a
+ * caller anything the first render did not: it only costs 1.3 s a call and, on a loaded machine, the
+ * worker's "onTaskUpdate" round trip that turns a passing suite into an unhandled error. Memoising
+ * here — at the one level every caller in `quality.ts` and in the tests goes through — is what makes
+ * the measurement cheaper without making it weaker: not one threshold, not one pin and not one
+ * sub-sample moves.
+ *
+ * Keyed by the aircraft **object** and by `shadeKey`, so a different model, a different station or a
+ * different frame size is a different picture and a miss, and the two defaults that are equal are one
+ * entry. The image is returned by reference and shared: a `ShadedImage` is treated as read-only by
+ * every reader in this repository, and `shadeFrame` is the way to get an independent copy of the
+ * bytes — which is what `tests/presentation.test.ts` compares, byte for byte, so the memo can never
+ * hide a nondeterministic render.
+ */
+const SHADE_MEMO = new WeakMap<Aircraft, Map<string, ShadedImage>>();
+
+/**
+ * The picture of one view of one aircraft, rendered once per run and reused.
+ *
+ * `shadeFrame` draws it; this is the memoised reading every report and every test uses. Determinism
+ * is unchanged and unweakened: the same key returns the same bytes because it returns the same
+ * buffer, and `shadeFrame` still draws byte-identical bytes from scratch (the test asserts both).
+ */
+export function shade(aircraft: Aircraft, view: ShadeView, options: ShadeOptions = {}): ShadedImage {
+  const key = shadeKey(view, options);
+  let frames = SHADE_MEMO.get(aircraft);
+  if (frames === undefined) {
+    frames = new Map<string, ShadedImage>();
+    SHADE_MEMO.set(aircraft, frames);
+  }
+  const cached = frames.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const image = shadeFrame(aircraft, view, options);
+  frames.set(key, image);
+  return image;
 }
 
 /**
