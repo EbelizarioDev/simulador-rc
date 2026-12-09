@@ -392,10 +392,13 @@ were the photograph-scaled 0.094 m behind the CG: the factory lateral reference'
 the static split from 43.9 % on the nose to **16.1 %**, and with the mains almost under the CG the
 elevator only has to unload a nose wheel carrying 1.72 N. That is what halved the run — the gear
 stations, not a recalibration. The nose wheel leaves first, at **8.86 m/s**, 2.05 m/s before the
-mains. How much of that is the elevator's is a sweep, not a number: the run shortens, the lift-off
-speed drops and the attitude steepens with stick in, and with the elevator fully back the nose wheel
-unloads at **8.53 m/s** — the bottom of the 8.5–9 m/s at which a trainer rotates, where the 0.094 m
-arm left it at 10.43 m/s — and the airframe follows at 9.28 m/s. Hands off, with the elevator
+mains, with **6.98 m** of the run behind it: the airframe then covers **5.90 m** rotating onto its
+main wheels before it is off — rotation-to-lift-off distance, which is lift-off distance minus
+nose-up distance and adds no band of its own. How much of that is the elevator's is a sweep, not a
+number: the run shortens, the lift-off speed drops and the attitude steepens with stick in, and with
+the elevator fully back the nose wheel unloads at **8.53 m/s** — the bottom of the 8.5–9 m/s at
+which a trainer rotates, where the 0.094 m arm left it at 10.43 m/s — and the airframe follows at
+9.28 m/s. Hands off, with the elevator
 centred, the model takes itself off from 0.8 of throttle upward (48.99 m, 41.96 m and 37.04 m at
 0.8, 0.9 and 1, all at 14.0–14.3 m/s) and will not leave at half within 60 s, because the same
 positive `Cm0` that S9's hands-off level flight needs will not let the nose sit down once the wing
@@ -537,7 +540,7 @@ model's is the owner's own reading of the takeoff in note 7, and it is labelled 
 | Turn radius, 30° bank at cruise | 31 m (30–32, provisional) | **31.8 m** at 30.6° bank and 13.32 m/s, with **1.1° of sideslip** | **conditionally met against a provisional target** — see note 4 |
 | Hands-off spiral from 30° of bank at cruise | bank decreases to 3–12° in 10 s and never passes its entry (provisional) | **30.0° → 6.4°** in ten seconds, 3.0 m of height lost, no steepening | **conditionally met against a provisional target** — see note 4 |
 | Max level speed | ~17 m/s (61 km/h) | **15.70 m/s** (56.5 km/h) at full throttle, elevator 0.137 forward of centred | **not met**, 8 % below — see note 5 |
-| Takeoff: ground run to lift-off | 6.08–7.60 m (provisional) | **12.88 m** in **2.008 s**, off at 10.91 m/s and 4.48° nose up | **not met against a provisional target**, 1.7 × the top — see note 6 |
+| Takeoff: ground run to lift-off | 6.08–7.60 m (provisional) | **12.88 m** in **2.008 s**, off at 10.91 m/s and 4.48° nose up, with the nose wheel off at **6.98 m** and **5.90 m** of rotation after it | **not met against a provisional target**, 1.7 × the top — see note 6 |
 | Takeoff: speed at lift-off | 8.36–9.09 m/s (provisional) | **10.91 m/s** = 1.50 × the 7.27 m/s stall, 20 % above the band's top | **not met against a provisional target** — see note 6 |
 | Takeoff: pitch at lift-off | 7.41–9.33° (provisional) | **4.48°** nose up at half stick, below the band: it leaves on speed, not on attitude. Full stick reaches 9.03°, inside it | **not met against a provisional target** at the flown rotation, 2.9° flat — see note 6 |
 | Takeoff: climb five seconds after lift-off | none claimed | **+2.41 m/s** five seconds after the wheels leave | informational: the excess-power identity is a steady rate and this is a transient — see note 6 |
@@ -668,7 +671,12 @@ state and is marked provisional in §3 — §3 had no strip row before this meas
 The takeoff is the miss, and its shape is what points at the cause. Ground run **12.88 m** against a
 derived 6.08–7.60 m, **1.7 × the top**; lift-off at **10.91 m/s**, which is **1.50 × the 7.27 m/s
 stall speed and 20 % above a band built from 1.15–1.25 × stall**; time to lift-off **2.008 s**
-against 1.30–1.48 s; pitch at lift-off **4.48°** against a floor of 7.41°, **2.9° flat**.
+against 1.30–1.48 s; pitch at lift-off **4.48°** against a floor of 7.41°, **2.9° flat**. The two
+events the rotation is made of are 46 % of that run: the nose wheel is off at **6.98 m**, and the
+**5.90 m** from there to the mains leaving is the rotation distance, measured as lift-off distance
+minus nose-up distance. Full stick shortens the same window to **1.68 m** (nose wheel off at
+**6.32 m**, mains at **8.00 m**), so the stick does not only shorten the run — it shortens the
+rotation by a factor of 3.5.
 Nose-wheel and main stations (`odd/tasks/airframe-fidelity.md` L15 and L18): the owner's measure puts
 the nose axle 0.12 m ahead of the CG, and the factory lateral reference puts the main axles **0.023 m**
 behind it, which is a **0.143 m** wheelbase and a static split of **16.1 %** on the nose. The
@@ -776,6 +784,73 @@ and neither is tuned away: the three candidate causes, and the order his own sto
 them in, are at the end of note 6 and in §7.8 — **A11's elevator authority**, **whether the
 published 10 mm low-rate throw is really what he flies**, and **the blown wing this model does not
 have**.
+
+## 9. Asymmetries — derived, estimated, or declared not modelled
+
+S6 of `odd/tasks/realism-pass.md` draws this line: **every asymmetry enters only when it is derived
+from the airframe's geometry or measured on the owner's aircraft, and everything else is declared
+not modelled.** Nothing in this section is a new term — no coefficient was added for it and no
+estimate is promoted to a measurement — it is the inventory, so a later round cannot slip a realism
+effect in while claiming this file already said it was there.
+
+| Asymmetry | Status | Where it comes from |
+|---|---|---|
+| Thrust line above the CG | **modelled, derived** | A15: the motor's own point mass sits 0.02 m above the CG, so thrust supplies a nose-down `T × 0.02 m` — 0.12 N·m at 7.3 m/s in the takeoff run — and the term is exactly zero at closed throttle |
+| Propeller slipstream over the tailplane | **modelled, derived** | A15: the contracted tube is 0.52 of the tailplane's span where it meets it, and the model averages the blown and unblown halves. Derived from the disc, the tailplane's span and the 1.03 m station, not declared |
+| Elevator, aileron and rudder power | **modelled, derived from geometry through an estimate** | A6/A7 turn the published throws into angles (elevator 0.167 rad, aileron 0.146, rudder 0.216), and `derivatives.ts` builds `Cm_δe`, `Cl_δa` and `Cn_δr` from the tail volumes, the aileron's share of the chord and its arm as a fraction of the semi-span — geometry, times A11's textbook surface effectiveness (0.5 / 0.4 / 0.45) |
+| Static load split and braking load transfer | **modelled, derived** | The 0.12 m nose arm and the 0.023 m mains' arm give a 0.143 m wheelbase and **16.1 %** of the weight on the nose; braking moves the load onto that arm, which is what rolls the airframe over the outer main in 2.20 s at 1.5 m/s on a hard pedal |
+| Nose-wheel steering geometry | **modelled, derived** | `wheelbase / tan(20°) = 0.3918 m`, the linkage's own limit; the measured 0.6234 m turn is the tyres reaching their grip first |
+| Lateral set: `Cl_β` −0.09, `Cn_β` 0.09, the damping terms | **modelled, estimated, not measured** | A16: textbook magnitudes calibrated against the provisional §3 targets. Settled by the owner's §7.4 flight, not by a measurement in hand |
+| P-factor — asymmetric blade loading at angle of attack | **not modelled** | The propeller's force is along body X; no term turns it with `α` |
+| Torque reaction and the swirl the slipstream carries | **not modelled** | Already declared in the tailplane's own assumption text beside `tailSlipstreamFactor`: the atmosphere is a translating air mass and nothing rotates it behind the propeller |
+| The slipstream over the wing and the fuselage | **not modelled** | Same place: the jet reaches the tailplane only, which is the third candidate cause of the takeoff MISS in note 6 and §7.8 |
+| The reduced angle of attack a blown tail sees | **not modelled** | Same place: the model raises the tail's dynamic pressure, it does not turn the flow the tail meets |
+| The vertical fin inside the slipstream | **not modelled** | Same place |
+| Thrust asymmetry in yaw | **not modelled** | The motor's station is `y = 0`, so `r × F` has a pitch component only: thrust cannot yaw this airframe |
+| Asymmetric stall, the wing drop at the lift ceiling | **not modelled** | §7.6: the lift curve is symmetric, so the model cannot drop a wing at all. The owner's answer to §7.6 is the specification for a term that does not exist yet |
+| Propeller gyroscopic precession | **not modelled** | `rigid-body.ts` carries the inertia cross-product term and nothing gyroscopic from the rotor |
+| Crosswind | **modelled in the air, absent from the ground rows** | A crosswind is the air mass's own velocity and reaches every surface through the aerodynamics; there is no separate ground-side crosswind term, and the §7.8 taxi rows are flown in the still air the harness uses, which is why their 0.10 mm of drift is the contact solve's creep and not a steering result |
+
+## 10. Turbulence as a declared day, measured by trajectory dispersion
+
+S6 asks for gusts as **declared, reproducible day data whose intensity is measured by trajectory
+dispersion**, never an "effects" dial. The measurement is `tests/scenario/gusts.test.ts`; it adds no
+runtime behaviour, no coefficient and no dial, and the declared day itself — the 2.5 m/s steady wind
+and the 1.5 m/s RMS per axis that `src/app/flight.ts` and `tools/demo/flight.ts` already offer — is
+unchanged.
+
+**Configuration.** The trim state (the start every air scenario uses), the sticks held fixed at the
+trim throttle for the whole run, and twelve fixed seeds (`1 … 12`) of one declared day: identical
+mean wind, identical gust RMS, the seed fixing only the frequencies and phases. The horizon is 20 s,
+sampled at the 40 fixed simulated times `t = 0.5 … 20 s` (`t = 0` is the same state for every run and
+is excluded). It is open-loop flight: no pilot, no re-trim, no feedback.
+
+**The statistic.** For seed `s`, its **radial separation** is
+`sqrt(mean_k |p_s(t_k) - p_mean(t_k)|²)` — the RMS distance, over the sample times, between that
+seed's position and the position of the constant-mean-wind trajectory (the same day with
+`turbulence: 0`). The **ensemble RMS radial distance** is the same number pooled over the twelve
+seeds. The **terminal endpoint dispersion** is `sqrt(mean_s |p_s(T) - mean_s p_s(T)|²)` at
+`T = 20 s`: how far the endpoints are spread about their own centroid, which needs no reference path
+at all.
+
+| Measured | Value |
+|---|---|
+| Per-seed RMS radial separation, 20 s | **3.02–79.19 m** across the twelve seeds, mean 30.73 m |
+| Ensemble RMS radial distance, 20 s | **38.19 m** |
+| Terminal endpoint dispersion, 20 s | **78.37 m** |
+| Ensemble RMS at 5 / 10 / 15 / 20 s | **2.99 / 8.97 / 20.78 / 38.19 m** |
+| Terminal dispersion at 5 / 10 / 15 / 20 s | **4.70 / 18.58 / 43.85 / 78.37 m** |
+| Constant-mean-wind vs still air, RMS / endpoint | **18.29 m / 35.02 m** — the baseline the ensemble is measured against |
+| Declared 1.5 → 3.0 m/s RMS per axis | ensemble **38.19 → 102.07 m**, terminal **78.37 → 144.31 m** |
+| Declared RMS zero | **0 m exactly**, both statistics |
+| Repeatability | the same twelve seeds twice give identical traces and identical statistics |
+
+The numbers are large because the flight is open-loop: a gust leaves the airframe in a shallow bank,
+the bank turns the path, and the headings accumulated by 20 s are what the terminal figure mostly
+measures. That is why the horizon is part of the statistic and the growth at 5, 10, 15 and 20 s is
+tabled with it rather than quoting only the last row. Nothing here is a target and nothing was tuned
+toward it: the measurement exists so that "the gusty day is 1.5 m/s RMS per axis" is a number with a
+reproducible dispersion behind it instead of a description.
 
 Sources: FMS 1220mm Ranger V2 manual (MAN-G0275) · FMS product page · hobbyzone /
 hobbiesdirect / wheelspin spec sheets · Cessna 152 spec sheets (AOPA, Wikipedia,

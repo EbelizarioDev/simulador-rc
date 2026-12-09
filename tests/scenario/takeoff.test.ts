@@ -239,6 +239,21 @@ const GENTLE = takeoff(0.2);
 const HARD = takeoff(1);
 
 /**
+ * The rotation distance: the strip the airframe covers between the nose wheel
+ * leaving the plane and the mains leaving it, metres.
+ *
+ * It is not a second measurement. `Takeoff` already reports both events, the
+ * nose-up distance and the distance at lift-off, so the rotation is the one
+ * minus the other — the same two numbers the scenario's own history was read
+ * from — and it is defined here once so a pin cannot drift from its arithmetic.
+ * Null when the nose wheel had not left by the time the mains did, which is the
+ * one case where there is no rotation to measure.
+ */
+function rotationDistanceM(run: Takeoff): number | null {
+  return run.noseUpDistanceM === null ? null : run.distanceM - run.noseUpDistanceM;
+}
+
+/**
  * Hands off: the same run with the elevator centred, at each throttle setting.
  * Null means it stayed on the strip for the whole minute.
  */
@@ -466,5 +481,39 @@ describe('takeoff from the strip at full throttle', () => {
     // The five seconds are the same five the run was measured over, so the
     // number belongs to the airframe and not to a different sample.
     expect(mean([TAKEOFF.speed5sMs, TAKEOFF.speedMs])).toBeGreaterThan(TAKEOFF.speed5sMs);
+  });
+
+  it('measures the rotation distance: 5.90 m at half stick and 1.68 m on the stop', () => {
+    // The strip between the two events the scenario already reads, pinned as its
+    // own number. Rotation-to-lift-off distance is lift-off distance minus
+    // nose-up distance: nothing new is flown and no band is claimed — §3 has no
+    // target for it, so this is the measurement the owner's §7.8 replaces, like
+    // every other strip row in this file.
+    const pilot = rotationDistanceM(TAKEOFF) as number;
+    const hard = rotationDistanceM(HARD as Takeoff) as number;
+    const gentle = rotationDistanceM(GENTLE as Takeoff) as number;
+    expect(pilot).toBeCloseTo(TAKEOFF.distanceM - (TAKEOFF.noseUpDistanceM as number), 12);
+
+    // The pilot's half stick: the nose wheel is off at 6.98 m of a 12.88 m run,
+    // so the airframe spends 5.90 m rotating onto its mains.
+    expect(TAKEOFF.noseUpDistanceM as number).toBeGreaterThan(6.95);
+    expect(TAKEOFF.noseUpDistanceM as number).toBeLessThan(7.02);
+    expect(pilot).toBeGreaterThan(5.86);
+    expect(pilot).toBeLessThan(5.94);
+
+    // Full stick: the nose wheel leaves at 6.32 m — earlier, because the unload
+    // is earlier — and the mains follow 1.68 m later, so the stick does not only
+    // shorten the run, it shortens the rotation by a factor of 3.5.
+    expect((HARD as Takeoff).noseUpDistanceM as number).toBeGreaterThan(6.29);
+    expect((HARD as Takeoff).noseUpDistanceM as number).toBeLessThan(6.36);
+    expect(hard).toBeGreaterThan(1.64);
+    expect(hard).toBeLessThan(1.72);
+    expect(hard).toBeLessThan(pilot);
+    expect(hard).toBeLessThan(gentle);
+
+    // And it is a window on the strip, not a rounding of the run: the rotation is
+    // a fraction of the ground run at both sticks.
+    expect(pilot).toBeLessThan(TAKEOFF.distanceM);
+    expect(hard).toBeLessThan((HARD as Takeoff).distanceM);
   });
 });

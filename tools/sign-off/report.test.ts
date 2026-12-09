@@ -54,6 +54,7 @@ import {
   sideslipOf,
   trimmedState,
   trimOf,
+  wheelClearances,
   wrapAngle,
 } from '../../tests/scenario/harness';
 
@@ -660,6 +661,10 @@ function attitudeCarryingWeightDeg(speedMs: number): number {
 
 interface Takeoff {
   readonly distanceM: number;
+  /** Distance covered when the nose wheel first left the plane, metres; null if it never did. */
+  readonly noseUpDistanceM: number | null;
+  /** Lift-off distance minus the nose-up distance: the strip spent rotating, metres. */
+  readonly rotationDistanceM: number | null;
   readonly timeS: number;
   readonly speedMs: number;
   readonly pitchDeg: number;
@@ -669,6 +674,7 @@ interface Takeoff {
 /** Full throttle from rest, elevator neutral until rotation, then half up, held five seconds. */
 function measureTakeoff(): Takeoff {
   let liftOffIndex = -1;
+  let noseUpDistanceM: number | null = null;
   let distanceM = 0;
   let speedMs = 0;
   let pitchDeg = 0;
@@ -684,6 +690,10 @@ function measureTakeoff(): Takeoff {
       }),
     30,
     (index, current) => {
+      const nose = wheelClearances(aircraft, current).nose;
+      if (noseUpDistanceM === null && nose > LIFTOFF_CLEARANCE_M) {
+        noseUpDistanceM = current.position.x;
+      }
       if (liftOffIndex < 0 && lowestClearance(aircraft, current) > LIFTOFF_CLEARANCE_M) {
         liftOffIndex = index;
         distanceM = current.position.x;
@@ -698,6 +708,8 @@ function measureTakeoff(): Takeoff {
 
   return {
     distanceM,
+    noseUpDistanceM,
+    rotationDistanceM: noseUpDistanceM === null ? null : distanceM - noseUpDistanceM,
     timeS: liftOffIndex / STEPS_PER_SECOND,
     speedMs,
     pitchDeg,
@@ -966,7 +978,11 @@ const ROWS: readonly Row[] = [
     id: '7.8',
     manoeuvre: 'Despegue, rotación, rueda de nariz, aterrizaje',
     model:
-      `despegue ${fixed(TAKEOFF.distanceM, 1)} m, ${fixed(TAKEOFF.timeS, 2)} s, ${fixed(TAKEOFF.speedMs, 2)} m/s, ${fixed(TAKEOFF.pitchDeg, 2)}°, +${fixed(TAKEOFF.climbRate5sMs, 2)} m/s a 5 s` +
+      `despegue ${fixed(TAKEOFF.distanceM, 1)} m, ${fixed(TAKEOFF.timeS, 2)} s, ${fixed(TAKEOFF.speedMs, 2)} m/s, ${fixed(TAKEOFF.pitchDeg, 2)}°` +
+      (TAKEOFF.rotationDistanceM === null
+        ? ''
+        : `, nariz arriba ${fixed(TAKEOFF.noseUpDistanceM as number, 2)} m y rotación ${fixed(TAKEOFF.rotationDistanceM, 2)} m`) +
+      `, +${fixed(TAKEOFF.climbRate5sMs, 2)} m/s a 5 s` +
       ` · aterrizaje ${fixed(LANDING.sinkMs, 2)} m/s a ${fixed(LANDING.speedMs, 2)} m/s, ${fixed(LANDING.pitchDeg, 2)}°, ${fixed(LANDING.rolloutM, 2)} m` +
       ` · giro ${fixed(NOSEWHEEL.radiusM, 2)} m, pedal ${fixed(NOSEWHEEL.pedalAtTaxi, 2)} / ${fixed(NOSEWHEEL.pedalAtSpeed, 2)}`,
     band:
@@ -1265,6 +1281,19 @@ describe('sign-off report', () => {
     expect(TAKEOFF.speedMs).toBeLessThan(11.0);
     expect(TAKEOFF.pitchDeg).toBeGreaterThan(4.3);
     expect(TAKEOFF.pitchDeg).toBeLessThan(4.6);
+    // The rotation distance, mirrored from the scenario and printed in the row:
+    // the nose wheel is off 6.98 m into the 12.88 m run and the mains follow
+    // 5.90 m later. Rotation is lift-off distance minus nose-up distance, and
+    // both halves of it are the harness' own numbers, not a second measurement.
+    expect(TAKEOFF.noseUpDistanceM as number).toBeGreaterThan(6.95);
+    expect(TAKEOFF.noseUpDistanceM as number).toBeLessThan(7.02);
+    expect(TAKEOFF.rotationDistanceM as number).toBeCloseTo(
+      TAKEOFF.distanceM - (TAKEOFF.noseUpDistanceM as number),
+      12,
+    );
+    expect(TAKEOFF.rotationDistanceM as number).toBeGreaterThan(5.86);
+    expect(TAKEOFF.rotationDistanceM as number).toBeLessThan(5.94);
+    expect(ROWS[7]?.model).toContain('rotación 5.90 m');
     expect(TAKEOFF.climbRate5sMs).toBeGreaterThan(0);
     expect(TAKEOFF.climbRate5sMs).toBeLessThan(TAKEOFF.speedMs);
     // The row's MISS: the airframe leaves the strip above the derived band, so
