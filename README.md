@@ -57,6 +57,32 @@ runs at the core's fixed 1/250 s step behind the same real-time accumulator the 
 There is no rotation animation and no "feel better" fudge: the model's known takeoff MISS (late,
 flat rotation: see `docs/calibration/ranger-v2-1220.md` §7.8) is what you will see.
 
+The page also makes a sound, and **every bit of it is synthesised in code**: no sample, no
+recording, no fetched asset, no new dependency. Three voices follow the state the core returned.
+The motor's tone sits on the propeller shaft's own rate — the same derivation the mesh's propeller
+turns by — so it is `designRpm / 60` times the throttle the model is being handed: 150 Hz on the
+Ranger and 138 Hz on the Cub at full throttle. The propeller adds a blade-pass tone at the blade
+count times that rate (300 Hz and 277 Hz), which is what two blades passing a point *means*. The
+wind's level follows the **indicated** airspeed, the air-relative speed the HUD shows and not the
+ground speed, so an airframe parked in a gale still hears the wind. Close the throttle and the motor and the
+propeller fall to nothing while the wind stays: that is the glide, and it is the one thing the sound
+exists to say that the numbers do not.
+
+**The sound starts on a real gesture.** Browsers refuse to start audio outside one, so nothing is
+played until the first key press or mouse click on the page, and it stays on from there. It is
+silenced on `R` (back on the strip at rest, on that frame) and retuned on `M` to the aircraft you
+switched to, at that aircraft's own rpm and blade count. **A browser without Web Audio flies exactly
+as it did — silently**; the rig reports itself unavailable and does nothing at all.
+
+Where those frequencies come from is stated rather than dressed up: they are the **kinematics of
+derived data**. `designRpm` is itself an estimate for the Ranger (9 000 rpm) and arithmetic for the
+Cub (8 300 rpm, from its data file), there is no tachometer reading and no acoustic measurement of
+either model in this repository, so 150 Hz / 300 Hz are what that number and that blade count
+describe — not a claim about how the owner's aeroplane sounds. The three levels, the wind's filter
+and the envelope (a first-order spool with an 80 ms time constant, stepped from the same 0.25 s
+frame cap the physics uses) are declared **timbre choices** in `src/core/audio.ts`, kept as named
+constants so they can be changed in one place.
+
 | Key | What it does |
 |---|---|
 | `W` / `S` | throttle up / down |
@@ -177,12 +203,13 @@ Two runs print byte-identical output, because the core has no clock and the demo
 | `src/core/rigid-body.ts` | the rotational equation with the full inertia tensor |
 | `src/core/simulation.ts` | the fixed 1/250 s 6DOF integrator and `FlightState` |
 | `src/core/atmosphere.ts` | still air, wind, seeded gusts as a function of simulated time |
+| `src/core/audio.ts` | the sound as numbers: shaft and blade-pass frequencies, the wind from the airspeed, the envelope, seeded noise |
 | `src/core/trim.ts` | the trim point the airframe holds hands-off, solved once per airframe, and `Cm0` derived from it |
 | `src/sim/telemetry.ts` | the telemetry frame and its 5 s ring buffer at 100 Hz |
 | `src/sim/replay.ts` | replay from an input script on the core's own fixed step; ten minutes of flight takes ~0.4 s here against M1's one-second criterion |
 | `src/data/aircraft/` | the airframe parameters, each value with provenance and assumption |
 | `src/render/` | the 3D scene: airframe geometry from the data file, world, cameras, viewer |
-| `src/app/` | the browser app: the one physics path, the input ramp, the fixed-step clock, the HUD |
+| `src/app/` | the browser app: the one physics path, the input ramp, the fixed-step clock, the HUD, and the synthesised sound |
 | `index.html` | the page, and the only place in the program that reads a clock |
 | `tools/demo/` | the terminal demo: fixed-step real-time loop, keyboard, HUD, smoke mode |
 | `tests/unit/` | one module at a time, plus the conventions they pin |

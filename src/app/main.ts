@@ -33,6 +33,15 @@
  * repeats as well would double it, a repeated `F` would skip a flap setting, and a
  * repeated `M` would cycle past the aircraft the owner wanted.
  *
+ * **The sound is the same state, one graph away.** `src/app/audio.ts` is handed this
+ * file's per-frame airspeed and lever and turns them into motor, propeller and wind
+ * levels; it is unlocked from the two gestures the page already hears, because a
+ * browser will not start audio without one, and it is silenced on `R` and retuned on
+ * `M` beside the flight and the model. Nothing here computes a frequency or a level:
+ * the derivations are in `src/core/audio.ts` and the shaft rate is the propeller's
+ * own (`propellerRevolutionsPerSecond` in `src/render/airframe.ts`), so the picture
+ * and the sound cannot drift.
+ *
  * The mouse belongs to the `free` camera and to nothing else: left-drag orbits,
  * the wheel changes the distance, right-drag pans the focus. The handlers live
  * here, beside the keyboard, because `src/render/cameras.ts` is pure arithmetic —
@@ -44,6 +53,7 @@
 import { FIXED_STEP_SECONDS } from '../core/simulation';
 import { defaultAircraft, nextAircraft, type AircraftEntry } from '../data/aircraft/registry';
 import { Viewer } from '../render/viewer';
+import { AudioRig, browserAudioContext } from './audio';
 import { AppFlight } from './flight';
 import { HudOverlay, hudRows } from './hud';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
@@ -121,7 +131,19 @@ export function startViewer(host: FrameHost): void {
   window.addEventListener('resize', resize);
   resize();
 
+  // The sound, built for the airframe the page opened on and started by the first
+  // real gesture. A page without Web Audio gets a rig that reports itself
+  // unavailable and does nothing at all; the flight is not affected either way.
+  const audio = new AudioRig(selected.aircraft, { createContext: browserAudioContext });
+
+  window.addEventListener('pointerdown', () => {
+    audio.unlock();
+  });
+
   window.addEventListener('keydown', (event) => {
+    // Before the repeat check, because a held key is still a gesture and this is
+    // idempotent: the graph is built once and only a suspended context resumes.
+    audio.unlock();
     if (event.repeat) {
       return;
     }
@@ -139,6 +161,9 @@ export function startViewer(host: FrameHost): void {
       pilot.useAircraft(selected.aircraft);
       pilot.centre();
       viewer.setAircraft(selected.aircraft);
+      // The new airframe's own rpm and blade count, from silence: the previous
+      // model's frequency is not left humming under the new one.
+      audio.setAircraft(selected.aircraft);
       return;
     }
     pilot.press(event.code);
@@ -247,10 +272,17 @@ export function startViewer(host: FrameHost): void {
     if (pilot.takeReset()) {
       flight.reset();
       pilot.centre();
+      // `R` is not a transient: the flight is back on the strip at rest, so the
+      // sound is at rest on this frame rather than spooling down over eighty ms.
+      audio.reset();
     }
     if (pilot.windOn !== flight.windOn) {
       flight.setWind(pilot.windOn);
     }
+
+    // One reading per frame, shared by the sound and the HUD: the airspeed the
+    // owner hears is the airspeed the instruments show, derived once.
+    const readings = flight.readings();
 
     // The model is placed from the core's state every frame; real time only drives
     // the propeller and the wheels, so it is clamped as the physics clock clamps it.
@@ -260,9 +292,13 @@ export function startViewer(host: FrameHost): void {
       flight.controls,
     );
 
+    // The sound follows the same state: the lever the core was handed and the
+    // air-relative speed above. The adapter clamps a stalled frame itself.
+    audio.update(flight.controls.throttle, readings.airspeed, elapsed);
+
     if (now - lastHud >= HUD_PERIOD_MS) {
       lastHud = now;
-      hud.update(hudRows(flight.readings(), viewer.cameras.mode, flight.aircraft));
+      hud.update(hudRows(readings, viewer.cameras.mode, flight.aircraft));
     }
 
     host.scheduleFrame(frame);

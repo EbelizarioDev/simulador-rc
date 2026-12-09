@@ -20,7 +20,10 @@
  *    (`flownDeflectionRad`), the flaps at `flapDeflectionRad` of the lever the core
  *    was handed, and the third wheel at the core's own `steerAngle`;
  * 3. the propeller at the airframe's design rpm times the throttle and the wheels
- *    at the ground speed over the tyre radius.
+ *    at the ground speed over the tyre radius. The propeller's rate is
+ *    `propellerRevolutionsPerSecond`, and it is the **only** derivation of it: the
+ *    synthesised sound (`src/app/audio.ts`) asks the same function, so what the
+ *    owner hears and what he sees turning cannot drift apart.
  *
  * The flaps are the one moving surface an airframe may not have: the group is optional in the data
  * (`S8`), so the model carries no flap part on an airframe that declares none, and drives the two
@@ -930,6 +933,25 @@ function clampStick(value: number): number {
 }
 
 /**
+ * How fast the propeller turns, revolutions per second — **the one derivation**.
+ *
+ * The mesh's per-frame path turns `propeller` by `-2 * pi * this * dt`, and
+ * `src/app/audio.ts` asks the same function for the shaft rate it becomes a motor
+ * tone and a blade-pass frequency. Two consumers, one number: change the rule here
+ * and the picture and the sound move together, so a propeller that looks like it
+ * is turning at 9 000 rpm cannot sound like one at 3 000. `designRpm` is the
+ * airframe's own data (and is itself derived — see the data file's provenance
+ * note), and the lever is the throttle the core is being handed: there is no
+ * invented idle and no easing, exactly as the picture has always turned.
+ *
+ * `tests/render/audio.test.ts` measures the *mesh's* rotation against this, so the
+ * shared claim is checked on the model and not on the source.
+ */
+export function propellerRevolutionsPerSecond(aircraft: Aircraft, throttle: number): number {
+  return (aircraft.thrust.designRpm / 60) * throttle;
+}
+
+/**
  * A deflection angle, with `-0` normalised to `+0`.
  *
  * A negated zero is numerically neutral but not *the same value* as zero, and a
@@ -1233,8 +1255,9 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
         return;
       }
       // The propeller turns at the airframe's own design rpm, so a throttle
-      // change is the only thing that changes it — no invented idle, no blur.
-      const revolutionsPerSecond = (aircraft.thrust.designRpm / 60) * controls.throttle;
+      // change is the only thing that changes it — no invented idle, no blur. The
+      // rate is the shared derivation the sound is built from, not a second copy.
+      const revolutionsPerSecond = propellerRevolutionsPerSecond(aircraft, controls.throttle);
       propellerAngle -= 2 * Math.PI * revolutionsPerSecond * dt;
       propeller.rotation.x = propellerAngle;
 

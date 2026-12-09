@@ -43,7 +43,7 @@ import {
 } from '../../src/core/frames';
 import { restHeight, restingPitchRad, steerAngle } from '../../src/core/ground';
 import { initialState } from '../../src/core/simulation';
-import { buildAirframe, type AirframePartName } from '../../src/render/airframe';
+import { buildAirframe, propellerRevolutionsPerSecond, type AirframePartName } from '../../src/render/airframe';
 import { AIRFRAME_TEXTURE_FILES, airframeTextureRasters } from '../../src/render/airframe';
 import { artFiles } from '../../tools/art/generate';
 import { uvFamilyForPart } from '../../src/render/geometry';
@@ -652,6 +652,31 @@ describe('the controls and the propeller follow the pilot', () => {
       model.update(state, 1 / 60, { ...STICK, aileron: 0.5, rudder: -0.3, throttle: 0.4 });
     }
     expect(Object.values(model.parts).map((part) => part.geometry)).toEqual(geometries);
+  });
+
+  it('turns the propeller at the shared derivation the sound is built from', () => {
+    // T6 moved the revolutions-per-second arithmetic out of the per-frame block
+    // into `propellerRevolutionsPerSecond`, so `src/app/audio.ts` could ask the same
+    // function instead of keeping a second copy of "design rpm x throttle". This is
+    // the regression that pins the picture: the mesh still turns at exactly that
+    // rate, on the airframe's own data, for both models.
+    for (const aircraft of [AIRCRAFT, PA18]) {
+      const airframe = buildAirframe(aircraft);
+      const seconds = 0.05;
+      const throttle = 0.8;
+      airframe.update(initialState(), seconds, { ...STICK, throttle });
+      expect(propellerRevolutionsPerSecond(aircraft, throttle)).toBeCloseTo(
+        (aircraft.thrust.designRpm / 60) * throttle,
+        12,
+      );
+      expect(Math.abs(airframe.propeller.rotation.x)).toBeCloseTo(
+        2 * Math.PI * propellerRevolutionsPerSecond(aircraft, throttle) * seconds,
+        9,
+      );
+    }
+    // The Ranger's full throttle is still 9 000 rpm: 150 revolutions a second, 6
+    // turns in 50 ms.
+    expect(propellerRevolutionsPerSecond(AIRCRAFT, 1)).toBe(150);
   });
 
   it('allocates nothing and reads no clock in its per-frame path', () => {
