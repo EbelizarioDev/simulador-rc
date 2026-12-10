@@ -120,11 +120,19 @@ import {
   CalibrationScreen,
   adoptedPilot,
 } from './calibration';
+import {
+  CONFIGURATION_KEY,
+  currentConfiguration,
+  nextConfiguration,
+} from './configuration';
+import { configurationEntry } from '../data/config';
 import { AppFlight } from './flight';
 import { HudOverlay, hudRows } from './hud';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
 import { FrameSampler, PERF_KEY, perfRows } from './perf';
+
+export { CONFIGURATION_KEY, nextConfiguration };
 
 /** How often the HUD is rewritten: 25 Hz, the terminal demo's display rate. */
 export const HUD_RATE_HZ = 25;
@@ -275,6 +283,21 @@ export function startViewer(host: FrameHost): void {
       // A run in flight would be measuring the other model's frames, and its
       // label would name the aircraft that just left the screen. A completed
       // result is left alone: it keeps the label of the aircraft it measured.
+      perf.cancel('aircraft');
+      return;
+    }
+    if (event.code === CONFIGURATION_KEY) {
+      // The next of the eight generated configurations: an airframe change like
+      // `M`, through the same seam — back on the strip at rest, the keyboard,
+      // model and sound told, and a measurement in flight dropped.
+      const aircraft = configurationEntry(
+        nextConfiguration(currentConfiguration(flight.aircraft)),
+      ).aircraft;
+      flight.selectAircraft(aircraft);
+      pilot.useAircraft(aircraft);
+      pilot.centre();
+      viewer.setAircraft(aircraft);
+      audio.setAircraft(aircraft);
       perf.cancel('aircraft');
       return;
     }

@@ -109,6 +109,7 @@ constants so they can be changed in one place.
 | `G` | wind and seeded gusts on / off |
 | `R` | reset to the strip, at rest, sticks centred, flaps up |
 | `M` | next aircraft: the registry's other model, back on the strip at rest |
+| `N` | next of the eight generated configurations (structure / power / gear); the HUD shows wing loading and stall speed |
 | `C` | cycle the camera: chase, cockpit, side, free |
 | `P` | measure 8 s of frame time — the protocol is [below](#measure-the-frame-rate-s7) |
 | `I` | calibrate a radio or controller — [below](#calibrate-a-radio-or-controller-s4); session only |

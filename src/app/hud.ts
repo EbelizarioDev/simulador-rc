@@ -50,6 +50,7 @@ import {
 } from '../core/aircraft';
 import { aircraftLabel } from '../data/aircraft/registry';
 import { AIRCRAFT } from './flight';
+import { configurationEntryOf } from './configuration';
 import type { Readings } from './readings';
 
 const RADIANS_TO_DEGREES = 180 / Math.PI;
@@ -196,6 +197,22 @@ export function hudRows(
     // centred and the lever it reports is closed. It stays until the pilot resets,
     // which is why it is a value and not a message with a lifetime of its own.
     rows.push(inputNoticeRow(inputNotice));
+  }
+  const configuration = configurationEntryOf(aircraft);
+  if (configuration !== undefined) {
+    // What the axes changed, read from the contract: the label and the derived
+    // values the data side computed at load, never numbers typed here.
+    rows.push({
+      label: 'Config',
+      value: `${configuration.configuration.label}   [N: next configuration]`,
+    });
+    rows.push({
+      label: 'Derived',
+      value: `${fixed(configuration.derived.wingLoading, 1)} kg/m\u00b2   stall ${fixed(
+        configuration.derived.stallSpeed,
+        1,
+      )} m/s`,
+    });
   }
   if (readings.stalled && alphaMeaningful(readings)) {
     rows.push({
