@@ -41,8 +41,8 @@ stiffer, lower CD0, lower damage tolerance vs heavier, rougher, higher CD0, high
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
 | T1 | Configuration contract and data model: three axis-delta files, the combinator generating exactly eight configurations, the named default constant, delta application to the base trainer with validation, and load-time derivation (wing loading, aspect ratio, stall speed, inertia) that cannot contradict geometry | S2, S3, S4 | writer | — |
-| T2 | Per-axis scenario acceptance: one documented test per axis proving it measurably changes flight (gear/ground handling, power response and mass drift, structure drag and mass), and a pairwise test that no two of the eight are flight-identical | S5 | writer | — |
-| T3 | Browser picker and derived values: configuration selection in the viewer (key or picker), derived values displayed (wing loading, stall speed) beside the selection, wired to the same contract as T1 | S6 | writer (peer session, coordinated) | — |
+| T2 | Per-axis scenario acceptance: one documented test per axis proving it measurably changes flight (gear/ground handling, power response and mass drift, structure drag and mass), and a pairwise test that no two of the eight are flight-identical | S5 | writer | 765cbef |
+| T3 | Browser picker and derived values: configuration selection in the viewer (key or picker), derived values displayed (wing loading, stall speed) beside the selection, wired to the same contract as T1 | S6 | writer (peer session, coordinated) | 8ede9f7 |
 | T4 | Close: README/docs for the configuration axes and default, sign-off and suite green | S2, S6 | writer | — |
 
 Numbers are pinned from measurement, never guessed. A delta that cannot be derived or sourced is
