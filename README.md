@@ -23,7 +23,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 1020 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
+pnpm test          # 1023 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -129,9 +129,17 @@ has no proportional travel and there is no half stick to give it. The elevator k
 stick itself: `UP` is the stick pushed forward and the nose goes **down**, `DOWN` is the stick pulled
 back and the nose goes up. The throttle is a lever and not a stick — `W`/`S` move it one notch per
 press and it ramps while a key is held, and it stays where you leave it — and `B` ramps the brake to
-the pedal. A gamepad, when there is one, hands over an absolute stick position that the keys never
-overwrite (see the note in `src/app/input.ts`) — but only after `I` has calibrated it, because no
-axis index, inversion or endpoint of a device is guessed in this repository.
+the pedal. A device, when there is one, hands over an absolute position, and the keyboard
+arbitrates one channel at a time, reversibly (see the note in `src/app/input.ts`): a stick key owns
+its channel **only while it is held**, and on release the channel falls back to the device's own
+position; `W`/`S` own the throttle only while held, and letting go hands it back to the device's
+lever, which has kept moving underneath. A **radio's** throttle axis is that lever, mapped directly;
+a **console controller's** throttle is a virtual ratchet — the stick sweeps it at one full throttle
+per second and it **holds** where it was left when the stick springs back to centre (S6). None of
+that is guessed: only a pad `I` has calibrated is read at all, because no axis index, inversion or
+endpoint of a device is invented in this repository. A device lost mid-flight is the failsafe (S7):
+the sticks centre, the throttle closes, the HUD announces which device went, and the session and the
+keyboard keep flying — a key that was already held when the device went has to be pressed again.
 
 ### Calibrate a radio or controller (S4)
 
@@ -170,7 +178,60 @@ any storage, and closing the page forgets the calibration (S4 — saved profiles
 itself from the registration the page is flying, and a *different* pad starts empty rather than
 inheriting one transmitter's endpoints. And **no real device has been calibrated in this
 repository** — the recorded fixtures under `tests/fixtures/hid/` are synthetic and say so; the first
-real calibration is the owner's (T7).
+real calibration is the owner's (T7). The [acceptance procedure](#accept-a-real-radio-and-a-console-controller-s3)
+below is how he takes it.
+
+### Accept a real radio and a console controller (S3)
+
+S3's acceptance is two real devices flying this trainer in a browser — a radio **and** a console
+controller — the console's ratchet holding throttle with no input, and a device leaving mid-flight
+without losing the session. **None of it has been run in this repository.** The recorded streams
+under `tests/fixtures/hid/` are synthetic and say so, `GAMEPAD_PROFILES` in `src/app/main.ts` is
+empty on purpose, and no browser here has ever been handed a real transmitter. This procedure is the
+owner's to run, and what he records is its evidence. Run it once per device class and keep the two
+records separate: a transmitter and a gamepad are two calibrations, not one result.
+
+1. **Start the trainer.** `pnpm install`, then `pnpm run dev`, and open the URL Vite prints. Click
+the page once (or press a key): no browser starts the sound without a gesture, and the page must
+have focus to hear the keys; the pads are polled once per animation frame while it runs.
+2. **Connect the device.** For the **radio**, plug the trainer cable into the transmitter and the
+computer, switch the transmitter on, and select its USB/HID trainer mode if it has one. For the
+**console controller**, pair it or plug it in. Then **move a stick** (or press a button): a browser
+only lists a pad after it has sent at least one input, so a connected but untouched pad may not
+appear yet.
+3. **Open calibration and choose the class.** Press `I`, then `Radio` or `Console pad`. The panel
+names the pad the browser reported and says whether the page is already flying it. `I` closes it and
+keeps what was applied; `Esc` closes it and puts the previous registration back.
+4. **Assign the four axes.** Move one stick at a time — aileron, elevator, rudder, and throttle (a
+radio's lever, a console's throttle stick) — and give each channel the raw axis index whose number
+changed. Nothing is inferred from the pad's model, its standard mapping or an array position.
+5. **Invert and capture endpoints.** Invert any channel whose applied number moves the wrong way.
+Hold each stick at its low end, its centre and its high end and press **Set** beside each endpoint;
+a radio's throttle is a lever, so it has a low and a high end and no centre. Read the live table:
+raw is what the browser reported, applied is what the pilot receives, and the HUD's `Sticks` row
+shows it after expo (30 %), dual rate and trim.
+6. **Apply and fly it.** Keep both hands off the flight keys when you press **Use this device**, then
+press them again once it is applied: applying rebuilds the pilot, so a key that was held through it
+is no longer held. A refused mapping leaves the previous one working. Then fly: each stick must move
+the surface its label says, in the direction the keys give it, and the throttle must follow the
+radio's lever or the console's ratchet. Put a keyboard key down and release it and confirm the
+channel falls back to the device instead of to centre.
+7. **Verify the ratchet (console).** With the throttle stick, sweep the lever up and return the
+stick to centre: the throttle must **stay** where it was left, with no input, and the motor must keep
+the note it had. Sweep down and it holds the lower value the same way; full deflection moves one full
+throttle per second.
+8. **Verify the disconnect failsafe (both classes), in flight.** Unplug the radio, switch it off, or
+remove the console controller's battery or pairing. Within a frame the sticks must centre, the
+throttle must read zero, and the HUD must carry one announcement naming the device, ending
+`sticks centred · throttle closed · keyboard available`. The session must keep running, the keyboard
+must fly it again (a key held at the moment of the loss has to be pressed again), and the
+announcement must stay until `R` or `M`. Reconnect and, if the browser reports it under a new id,
+calibrate it again.
+9. **Record the run.** Write down the **browser and version**, the **operating system**, the
+**device model** and how it was connected (cable, or wireless with its adapter), the axis indices,
+inversions and endpoints that were applied, and what was observed at each step above — pass or fail
+in your own words, with the exact announcement the HUD showed. That record, one per device class, is
+S3's evidence; this repository holds none of it.
 
 `F` is a **ratchet**, not a spring: one press steps the flap lever to the next setting the airframe
 itself declares, and past its longest setting back to clean, so the stops come from the data file

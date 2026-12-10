@@ -10,7 +10,8 @@
  * whose constructor grew an argument to be asked how big its buffer is.
  *
  * The documentation half of the close is here for the same reason: the statements this task
- * reconciles were stale text, and text is what keeps them true or false.
+ * reconciles were stale text, and text is what keeps them true or false. The input close (T6) is
+ * pinned here the same way, beside the page it documents.
  */
 
 import { readFileSync } from 'node:fs';
@@ -219,5 +220,59 @@ describe('the documentation the close reconciles', () => {
     expect(PLAN).toMatch(/1080p/);
     expect(PLAN).toMatch(/30 m/);
     expect(ADR).toMatch(/[Ee]dge distance[^.]*not built/);
+  });
+});
+
+describe('the help text the input close reconciles', () => {
+  it('keeps every key in the page legend, with the behaviour the keys have', () => {
+    for (const key of ['W/S', 'A/D', 'F', 'B', 'G', 'R', 'M', 'C', 'I', 'P']) {
+      expect(INDEX, `the legend no longer names ${key}`).toContain(`<b>${key}</b>`);
+    }
+    // The arrows are the elevator stick and the ailerons, and say which way they go.
+    expect(INDEX).toMatch(/nose down \/ <b>&darr;<\/b> nose up/);
+    expect(INDEX).toMatch(/<b>&larr;\/&rarr;<\/b> aileron/);
+    expect(INDEX).toMatch(/<b>A\/D<\/b> rudder \/ nose wheel/);
+    expect(INDEX).toMatch(/<b>C<\/b> camera: chase/);
+    expect(INDEX).toMatch(/<b>P<\/b> measures 8 s of frame time/);
+    // The throttle is a lever that ramps while held; "notches" alone was a half truth.
+    expect(INDEX).toMatch(/throttle: one notch, ramps while held, stays put/);
+    // And a calibrated device flies beside the keys, with its lost-device failsafe stated.
+    expect(INDEX).toMatch(/device: a calibrated radio or controller flies beside the keys/);
+    expect(INDEX).toMatch(/lost device: sticks centre, throttle closes, the HUD announces/);
+    // The panel closes two ways, and the legend says what `Esc` undoes.
+    expect(INDEX).toMatch(/<b>Esc<\/b> closes it &mdash; <b>Esc<\/b> puts the previous device back/);
+    // The eyes on the calibration panel get the same rule as the code: a radio's
+    // throttle is a lever, so it has no centre endpoint to capture.
+    expect(INDEX).toMatch(/radio's throttle is[\s\S]{0,60}a lever with a low and a high end and no centre/);
+  });
+
+  it('states the keyboard/device arbitration and the console ratchet as they now behave', () => {
+    // The old sentence said the keys never overwrite a device, which was the opposite
+    // of `Pilot.settleStick`: a held key owns its channel.
+    expect(README).not.toMatch(/keys never[\s\n]+overwrite/);
+    expect(README).toMatch(/a stick key owns[\s\n]+its channel \*\*only while it is held\*\*/);
+    expect(README).toMatch(/falls back to the device's own[\s\n]+position/);
+    expect(README).toMatch(/`W`\/`S` own the throttle only while held/);
+    // The console's virtual ratchet holds, and the radio's axis is direct (S6).
+    expect(README).toMatch(/throttle is a virtual ratchet/);
+    expect(README).toMatch(/\*\*holds\*\* where it was left/);
+    expect(README).toMatch(/radio's\*\* throttle axis is that lever, mapped directly/);
+  });
+
+  it('carries a repeatable acceptance procedure for both device classes, hardware not claimed', () => {
+    expect(README).toMatch(/### Accept a real radio and a console controller \(S3\)/);
+    // Both classes, by the labels the panel itself uses.
+    expect(README).toMatch(/`Radio` or `Console pad`/);
+    // The steps S3 names: connect, calibrate, apply, ratchet, fly, disconnect.
+    expect(README).toMatch(/\*\*Connect the device\.\*\*/);
+    expect(README).toMatch(/\*\*Apply and fly it\.\*\*/);
+    expect(README).toMatch(/\*\*Verify the ratchet \(console\)\.\*\*/);
+    expect(README).toMatch(/\*\*Verify the disconnect failsafe \(both classes\), in flight\.\*\*/);
+    expect(README).toMatch(/sticks\s+centred · throttle closed · keyboard available/);
+    // What the owner has to write down, so the run is evidence and not an impression.
+    expect(README).toMatch(/\*\*browser and version\*\*[\s\S]{0,120}\*\*operating system\*\*[\s\S]{0,120}\*\*device model\*\*/);
+    // And the repository does not pretend it ran any of it.
+    expect(README).toMatch(/\*\*None of it has been run in this repository\.\*\*/);
+    expect(README).toMatch(/no browser here has ever been handed a real transmitter/);
   });
 });

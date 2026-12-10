@@ -3,12 +3,14 @@
   "chosen": "02-guided.html",
   "handoffs": {
     "02-guided.html": {
-      "status": "in_progress",
+      "status": "implemented",
       "queued": false,
       "sentAt": "2026-12-10T17:12:49.931Z",
       "startedAt": "2026-12-10T17:20:26.460Z",
-      "implementedAt": null,
-      "feature": "odd/tasks/input.md"
+      "implementedAt": "2026-12-10T17:47:36.364Z",
+      "feature": "odd/tasks/input.md",
+      "note": "Guided calibration screen shipped in the real stack behind the I key; suite 1020 passed, independent verification PASS.",
+      "previewUrl": "http://127.0.0.1:5173/"
     }
   }
 }

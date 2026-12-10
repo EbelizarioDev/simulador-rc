@@ -463,16 +463,20 @@
     -->
     <div id="legend" class="panel">
       <b>W/S</b> throttle &nbsp; <b>&uarr;</b> nose down / <b>&darr;</b> nose up &nbsp; <b>&larr;/&rarr;</b> aileron
-      <b>A/D</b> rudder / nose wheel &nbsp; <b>F</b> flaps &nbsp; <b>B</b> brakes &nbsp; <b>G</b> wind &nbsp; <b>R</b> reset &nbsp; <b>M</b> aircraft
+      <b>A/D</b> rudder / nose wheel &nbsp; <b>F</b> flaps &nbsp; <b>B</b> brakes on/off (ramps) &nbsp; <b>G</b> wind on/off
+      <b>R</b> reset &nbsp; <b>M</b> aircraft
       <b>C</b> camera: chase &middot; cockpit &middot; side (ground observer) &middot; free (left-drag orbit, wheel zoom, right-drag pan)
       <b>I</b> calibrate a radio or controller: assign axes, invert, capture endpoints &mdash; session only, nothing saved
+      panel: <b>I</b> or <b>Esc</b> closes it &mdash; <b>Esc</b> puts the previous device back
       <b>P</b> measures 8 s of frame time: 2 s warmup, then 6 s collected &mdash; resize, <b>M</b> or <b>R</b> cancels a run
       flaps: a ratchet, one setting per press &mdash; only on the aircraft that have them
       aircraft: <b>M</b> picks the next model; the flight goes back to the strip at rest
       sound: synthesized in code, starts with your first key press or click &mdash; motor, propeller, wind (silence in the glide)
       wind: heard from where the camera listens &mdash; full in chase and cockpit, quieter from the side observer
       mesh: each aircraft draws its own shapes &mdash; the Ranger V2 1220's and the PA-18 Super Cub 1700's
-      sticks: full deflection while held, centre on release &nbsp; throttle: notches, stays put
+      device: a calibrated radio or controller flies beside the keys
+      lost device: sticks centre, throttle closes, the HUD announces it, the keyboard keeps flying
+      sticks: full deflection while held, centre on release &nbsp; throttle: one notch, ramps while held, stays put
     </div>
     <pre id="error"></pre>
     <!--
@@ -531,8 +535,9 @@
 
       <section class="calibration__panel" data-cal-panel="endpoints" aria-label="Invert and set endpoints" hidden>
         <p class="calibration__hint">Hold a stick at one end and press <b>Set</b> beside that endpoint;
-          repeat for the centre and the other end. Invert a channel whose applied number moves the
-          wrong way for the stick.</p>
+          repeat for the centre and the other end where the channel has them &mdash; a radio's throttle is
+          a lever with a low and a high end and no centre. Invert a channel whose applied number moves
+          the wrong way for the stick.</p>
       </section>
 
       <div class="calibration__list" data-cal-list></div>
