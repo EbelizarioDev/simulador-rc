@@ -146,6 +146,14 @@ endpoint of a device is invented in this repository. A device lost mid-flight is
 the sticks centre, the throttle closes, the HUD announces which device went, and the session and the
 keyboard keep flying — a key that was already held when the device went has to be pressed again.
 
+### Try the controlled takeoff lesson (M6)
+
+Open **Lección** to see the provisional pass criteria. **Empezar** places the default Ranger
+on the runway in still air, viewed from the pilot station. Track the runway, lift off and establish
+a climb, then press **Finalizar** to compare the recorded ground run and climb with their targets.
+A submitted pass counts for this page session only. **Cancelar y salir** abandons the attempt
+without a pass. After either action, free flight resumes on the runway with your previous settings.
+
 ### Try impact damage (M5)
 
 Take off, then descend near the strip with one wing low. A tip strike can pitch the nose down;
