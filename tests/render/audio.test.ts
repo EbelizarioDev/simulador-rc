@@ -180,11 +180,11 @@ describe('the page wires the sound into the frame', () => {
 
     const keyboard = MAIN.indexOf("addEventListener('keydown'");
     const change = MAIN.slice(
-      MAIN.indexOf('AIRCRAFT_KEY', keyboard),
+      MAIN.indexOf('new SelectorPanel('),
       MAIN.indexOf("addEventListener('keyup'", keyboard),
     );
     expect(change, 'an aircraft change no longer retunes the sound').toMatch(
-      /audio\.setAircraft\(selected\.aircraft\)/,
+      /audio\.setAircraft\(aircraft\)/,
     );
   });
 });

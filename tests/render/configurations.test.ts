@@ -1,5 +1,5 @@
 /**
- * The browser's configuration picker (M4, S6): what the owner sees and what the
+ * The browser's aircraft selector (M4, S6): what the owner sees and what the
  * page does when he picks one of the eight generated configurations.
  *
  * The picker is the keyboard's: one free key, `N`, stepping through the eight
@@ -30,7 +30,16 @@ import {
   stripState,
 } from '../../src/app/flight';
 import { hudRows } from '../../src/app/hud';
-import { CONFIGURATION_KEY, nextConfiguration } from '../../src/app/main';
+import {
+  DEFAULT_SELECTOR_STATE,
+  aircraftFor,
+  hasVariants,
+  stateFor,
+  unmodelledNotes,
+  withAircraft,
+  withAxisItem,
+} from '../../src/app/selector';
+import { PA18_ID, RANGER_ID, aircraftById } from '../../src/data/aircraft/registry';
 import type { HudRow } from '../../src/app/hud';
 import { readingsFrom } from '../../src/app/readings';
 import {
@@ -76,68 +85,112 @@ function configRows(configurationId: string): readonly HudRow[] {
 }
 
 /**
- * The key: one free letter that is not a channel, a view control, the aircraft
- * selector, the frame sampler or the calibration panel. `C` camera, `M` model,
- * `P` perf, `I` calibration; `N` is free and names nothing the legend already
- * promises.
+ * The selector: the owner picks the model, and for the Ranger each axis on its
+ * own. Every one of the eight combinations is reachable, each resolves to the
+ * airframe the data side generated for it (never one built here), and the Cub
+ * has no variants.
  */
-describe('the configuration key', () => {
-  it('is one free key, and is not any existing control', () => {
-    expect(CONFIGURATION_KEY).toBe('KeyN');
-    const taken = ['KeyC', 'KeyM', 'KeyP', 'KeyI', 'KeyF', 'KeyB', 'KeyG', 'KeyR'];
-    expect(taken).not.toContain(CONFIGURATION_KEY);
+describe('the selector state', () => {
+  it('opens on the Ranger in the default configuration', () => {
+    expect(DEFAULT_SELECTOR_STATE.aircraftId).toBe(RANGER_ID);
+    expect(hasVariants(DEFAULT_SELECTOR_STATE)).toBe(true);
+    const entry = CONFIGURATION_ENTRIES.find(
+      (candidate) => candidate.configuration.id === DEFAULT_CONFIGURATION_ID,
+    );
+    expect(aircraftFor(DEFAULT_SELECTOR_STATE)).toBe(entry?.aircraft);
   });
 
-  it('is handled before the stick, like the other non-flight controls', () => {
-    const keyboard = MAIN.slice(
-      MAIN.indexOf("window.addEventListener('keydown'"),
-      MAIN.indexOf("addEventListener('keyup'"),
+  it('reaches every one of the eight configurations by choosing axis items, one axis at a time', () => {
+    const reached = new Set<string>();
+    for (const structure of ['foam', 'balsa']) {
+      for (const power of ['electric', 'nitro']) {
+        for (const gear of ['tricycle', 'conventional']) {
+          let state = withAxisItem(DEFAULT_SELECTOR_STATE, 'structure', structure);
+          state = withAxisItem(state, 'power', power);
+          state = withAxisItem(state, 'gear', gear);
+          const entry = CONFIGURATION_ENTRIES.find(
+            (candidate) => candidate.aircraft === aircraftFor(state),
+          );
+          expect(entry?.configuration.id).toBe(`${structure}-${power}-${gear}`);
+          reached.add(entry?.configuration.id ?? '');
+        }
+      }
+    }
+    expect(reached.size).toBe(8);
+  });
+
+  it('changing one axis leaves the other two as they were', () => {
+    const state = withAxisItem(DEFAULT_SELECTOR_STATE, 'power', 'nitro');
+    expect(state.selection).toEqual({
+      ...DEFAULT_SELECTOR_STATE.selection,
+      power: 'nitro',
+    });
+  });
+
+  it('refuses an item the axis does not have, naming the ones it has', () => {
+    expect(() => withAxisItem(DEFAULT_SELECTOR_STATE, 'gear', 'floats')).toThrow(
+      /gear.*floats.*tricycle/,
     );
-    expect(keyboard).toMatch(/event\.code === CONFIGURATION_KEY/);
-    // A flight control reaches the pilot; the configuration key never does.
-    const beforeStick = keyboard.indexOf('event.code === CONFIGURATION_KEY');
-    const stick = keyboard.indexOf('pilot.press(');
-    expect(beforeStick).toBeGreaterThan(-1);
-    expect(beforeStick).toBeLessThan(stick);
+  });
+
+  it('flies the Cub as the registry has it, with no variants, and remembers the Ranger choice', () => {
+    const nitro = withAxisItem(DEFAULT_SELECTOR_STATE, 'power', 'nitro');
+    const cub = withAircraft(nitro, PA18_ID);
+    expect(hasVariants(cub)).toBe(false);
+    expect(aircraftFor(cub)).toBe(aircraftById(PA18_ID).aircraft);
+    expect(unmodelledNotes(cub)).toEqual([]);
+    const back = withAircraft(cub, RANGER_ID);
+    expect(back.selection.power).toBe('nitro');
+    expect(aircraftFor(back)).toBe(aircraftFor(nitro));
+  });
+
+  it('follows an airframe changed elsewhere (the M key)', () => {
+    const nitro = withAxisItem(DEFAULT_SELECTOR_STATE, 'power', 'nitro');
+    expect(stateFor(aircraftById(PA18_ID).aircraft, nitro).aircraftId).toBe(PA18_ID);
+    expect(stateFor(aircraftFor(nitro), DEFAULT_SELECTOR_STATE)).toEqual(nitro);
+    // The registry's own Ranger is the default configuration.
+    expect(stateFor(defaultAircraft().aircraft, nitro).selection).toEqual(
+      DEFAULT_SELECTOR_STATE.selection,
+    );
+  });
+
+  it('states what the selected items cannot model instead of hiding it', () => {
+    const nitro = withAxisItem(DEFAULT_SELECTOR_STATE, 'power', 'nitro');
+    expect(unmodelledNotes(nitro).join('\n')).toMatch(/Nitro: .*[Ff]uel/);
+    expect(unmodelledNotes(DEFAULT_SELECTOR_STATE)).toEqual([]);
   });
 });
 
-/**
- * The cycle: the eight configurations T1 publishes, in the order they are
- * published, wrapping round, starting from the default — never a list the picker
- * keeps in step by hand.
- */
-describe('the configuration cycle', () => {
-  it('walks the published configurations in order and wraps round', () => {
-    expect(CONFIGURATIONS).toHaveLength(8);
-    let current = CONFIGURATIONS.find(
-      (candidate) => candidate.id === DEFAULT_CONFIGURATION_ID,
-    );
-    expect(current).toBeDefined();
-    const seen: string[] = [];
-    for (let press = 0; press < 8; press += 1) {
-      current = nextConfiguration(current as never);
-      seen.push(current.id);
-    }
-    // Pressed from the default, the lap is the published order starting one past it.
-    const ids = CONFIGURATIONS.map((candidate) => candidate.id);
-    const start = ids.indexOf(DEFAULT_CONFIGURATION_ID);
-    expect(seen).toEqual([...ids.slice(start + 1), ...ids.slice(0, start + 1)]);
-    // One full lap lands on the default's neighbour again, not on a ninth thing.
-    expect(nextConfiguration(current as never).id).toBe(seen[0]);
+/** The wiring: the page builds the selector, and one seam applies every change. */
+describe('the page wiring', () => {
+  const keyboard = MAIN.slice(
+    MAIN.indexOf("window.addEventListener('keydown'"),
+    MAIN.indexOf("addEventListener('keyup'"),
+  );
+
+  it('has no key that cycles configurations any more', () => {
+    expect(MAIN).not.toMatch(/CONFIGURATION_KEY/);
+    expect(MAIN).not.toMatch(/nextConfiguration/);
   });
 
-  it('starts from the default configuration, and the default is in the eight', () => {
-    expect(CONFIGURATIONS.map((candidate) => candidate.id)).toContain(
-      DEFAULT_CONFIGURATION_ID,
+  it('applies a selector choice through the same seam as the aircraft key', () => {
+    const seam = MAIN.slice(
+      MAIN.indexOf('new SelectorPanel('),
+      MAIN.indexOf("window.addEventListener('keydown'"),
     );
-    // The default is the base trainer bit for bit, so the page the owner opens
-    // is the aircraft he can compare against (ADR-0004) — the picker must not
-    // quietly re-fly it.
-    const first = nextConfiguration(
-      CONFIGURATIONS.find((candidate) => candidate.id === DEFAULT_CONFIGURATION_ID) as never,
-    );
-    expect(first.id).not.toBe(DEFAULT_CONFIGURATION_ID);
+    expect(seam).toMatch(/flight\.selectAircraft\(/);
+    expect(seam).toMatch(/pilot\.useAircraft\(/);
+    expect(seam).toMatch(/pilot\.centre\(\)/);
+    expect(seam).toMatch(/viewer\.setAircraft\(/);
+    expect(seam).toMatch(/audio\.setAircraft\(/);
+    expect(seam).toMatch(/perf\.cancel\('aircraft'\)/);
+    // M goes through the selector, so the panel cannot disagree with the flight.
+    expect(keyboard).toMatch(/selector\.chooseAircraft\(/);
+  });
+
+  it('the page has the panel, and the README names it', () => {
+    expect(INDEX).toMatch(/id="selector"/);
+    expect(README).toMatch(/selector panel/);
   });
 });
 
@@ -221,40 +274,6 @@ describe('switching configuration in the browser flight', () => {
     );
     expect(flight.controls).toEqual(NEUTRAL_CONTROLS);
     expect(flight.brakes).toBe(0);
-  });
-
-  it('rebuilds through the same seam the aircraft selector uses, and cancels the measurement', () => {
-    // The wiring, pinned the way the perf tests pin the aircraft key's wiring:
-    // one handler, before the stick, telling flight, pilot, viewer, audio and
-    // the sampler about the new airframe.
-    const keyboard = MAIN.slice(
-      MAIN.indexOf("window.addEventListener('keydown'"),
-      MAIN.indexOf("addEventListener('keyup'"),
-    );
-    const handler = keyboard.slice(
-      keyboard.indexOf('event.code === CONFIGURATION_KEY'),
-    );
-    expect(handler).toMatch(/flight\.selectAircraft\(/);
-    expect(handler).toMatch(/pilot\.useAircraft\(/);
-    expect(handler).toMatch(/pilot\.centre\(\)/);
-    expect(handler).toMatch(/viewer\.setAircraft\(/);
-    expect(handler).toMatch(/audio\.setAircraft\(/);
-    expect(handler).toMatch(/perf\.cancel\('aircraft'\)/);
-  });
-});
-
-/**
- * The legend and the README: one line each, saying what `N` does — the owner
- * learns the key from the page, not from a test.
- */
-describe('the legend and the README name the key', () => {
-  it('legend: one line, configuration picker with the derived values', () => {
-    expect(INDEX).toMatch(/<b>N<\/b>/);
-    expect(INDEX).toMatch(/configuration/);
-  });
-
-  it('README: the key table names the picker', () => {
-    expect(README).toMatch(/\| `N` \|/);
   });
 });
 

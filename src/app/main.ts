@@ -110,7 +110,7 @@
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
-import { defaultAircraft, nextAircraft, type AircraftEntry } from '../data/aircraft/registry';
+import { aircraftById, defaultAircraft, nextAircraft, type AircraftEntry } from '../data/aircraft/registry';
 import { readGamepads, type GamepadRegistration, type GamepadSource } from '../io/gamepad';
 import { Viewer } from '../render/viewer';
 import { AudioRig, browserAudioContext } from './audio';
@@ -120,19 +120,12 @@ import {
   CalibrationScreen,
   adoptedPilot,
 } from './calibration';
-import {
-  CONFIGURATION_KEY,
-  currentConfiguration,
-  nextConfiguration,
-} from './configuration';
-import { configurationEntry } from '../data/config';
+import { DEFAULT_SELECTOR_STATE, SelectorPanel } from './selector';
 import { AppFlight } from './flight';
 import { HudOverlay, hudRows } from './hud';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
 import { FrameSampler, PERF_KEY, perfRows } from './perf';
-
-export { CONFIGURATION_KEY, nextConfiguration };
 
 /** How often the HUD is rewritten: 25 Hz, the terminal demo's display rate. */
 export const HUD_RATE_HZ = 25;
@@ -217,7 +210,7 @@ export function startViewer(host: FrameHost): void {
     current: () => registration,
     adopt: (next) => {
       registration = next;
-      pilot = adoptedPilot(pilot, selected.aircraft, next);
+      pilot = adoptedPilot(pilot, flight.aircraft, next);
     },
   });
 
@@ -256,6 +249,31 @@ export function startViewer(host: FrameHost): void {
     audio.unlock();
   });
 
+  // One seam for every airframe change, whether the owner clicked the selector or
+  // pressed `M`: the flight (back on the strip, at rest, with the new airframe), the
+  // keyboard (the flap stops are the new airframe's), the model (rebuilt from the new
+  // dimensions) and the sound (the new airframe's own rpm and blade count, from
+  // silence) are all told, and a measurement in flight is dropped — it would be
+  // measuring the other model's frames and labelled with the one that just left.
+  // A completed result is left alone: it keeps the label of what it measured.
+  const selectorElement = document.querySelector<HTMLElement>('#selector');
+  if (selectorElement === null) {
+    throw new Error('index.html is missing #selector');
+  }
+  const selector: SelectorPanel = new SelectorPanel(
+    selectorElement,
+    DEFAULT_SELECTOR_STATE,
+    (state, aircraft) => {
+      selected = aircraftById(state.aircraftId);
+      flight.selectAircraft(aircraft);
+      pilot.useAircraft(aircraft);
+      pilot.centre();
+      viewer.setAircraft(aircraft);
+      audio.setAircraft(aircraft);
+      perf.cancel('aircraft');
+    },
+  );
+
   window.addEventListener('keydown', (event) => {
     // Before the repeat check, because a held key is still a gesture and this is
     // idempotent: the graph is built once and only a suspended context resumes.
@@ -268,37 +286,9 @@ export function startViewer(host: FrameHost): void {
       return;
     }
     if (event.code === AIRCRAFT_KEY) {
-      // The next aircraft in the registry, and every part of the program told
-      // about it: the flight (back on the strip, at rest, with the new airframe),
-      // the keyboard (the flap stops are the new airframe's), and the model
-      // (rebuilt from the new dimensions, the old one disposed).
-      selected = nextAircraft(selected);
-      flight.selectAircraft(selected.aircraft);
-      pilot.useAircraft(selected.aircraft);
-      pilot.centre();
-      viewer.setAircraft(selected.aircraft);
-      // The new airframe's own rpm and blade count, from silence: the previous
-      // model's frequency is not left humming under the new one.
-      audio.setAircraft(selected.aircraft);
-      // A run in flight would be measuring the other model's frames, and its
-      // label would name the aircraft that just left the screen. A completed
-      // result is left alone: it keeps the label of the aircraft it measured.
-      perf.cancel('aircraft');
-      return;
-    }
-    if (event.code === CONFIGURATION_KEY) {
-      // The next of the eight generated configurations: an airframe change like
-      // `M`, through the same seam — back on the strip at rest, the keyboard,
-      // model and sound told, and a measurement in flight dropped.
-      const aircraft = configurationEntry(
-        nextConfiguration(currentConfiguration(flight.aircraft)),
-      ).aircraft;
-      flight.selectAircraft(aircraft);
-      pilot.useAircraft(aircraft);
-      pilot.centre();
-      viewer.setAircraft(aircraft);
-      audio.setAircraft(aircraft);
-      perf.cancel('aircraft');
+      // The next model in the registry, chosen through the selector panel so the
+      // panel, the flight and the HUD can never disagree about what is flown.
+      selector.chooseAircraft(nextAircraft(selected).id);
       return;
     }
     if (event.code === PERF_KEY) {

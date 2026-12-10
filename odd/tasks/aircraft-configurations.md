@@ -79,3 +79,10 @@ RED was a missing module, then a real refusal (a tricycle payload carries no tai
 **L6** — Slice boundary: the branch is past the ~400-line slice by design (data model 2271 lines with
 its tests, then scenario tests, then picker); each slice is its own commit. M4 closed with typecheck
 clean, 1073 tests green, build and sign-off green. Delivery shape (one PR or chained) is the owner's.
+
+**L7** — Owner correction after trying the prototype: the `N` key cycling eight configurations is the
+wrong shape. Verbatim: «crear un selector como tal, no ciclar con una tecla cada modelo. Podría ser
+un selector en el que pudieramos combinar a nuestro gusto, de momento estarían 2 modelos, el Ranger y
+el Cub, pero para el Ranger tendríamos todas la variantes de cada cosa y pudiéramos escoger cada una
+a nuestro gusto.» S6 stays (picker + derived values); the picker is now a panel (`src/app/selector.ts`):
+model buttons, and for the Ranger one button group per axis. `N` is removed; `M` goes through the panel.

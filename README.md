@@ -109,7 +109,6 @@ constants so they can be changed in one place.
 | `G` | wind and seeded gusts on / off |
 | `R` | reset to the strip, at rest, sticks centred, flaps up |
 | `M` | next aircraft: the registry's other model, back on the strip at rest |
-| `N` | next of the eight generated configurations (structure / power / gear); the HUD shows wing loading and stall speed |
 | `C` | cycle the camera: chase, cockpit, side, free |
 | `P` | measure 8 s of frame time — the protocol is [below](#measure-the-frame-rate-s7) |
 | `I` | calibrate a radio or controller — [below](#calibrate-a-radio-or-controller-s4); session only |
@@ -155,8 +154,9 @@ contribute deltas to the base trainer (`src/data/config/{structure,power,gear}.j
 | Gear | tricycle (default) / conventional | conventional is a taildragger: other contact points, ground handling and rest attitude |
 
 The default, **foam / electric / tricycle**, is a named constant and is the base trainer bit for bit,
-because lessons are graded in it. Press `N` to step through the eight; each press puts the aircraft
-back on the strip at rest. The HUD rows `Config` and `Derived` show the selection and the values
+because lessons are graded in it. The **selector panel** (top right of the page) picks the model — Ranger or Cub — and, for the
+Ranger, one item per axis, so any of the eight combinations is a few clicks. Each change puts the
+aircraft back on the strip at rest, and the Cub shows no axes because it has no variants. The HUD rows `Config` and `Derived` show the selection and the values
 computed from its geometry at load (wing loading, stall speed): only the structure axis changes them,
 the other two change how it flies. Fuel burn, the CG drift of a nitro tank and balsa stiffness have no
 seam in the rigid-body core and are recorded as `unmodelled` in the data files, not faked.
