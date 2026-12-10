@@ -1,0 +1,40 @@
+{
+  "axis": "power",
+  "label": "Power",
+  "question": "What turns the propeller.",
+  "note": "The base trainer is electric, so `electric` is this axis's identity item: it declares no delta and the built airframe is the Ranger's own. `nitro` is a delta to §3.1 like any other (S3), and it is deliberately thin. The plan names three powerplant deltas (§3.2): thrust lag, mass decreasing with fuel burn, and the CG travelling aft over the flight. Only the FIRST has a seam in the core — src/core/forces.ts integrates the throttle lag as a first-order rate with `thrust.responseTimeConstantSeconds`, so the nitro item sets that constant and the airframe's flight changes through a mechanism that already exists. The other two do not: `src/core/simulation.ts` reads `aircraft.mass.allUpMass` as an airframe constant and the inertia comes from a static point-mass set, so there is no state that could carry a changing mass or a moving CG. They are recorded on the item under `unmodelled`, with the file that lacks the seam, rather than faked into a fake mass or a fake station. Static thrust is also left alone: nothing in the plan or in any data file here says a nitro engine of this size makes more or less thrust than the outrunner it replaces, and inventing that number is exactly the silent tuning this feature forbids.",
+  "items": [
+    {
+      "id": "electric",
+      "label": "Electric",
+      "summary": "An outrunner on a battery: constant mass, and the base file's own 0.02 s spool is the whole of its response.",
+      "deltas": []
+    },
+    {
+      "id": "nitro",
+      "label": "Nitro",
+      "summary": "A glow two-stroke: the same static thrust on paper, but it takes noticeably longer to arrive when the throttle opens.",
+      "assumption": "NITRO: the base trainer's powerplant replaced by a glow two-stroke (docs/plan.md §3.2, power axis), applied as a delta to the base file rather than written as a second aircraft. The one number the delta moves is the thrust response time constant, which the core already integrates as a first-order lag (src/core/forces.ts, thrustResponseRate); it is provisional because no measured spool curve for an engine of this size is in hand. Two powerplant deltas the plan names have no seam in the core and are recorded on the item under `unmodelled` instead of forced: fuel burn (the airframe does not get lighter) and the CG travelling aft as the tank empties. Mass and CG are per-airframe constants in src/core/simulation.ts and src/core/aircraft.ts.",
+      "deltas": [
+        {
+          "path": "thrust.responseTimeConstantSeconds",
+          "op": "set",
+          "value": 0.25,
+          "rationale": "Thrust lag (§3.2): a glow two-stroke has to pick up through its own crankcase and fuel charge before it makes power, where an outrunner's response is the ESC's ramp. The core's thrust model is a first-order lag on this constant, so the delta reaches flight through the seam that exists.",
+          "provisional": true,
+          "basis": "No bench spool curve for a glow engine of this size is in any data file here. 0.25 s is the order a two-stroke takes to reach power from idle, an order of magnitude above the airframe's electric 0.02 s. Settled by a throttle-step on the bench with a tachometer, or by the owner's own engine if he flies one."
+        }
+      ],
+      "unmodelled": [
+        {
+          "what": "Fuel burn: the airframe gets lighter as the tank empties.",
+          "why": "The core has no time-varying mass. src/core/simulation.ts reads aircraft.mass.allUpMass as an airframe constant and the inertia is derived from a static point-mass set, so a changing mass would be a new simulation system, not a delta to §3.1. Writing a smaller mass here would claim the airframe starts light and stays light."
+        },
+        {
+          "what": "The CG travelling aft as the tank empties.",
+          "why": "The same missing seam: cgFromLeadingEdge is a static range in the airframe file and no simulation state carries a moving CG, so a delta can state a station but not a time history. A forward CG written here would be one fixed lie instead of a drift."
+        }
+      ]
+    }
+  ]
+}
