@@ -125,12 +125,12 @@
   },
   "derivatives": {
     "provenance": "estimated",
-    "assumption": "A11 and A13 in docs/calibration/ranger-v2-1220.md: tail lift slope, downwash reduction and control-surface effectiveness are textbook values for a high-wing trainer of this size, not measured. aerodynamicCentreFraction 0.25 is the classic quarter chord, unsettled until the airframe is measured, and it is what the CG is compared against for the wing's own share of pitch stiffness. Pitch stiffness and the three control powers are DERIVED from these factors plus the tail areas and arms and the wing geometry, never stored. Settled by a flight-test identification pass on the real airframe.",
+    "assumption": "A11 and A13 in docs/calibration/ranger-v2-1220.md: tail lift slope, downwash reduction and control-surface effectiveness are estimates, not measured. Aileron effectiveness moves from 0.40 to 0.57 so a full low-rate roll from level cruise lasts about 3 s: the owner's approximate count of «unos 3 segundos», not a measured stopwatch value. Elevator and rudder keep their baseline estimates. aerodynamicCentreFraction 0.25 is the classic quarter chord, unsettled until the airframe is measured, and it is what the CG is compared against for the wing's own share of pitch stiffness. Pitch stiffness and the three control powers are DERIVED from these factors plus the tail areas and arms and the wing geometry, never stored. Settled by a flight-test identification pass on the real airframe.",
     "tailLiftSlopePerRad": 3.5,
     "downwashReduction": 0.6,
     "aerodynamicCentreFraction": 0.25,
     "elevatorEffectiveness": 0.5,
-    "aileronEffectiveness": 0.4,
+    "aileronEffectiveness": 0.57,
     "rudderEffectiveness": 0.45,
     "aileronSpanFraction": 0.35,
     "sideForcePerRad": -0.35

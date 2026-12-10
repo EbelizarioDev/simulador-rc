@@ -146,6 +146,19 @@ endpoint of a device is invented in this repository. A device lost mid-flight is
 the sticks centre, the throttle closes, the HUD announces which device went, and the session and the
 keyboard keep flying — a key that was already held when the device went has to be pressed again.
 
+### Compare Ranger aerobatics
+
+In still air and with room to recover, settle the Ranger in level cruise at about 50% throttle
+and 13.6 m/s. Hold `Down` and add power with `W` as the climb starts; do not dive to build speed.
+In a separate run at the same cruise entry, hold `Right` to measure the roll. Both keys already
+command the same surface travel as a fully deflected calibrated stick. A full roll from level
+cruise takes about **3 s** at 50% throttle, measured about the body's roll axis, and it descends
+noticeably if the nose is not corrected — both as the owner flies it. The loop can miss with the
+normal throttle ramp; pitch calibration is unchanged. See the
+[calibration runs and trial instructions](docs/calibration/ranger-v2-1220.md#ranger-aerobatics-viewer-keyboard-diagnosis-s1s3)
+for before/after measurements, the owner's approximate 3 s reference and why the elevator trial
+was not enabled.
+
 ### Try the controlled takeoff lesson (M6)
 
 Open **Lección** to see the provisional pass criteria. **Empezar** places the default Ranger

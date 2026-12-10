@@ -167,23 +167,25 @@ function measureTurn(): TurnMeasurement {
  * Lateral-directional behaviour against §3: roll rate at cruise and the radius of
  * a thirty-degree turn at about 13 m/s.
  *
- * Roll rate keeps missing its 90-130 °/s target — that is A11's `Cl_δa`, not the
- * lateral set T6d recalibrated — and the turn is now the one the airframe can
- * fly: about a degree of sideslip on a radius within a few percent of the
- * coordinated one. Both targets were estimated for this airframe, and §3's
- * provisional figures are not the owner's measurements yet.
+ * A11's `Cl_δa` now carries the owner's approximate 3 s full roll: 0.348 s to 30°
+ * of bank and 90.3 °/s before it, the bottom edge of §3's 90-130 °/s band. The turn
+ * is the one the airframe can fly: about a degree of sideslip on a radius within a
+ * few percent of the coordinated one. Both targets were estimated for this
+ * airframe, and §3's provisional figures are not the owner's measurements yet.
  */
 describe('roll rate at cruise', () => {
-  it('reaches thirty degrees of bank in about half a second', () => {
+  it('reaches thirty degrees of bank in about a third of a second', () => {
     const roll = measureRoll();
-    expect(roll.timeToTargetBankSec).toBeGreaterThan(0.45);
-    expect(roll.timeToTargetBankSec).toBeLessThan(0.53);
+    // A11 0.40 → 0.57: 0.496 → 0.348 s with the same full stick.
+    expect(roll.timeToTargetBankSec).toBeGreaterThan(0.34);
+    expect(roll.timeToTargetBankSec).toBeLessThan(0.36);
   });
 
-  it('settles at a roll rate just below the target band', () => {
+  it('reaches the bottom of the provisional rate band before thirty degrees', () => {
     const roll = measureRoll();
-    expect(roll.settledRollRateDegPerSecond).toBeGreaterThan(60);
-    expect(roll.settledRollRateDegPerSecond).toBeLessThan(72);
+    // Last 0.1 s before 30°: 60.90 → 90.33 °/s.
+    expect(roll.settledRollRateDegPerSecond).toBeGreaterThan(89);
+    expect(roll.settledRollRateDegPerSecond).toBeLessThan(92);
   });
 });
 

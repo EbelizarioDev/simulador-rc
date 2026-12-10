@@ -205,12 +205,10 @@ function rollAngleOf(startAttitude: Quat, attitude: Quat): number {
  * so they are what the report has to agree with. The full 360° is the manoeuvre
  * §7.3 asks the owner to time, and it is measured by integrating the body roll
  * rate `p` — the airframe's rotation about its own longitudinal axis — because an
- * attitude reading stops being a roll once the nose is 83° down, and the second
- * instrument is kept beside it so the fold-out is visible. This roll is also not a
- * level one: holding the aileron with the elevator at trim lets the nose drop, so
- * the airframe loses 48 m and accelerates from 13.6 to 28.1 m/s, which is why its
- * rate climbs from 60.9 °/s at 30° of bank to 139 °/s across the turn and why the
- * whole-turn average sits above the rate the airframe carries at cruise.
+ * attitude reading becomes misleading as pitch approaches vertical. The second
+ * instrument is kept beside it so the disagreement is visible. This roll is also
+ * not level: the airframe loses 46.58 m and accelerates from 13.56 to 27.68 m/s,
+ * so the whole-turn average is higher than the initial rate at cruise.
  */
 function measureRoll(): Roll {
   const rolling = controls({ aileron: 1, throttle: trim.throttle });
@@ -1068,9 +1066,9 @@ function reportText(): string {
     '7.3 mide una vuelta completa sobre el eje longitudinal del avión, que es lo que el dueño',
     `cronometra: integra la tasa de alabeo del cuerpo (p), ${fixed(ROLL.timeFor360Sec, 2)} s por vuelta. Leída desde la`,
     `actitud, la misma vuelta da ${fixed(ROLL.timeFor360ByAttitudeSec, 2)} s, y esa lectura no sirve: con la nariz baja,`,
-    `la extracción de Euler deja de medir un alabeo y se queda corta —dice 360° con ${fixed(ROLL.bodyRollAtAttitude360Deg, 0)}° de vuelo real—;`,
-    'con el cabeceo que el avión tenía antes de T13 la misma extracción se adelantaba, así que el',
-    'instrumento falla para los dos lados y por eso la fila usa la tasa del cuerpo.',
+    `la extracción de Euler deja de medir un alabeo —dice 360° con ${fixed(ROLL.bodyRollAtAttitude360Deg, 0)}° de vuelo real—;`,
+    'con otro cabeceo la misma extracción erraba hacia el otro lado, así que el instrumento no es',
+    'fiable en ninguna dirección y por eso la fila usa la tasa del cuerpo.',
     'PASS/MISS compara el número medido con la banda que §7 declara, no con el avión: contra el',
     'avión compara el dueño, con las mediciones de §7.',
     'ASUMIDO — provisional, no medido: §3 lleva las nueve filas de pista que ganó con la reescritura de',
@@ -1154,25 +1152,28 @@ describe('sign-off report', () => {
     expect(Math.abs(CLIMB.previousClimbRateMs - CLIMB.climbRateMs)).toBeLessThan(0.02);
   });
 
-  it('agrees with the suite: 7.3 thirty degrees of bank in 0.45–0.53 s at 60–72 °/s', () => {
-    expect(ROLL.timeToTargetBankSec).toBeGreaterThan(0.45);
-    expect(ROLL.timeToTargetBankSec).toBeLessThan(0.53);
-    expect(ROLL.settledRollRateDegPerSecond).toBeGreaterThan(60);
-    expect(ROLL.settledRollRateDegPerSecond).toBeLessThan(72);
+  it('agrees with the suite: 7.3 thirty degrees of bank in 0.34–0.36 s at 89–92 °/s', () => {
+    // A11 0.40 → 0.57: 0.496 → 0.348 s; 60.90 → 90.33 °/s.
+    expect(ROLL.timeToTargetBankSec).toBeGreaterThan(0.34);
+    expect(ROLL.timeToTargetBankSec).toBeLessThan(0.36);
+    expect(ROLL.settledRollRateDegPerSecond).toBeGreaterThan(89);
+    expect(ROLL.settledRollRateDegPerSecond).toBeLessThan(92);
   });
 
   // 7.3 is the one row whose figure the document itself carried wrong, so the
   // report owns the definition: one full turn about the airframe's longitudinal
   // axis, which is the body roll rate integrated and not the attitude.
-  it('measures the whole roll about the body axis, at 85–95 °/s averaged over it', () => {
-    expect(ROLL.timeFor360Sec).toBeGreaterThan(3.9);
-    expect(ROLL.timeFor360Sec).toBeLessThan(4.2);
-    expect(360 / ROLL.timeFor360Sec).toBeGreaterThan(85);
-    expect(360 / ROLL.timeFor360Sec).toBeLessThan(95);
+  it('measures the whole roll about the body axis, at about three seconds', () => {
+    // The owner's approximate count: «unos 3 segundos». 0.55 gives 3.100 s, 0.57 gives
+    // 3.012 s and 0.58 gives 2.968 s, so 0.57 is the nearest hundredth to the count.
+    expect(ROLL.timeFor360Sec).toBeGreaterThan(3);
+    expect(ROLL.timeFor360Sec).toBeLessThan(3.03);
+    expect(360 / ROLL.timeFor360Sec).toBeGreaterThan(118);
+    expect(360 / ROLL.timeFor360Sec).toBeLessThan(121);
     expect(ROLL.timeFor360Sec).toBeGreaterThan(ROLL.timeToTargetBankSec);
-    // §8 note 3's 68 °/s with the wing vertical: checked here instead of repeated.
-    expect(ROLL.rateAtVerticalDegPerSecond).toBeGreaterThan(66);
-    expect(ROLL.rateAtVerticalDegPerSecond).toBeLessThan(70);
+    // 67.89 → 93.30 °/s with the wing vertical: the same 42.5 % step in Cl_da.
+    expect(ROLL.rateAtVerticalDegPerSecond).toBeGreaterThan(92);
+    expect(ROLL.rateAtVerticalDegPerSecond).toBeLessThan(95);
   });
 
   it('shows the attitude reading disagreeing with the body rate, and by how much', () => {
@@ -1180,14 +1181,14 @@ describe('sign-off report', () => {
     // when the nose pitches far down. Which way it fails depends on the pitch the
     // roll reaches, and that is why the row integrates the body rate instead of
     // trusting either reading: with the old pitch behaviour it ran **ahead** (360°
-    // at 262° of real roll, 3.28 s against 4.01); with the powerplant's moments in
-    // the model it now **lags**, reaching 360° only after the airframe has rolled
-    // 439°, so it reads 4.59 s against the body rate's 4.03. The assertion pins
-    // the disagreement and its direction as measured, not the direction the old
-    // note remembered.
-    expect(ROLL.timeFor360ByAttitudeSec).toBeGreaterThan(ROLL.timeFor360Sec);
-    expect(ROLL.bodyRollAtAttitude360Deg).toBeGreaterThan(400);
-    expect(ROLL.bodyRollAtAttitude360Deg).toBeLessThan(470);
+    // at 262° of real roll, 3.28 s against 4.01). The 0.40 baseline lagged
+    // (439°, 4.592 s against 4.032). At 0.41 it still lagged (371°, 4.028 s against
+    // 3.948); at 0.57 it runs **ahead** again (310°, 2.716 s against 3.012), because the
+    // faster roll reaches a different pitch before the decomposition folds. The
+    // direction is pinned as measured, not as a previous note remembered.
+    expect(ROLL.timeFor360ByAttitudeSec).toBeLessThan(ROLL.timeFor360Sec);
+    expect(ROLL.bodyRollAtAttitude360Deg).toBeGreaterThan(300);
+    expect(ROLL.bodyRollAtAttitude360Deg).toBeLessThan(320);
   });
 
   it('prints 7.3 against §3\u2019s own rate, not the retired 5.4–5.9 s band', () => {
@@ -1195,8 +1196,8 @@ describe('sign-off report', () => {
     expect(row?.band).toBe(`2.8–4.0 s ${PROVISIONAL}`);
     expect(row?.model).toContain('cuerpo');
     expect(row?.model).toContain(`${fixed(ROLL.timeFor360Sec, 2)} s`);
-    // 4.03 s is 0.8 % outside 4.00 s: the row says so instead of rounding it in.
-    expect(row?.verdict).toBe('MISS');
+    // 4.032 s was outside the same band; 3.012 s is inside without rounding.
+    expect(row?.verdict).toBe('PASS');
   });
 
   it('agrees with the suite: 7.4 a 29–32° turn on a 30–32 m radius near the ball', () => {

@@ -138,7 +138,7 @@ what makes the "almost vertical climb" marketing claim plausible.
 | A8 | Pack weights (1300 mAh ≈ 110 g, 2200 mAh ≈ 200 g) | Settled by weighing both packs |
 | A9 | Static thrust ≈ 0.93 W | Owner observation: thrust-to-weight near 1:1 and no hover, so below weight. A luggage-scale pull test pins it |
 | A10 | Reflex V3 gyro is **not** modelled in v1 — see §6 | Resolved: the owner flies without it |
-| A11 | Tail lift slope 3.5/rad, downwash reduction 0.6, surface effectiveness (elevator 0.5, aileron 0.4, rudder 0.45), aileron moment arm 0.35 of the semi-span, CY_beta −0.35 | Textbook values for a high-wing trainer, not measured. Pitch stiffness and the three control powers are **derived** from them plus the tail and wing geometry. Settled by a flight-test identification pass: a pull test and a roll/yaw rate measurement |
+| A11 | Tail lift slope 3.5/rad, downwash reduction 0.6, surface effectiveness (elevator 0.5, aileron 0.57, rudder 0.45), aileron moment arm 0.35 of the semi-span, CY_beta −0.35 | Estimates, not measured. Aileron raised from 0.40 to 0.57 against the owner's approximate 3 s full roll from level cruise (see §7.3). Pitch stiffness and the three control powers are **derived** from them plus the tail and wing geometry. Settled by a flight-test identification pass: a pull test and a roll/yaw rate measurement |
 | A12 | Static full-throttle rpm 9000, for a 3S outrunner turning the published 10×5 prop. Gives a pitch speed of 0.127 m × 150 rev/s = 19.05 m/s, so thrust falls to nothing at 19 m/s and the model's top level speed lands near 16 m/s | Estimated, not measured. The falloff is **derived** as `1 / pitch speed`; the old hand-written 0.35 put that zero at 2.86 m/s, below the airframe's own stall speed, which left the model unable to hold level flight at any speed. Settled by a tachometer reading on the bench |
 | A13 | Aerodynamic centre at **0.25 of the mean chord** from the leading edge (the classic quarter chord) — `derivatives.aerodynamicCentreFraction` | Estimated, not published. The CG (24–29 % MAC) measured against it sets the wing's own share of pitch stiffness, `CL_α (h − h_ac) = +0.064 / rad`: the CG sits behind the aerodynamic centre, so the wing alone is destabilising and the tail is what makes the aircraft stable. It also sets the static margin, so a wrong h_ac moves the static margin, not just the total stiffness. **Unsettled until measured**: settled by a wind-tunnel or flight-test identification pass that separates the wing's pitch moment from the tail's |
 | A14 | Cruise throttle at **0.5** — `thrust.cruiseThrottleFraction`, the lever position the trim solve balances thrust against drag at | Owner-reported requirement, not a measured detent: "at 50 % of the throttle the Ranger flies completely level, neither climbing nor sinking" (S9), still air, no trim. Settled by marking the lever position on the real transmitter at which the owner's Ranger holds height hands-off, and comparing against the trim speed of §2 |
@@ -228,41 +228,26 @@ roll, back to wings level. Phone: video it and count the frames from wings-level
 hold the stick over for the whole 360°, because stopping the roll when you want it is your job
 and not the aeroplane's.
 
-**Model:** **ASUMIDO — provisional, no medido.** A held full-aileron roll from level cruise takes
-the model **4.03 s**, measured by integrating the body roll rate `p` to 360°: the airframe's
-rotation about its own longitudinal axis, wings level to wings level, which is the turn you time.
-That is **89.3 °/s averaged over the whole turn**. The band is **2.8–4.0 s**, which is §3's own
-roll-rate target of 90–130 °/s turned into a time (360/130 to 360/90) and not a band drawn around
-the model, so the prediction is a **MISS by 0.8 %** — 0.03 s past the 4.00 s edge.
+**Model: provisional, not measured on the real airframe.** A held full-aileron roll from
+level cruise takes **3.012 s** by integrating the body roll rate `p` to 360°, which is
+**119.5 °/s averaged over the turn** and inside §3's **2.8–4.0 s** provisional band. It was
+**4.032 s** before the aileron calibration. The target for that calibration is the owner's own
+**«unos 3 segundos»** for a full roll at full aileron from level: an approximate count, not a
+stopwatch measurement. Aileron effectiveness 0.57 is the value whose measured roll is nearest
+**3.0 s** on the hundredth (0.56 gives 3.056 s, 0.57 gives 3.012 s and 0.58 gives 2.968 s); it is not a fitted
+coefficient, and its precision is no better than the owner's count. This is a full turn about
+the body axis, not necessarily a wings-level exit.
 
-Two instruments were available and they disagree by more than half a second, which is information
-rather than noise — and T13 moved which way the wrong one lies. Integrating the *attitude* — the
-roll of the relative quaternion's Z-Y-X Euler decomposition — now reads **4.59 s**, and that
-reading is still the wrong one: the same held roll takes the nose down through a pitch where the
-decomposition trades roll for yaw, so the extraction falls behind the airframe and claims 360°
-when it has flown **439°** about its own axis. Before T13 the same extraction ran the other way,
-**3.28 s** with 262° of real flight at the instant it said 360°, because the roll reached a
-different pitch. An instrument that fails in both directions is neither a calibration nor a bias
-to subtract: the body rate is what stays a roll angle through the whole manoeuvre, and it is the
-definition this row uses.
+The initial response is now **0.348 s** to 30° of bank, and **90.33 °/s** averaged over the
+preceding 0.1 s (was **0.496 s** and **60.90 °/s**), which reaches the bottom of §3's 90–130 °/s
+band at cruise. The roll is still not level: with no pitch correction it loses **30.77 m** (was
+**47.97 m**) and accelerates from **13.56 to 24.73 m/s**. The owner's **«Baja bastante si no
+corrijo»** — it descends noticeably without correction — is consistent with that and is left in
+the model rather than smoothed away. See §8 note 3 for why Euler attitude is not used to time it.
 
-It is also not a level roll, which is the figure's second caveat and the reason the average sits
-where it does. Holding the aileron with the elevator at trim lets the nose down, so the airframe
-loses 48 m and accelerates from 13.6 to 28.1 m/s; its rate climbs from **60.9 °/s** at 30° of bank,
-to **68 °/s** with the wing vertical, to **139 °/s** by the end of the turn. At cruise the airframe
-carries 60.9 °/s, a third below §3's band, and only the dive brings the whole-turn average up to
-that band's lower edge.
-
-**The previous 5.7 s (tolerance 5.4–5.9 s) is retired as arithmetic on the small-bank rate — 360°
-over the 61–68 °/s the airframe carries before the roll builds speed — and so is the 3.7 s recorded
-in §8 note 3, which is this same attitude integration (it reads 4.59 s today, on the other side of
-the body rate) and therefore not a measurement of the turn you time either.**
-
-**Unlocks:** either §3's 90–130 °/s band or A11's aileron authority. A real roll near 4 s means the
-band and the model agree, and what changes is nothing in §3; a real roll near 3 s means the model's
-`Cl_δa` — A11's 0.4 effectiveness on an 8 mm throw — is too weak and gets recalibrated against your
-time; a real roll of 5–6 s means §3's row was the invention, as the retired 5.7 s was, and the
-airframe really does carry only 60–70 °/s.
+**Owner comparison:** Time the real roll again and note entry speed, height loss and any elevator
+input. The band and the aileron value are provisional estimates around an approximate count, not
+real-aircraft measurements.
 
 **Your measurement:** ______
 
@@ -321,7 +306,7 @@ doing the same work. With the throttle closed the propeller's terms are exactly 
 moved is the trim the airframe is calibrated to, not a term leaking into the glide.
 
 **Unlocks:** A5 — `CD0` 0.04 and the Oswald efficiency 0.75 — which is the drag polar every
-other row leans on. A close match means the polar is trustworthy and the misses in 7.2 and 7.3
+other row leans on. A close match means the polar is trustworthy and the climb miss in 7.2 and the low initial roll rate in 7.3
 are power-system and control-authority problems, not drag problems. A miss means the polar is
 re-derived first, before anything else is touched.
 
@@ -521,6 +506,59 @@ the taxi. A "yes" is equally useful — it promotes an estimate in
 §5 to a measurement, and the assumption stops being a risk. A blank is honest and worth saying
 out loud: it means the item was not flown.
 
+### Ranger aerobatics: viewer keyboard diagnosis (S1–S3)
+
+`tests/scenario/ranger-aerobatics.test.ts` drives `Pilot` and `AppFlight` in still air at 250 Hz.
+Start at the Ranger's hands-off 50% trim, **13.56 m/s**, zero vertical velocity, at 400 m in the
+harness for ground clearance only. No dive, speed-up run, animation or prescribed attitude.
+`Down` (pull) and `Right` (roll) reach **+1**, identical to the corresponding absolute full stick.
+This is the flown **10 mm elevator (9.59°)** and **8 mm aileron (8.36°)**, using the current chord
+estimates. Key release centres the channel without a device. No extra surface travel is called for.
+
+| Run | Loop from level: hold `Down` and start holding `W` at the pull | Roll from level: hold `Right`, leave power at 50% |
+|---|---|---|
+| Original A11: elevator 0.50, aileron 0.40 | `W` starts at 55.4% on the first integrated step; full power in 0.45 s. No closure in 10 s; path climbs through at most 78.3°. Highest point +32.99 m at 4.81 m/s after the failed attempt. | 30° bank in 0.496 s, 60.5°/s body rate there; integrated 360° of body roll in 4.032 s, with 47.97 m of height loss. |
+| Rejected trial A11: elevator 0.60, aileron 0.60; same inputs | Path closes in 4.768 s; 16.03 m vertical extent, 5.12 m/s at the top, exit 0.71 m below entry. | 30° bank in 0.332 s at 93.9°/s; body roll in 2.888 s, with 28.69 m of height loss. |
+| Shipped A11: elevator 0.50, aileron 0.57; same inputs | Unchanged from original; S2 remains open. | 30° bank in 0.348 s at 88.79°/s; body roll in 3.012 s, with 30.77 m of height loss. |
+
+Vertical extent is maximum minus minimum height during the observation, not a circular diameter or
+an estimate for the real airplane. Roll time integrates the body rate; it is not a level axial
+roll or a promise that the wings return exactly to level when the integral reaches 360°.
+
+Throttle timing matters as well as pitch authority: with the shipped airframe, ten discrete `W`
+presses applied at the pull before the first physics step instead of a normal held-key ramp close
+one loop in **5.776 s**, **18.35 m** vertical extent, only **3.55 m/s** at the top. That's a diagnostic
+instant-command control, not an instruction to tap ten keys in one browser frame. Delaying the
+normal `W` ramp by 0.10 s after starting the pull does not close the shipped loop either.
+
+**Roll only; leave pitch open.** The first pass moved aileron effectiveness 0.40 → 0.41, which
+took the model from **4.032 to 3.948 s** and out of the `MISS`, but the owner flew it and could
+not tell it apart from the original — 3.95 s is not «unos 3 segundos». The second pass picks the
+value whose shipped roll is nearest **3.0 s**: 0.55 gives **3.100 s**, 0.56 gives **3.056 s**,
+0.57 gives **3.012 s**, 0.58 gives **2.968 s** and 0.60 gives **2.888 s**, so **0.57** is the
+nearest hundredth and is the value installed. It is a
+42.5 % increase in `Cl_δa` at the same 8 mm throw, chosen against an approximate owner count and
+not a measurement. Keyboard authority, measured throws, `Cl_p` and damping are unchanged.
+
+The rejected global elevator gain moved half-stick takeoff from 12.88 to 10.71 m, power-off
+dynamic stall entry from 5.71 to 5.91 m/s, and the unchanged flare recipe from **0.61 to 1.46 m/s**
+of touchdown sink (limit 1.0). Even 0.51 elevator closed at 5.884 s with just 3.21 m/s at the top,
+raised landing sink to 0.666 m/s and moved the half-stick nose-up station from 6.98 to 6.91 m.
+Neither pitch value was installed: the loop is sensitive to how quickly power arrives and to pitch
+authority, but the comparison does not identify a unique correction that preserves landing.
+
+**Owner trial (simulator):** Select the Ranger, switch wind off and disconnect the controller.
+Climb to a safe height, settle wings level near 50% gas and about 13.6 m/s with near-zero climb.
+From that condition pull with `Down` while holding `W` to increase power; release `W` at full gas
+and, if the loop closes, release `Down` as the flight path comes level. Record entry and top speeds,
+entry/maximum/minimum heights, whether it closes and elapsed time. Repeat independently from level
+cruise at 50% holding `Right`; record time to 30° bank, time through the roll, and height lost.
+Recover rather than holding a failed maneuver near the ground. Compare recordings at the same
+entry conditions and note whether the real aircraft's throttle was moved quickly or gradually;
+its reported tighter loop is qualitative, not a measured radius. Its roll reference is also
+qualitative: «unos 3 segundos» at full aileron from level, and «baja bastante si no corrijo» for
+the uncorrected height loss — the model is tuned to that count, not to a stopwatch.
+
 ## 8. Measured results — M0 model against the §3 targets
 
 Measured by `tests/scenario/`, in still air, from the trim state — except the strip rows, which
@@ -536,7 +574,7 @@ model's is the owner's own reading of the takeoff in note 7, and it is labelled 
 | Glide, best glide speed | ratio 9 ± 1.5, sink ~1.0 m/s at ~9 m/s | **9.36 : 1**, sink 0.96 m/s at 9.07 m/s | **met** |
 | Glide, hands off at the trim attitude | — | **7.97 : 1**, on a power-off trim that moved from 1.56° to 2.19° of attitude when `Cm0` did | informational: the airframe's glide is only as good as the speed the pilot holds |
 | Stall, power off, full pull | 7.3 m/s ± 0.5 (1 g, derived) | lift ceiling reached at **5.71 m/s** | dynamic pull-down, not a 1 g stall — see note 2 |
-| Roll rate at cruise | 90–130 °/s | **60.9 °/s** average to 30° of bank in 0.496 s, **68 °/s** once the wing is vertical, **89.3 °/s** averaged over a whole held roll (**4.03 s**) | **not met** at cruise, 32 % below the lower edge; the whole-turn average touches the edge only because the roll dives — see note 3 |
+| Roll rate at cruise | 90–130 °/s | **90.33 °/s** mean before 30° of bank in **0.348 s**, **93.30 °/s** with the wing vertical, **119.5 °/s** mean over a held body roll (**3.012 s**) | **met at the band's lower edge** at cruise; whole-roll time inside the provisional 2.8–4.0 s band, with height loss and speed gained in the dive — see note 3 |
 | Turn radius, 30° bank at cruise | 31 m (30–32, provisional) | **31.8 m** at 30.6° bank and 13.32 m/s, with **1.1° of sideslip** | **conditionally met against a provisional target** — see note 4 |
 | Hands-off spiral from 30° of bank at cruise | bank decreases to 3–12° in 10 s and never passes its entry (provisional) | **30.0° → 6.4°** in ten seconds, 3.0 m of height lost, no steepening | **conditionally met against a provisional target** — see note 4 |
 | Max level speed | ~17 m/s (61 km/h) | **15.70 m/s** (56.5 km/h) at full throttle, elevator 0.137 forward of centred | **not met**, 8 % below — see note 5 |
@@ -581,34 +619,21 @@ at which the wing can carry the weight in 1 g flight. The scenario asserts the r
 fifth of a second later) rather than equality, because a 6 g pull and a slow deceleration
 reach the same `CL_max` at different speeds and both are correct.
 
-**Note 3 — the model rolls slower than the target band at cruise, and reaches its edge only by
-diving.** 60.9 °/s average to 30° of bank in 0.496 s, and 68 °/s with the wing vertical — measured
-in the core, and asserted since T12 by the sign-off report, `tools/sign-off/report.test.ts` —
-against 90–130 °/s. T6d moved `clBetaPerRad`, `cnBetaPerRad` and `yawDampingPerRad`; it did not
-touch `Cl_δa` = 0.166 /rad from the flown 8 mm aileron or `Cl_p` = −0.45. The rate answers to the
-whole set rather than to one coefficient: with this lateral set and `clBetaPerRad` returned to
-−0.05 the average to 30° measures 64.4 °/s, and the set this file carried before T6d measured
-61.5 °/s. Rolling inside the band would still need about 35 % more aileron authority or 35 % less
-damping; both are estimates (A11), and the target is an estimate too, so nothing is tuned here
-until the owner times a real roll.
-
-The whole turn is the row §7.3 asks the owner to time, and integrating the **body roll rate `p`**
-to 360° gives **4.03 s** — **89.3 °/s** averaged over the roll. That is the honest instrument, and
-T13 moved which way the other one is wrong: the attitude quaternion's Z-Y-X Euler roll now reads
-**4.59 s**, *slower* than the body rate, because the held roll takes the nose down through a pitch
-where the decomposition stops being a roll — at the instant it claims 360° the airframe has flown
-**439°** about its own axis. Before T13, with the pitch that roll reached then, the same extraction
-**ran ahead** at 3.28 s and 262°. An extraction that fails in both directions, by more than half a
-second each way, is not a bias to subtract and not a calibration: the body rate is what stays a
-roll angle through the whole manoeuvre, which is why T12 made it the definition of this row. The
-**68 °/s** is the rate with the wing vertical, not a sustained one: the roll dives (48 m of height,
-13.6 → 28.1 m/s) and the rate climbs to **139 °/s** by the end of the turn, which is the only
-reason the whole-turn average reaches §3's band at 89.3 °/s. **The 5.7 s
-of §7.3 is retired as arithmetic on the small-bank rate — 360° over the 61–68 °/s the airframe
-carries before the roll builds speed — and the 3.7 s this note used to print with it is the same
-attitude integration that reads 4.59 s today in the other direction; neither was
-ever a measurement of the turn the owner times.** That gap belongs to A11, not to T6d, and it is
-written down rather than smoothed.
+**Note 3 — the roll now matches the owner's approximate 3 s; the rate still depends on the dive.**
+A11 0.40 → 0.57 raises `Cl_δa` by 42.5 % at the same 8 mm throw, without changing `Cl_p = −0.45`
+or the T6d lateral stability terms. The mean before 30° goes from **60.90 to 90.33 °/s** — from a
+third below §3's band to its bottom edge — and the first sample at or beyond vertical from
+**67.89 to 93.30 °/s**. The whole body roll goes from **4.032 to 3.012 s**, **119.5 °/s** averaged.
+The owner's count is «unos 3 segundos», so this is agreement with an approximate reference and not
+a calibration against a measured time; the 0.41 intermediate step (3.948 s) was flown and read as
+no change at all, which is why the number moved the rest of the way. Sign-off still times the
+integrated body rate, not Euler attitude: the attitude reading now gives **2.716 s** with only
+**310°** of real body roll, the 0.40 baseline gave **4.592 s** with **439°**, and before T13 the
+same extraction ran the other way at **3.28 s** with **262°**. Three different answers from one
+instrument, in both directions, is why the body rate is the definition. The 5.7 s §7.3 used to
+print was arithmetic on the small-bank rate and the 3.7 s was an Euler estimate. The whole-roll
+average still benefits from the speed the airframe gains as the nose drops; what the 3 s proves is
+the time about the longitudinal axis, not a 119 °/s roll held at constant cruise speed.
 
 **Note 4 — the turn was 30 % wide because it skidded; it is now nearly coordinated, against a
 provisional target.** Holding 30.6° of bank at cruise — a pilot holding the bank with the
@@ -618,7 +643,7 @@ a 3.8 % skid, not a 30 % one. The set that does it is `cnBetaPerRad` **0.09** (w
 `yawDampingPerRad` **−0.108** (was −0.6) and `clBetaPerRad` **−0.09** (was −0.05), with
 `rollDampingPerRad` −0.45 and `pitchDampingPerRad` −6 untouched; the old ratio of yaw damping to
 weathercock stability was ten to one, and a steady turn could only balance it with a large
-sideslip. `Cn_δr` and `Cl_δa` are still derived from geometry and did not move. The spiral half
+sideslip. `Cn_δr` and `Cl_δa` did not move during T6d; only `Cl_δa` changed in the later aerobatics calibration. The spiral half
 is no longer a claim in prose: `tests/scenario/spiral.test.ts` releases the aircraft from 30° of
 bank at cruise and asserts that the bank decreases at every sample, never rises above its entry,
 and lands between 3 and 12° after ten seconds; it measures **30.0° → 6.4°** with 3.0 m lost.
@@ -797,7 +822,7 @@ effect in while claiming this file already said it was there.
 |---|---|---|
 | Thrust line above the CG | **modelled, derived** | A15: the motor's own point mass sits 0.02 m above the CG, so thrust supplies a nose-down `T × 0.02 m` — 0.12 N·m at 7.3 m/s in the takeoff run — and the term is exactly zero at closed throttle |
 | Propeller slipstream over the tailplane | **modelled, derived** | A15: the contracted tube is 0.52 of the tailplane's span where it meets it, and the model averages the blown and unblown halves. Derived from the disc, the tailplane's span and the 1.03 m station, not declared |
-| Elevator, aileron and rudder power | **modelled, derived from geometry through an estimate** | A6/A7 turn the published throws into angles (elevator 0.167 rad, aileron 0.146, rudder 0.216), and `derivatives.ts` builds `Cm_δe`, `Cl_δa` and `Cn_δr` from the tail volumes, the aileron's share of the chord and its arm as a fraction of the semi-span — geometry, times A11's textbook surface effectiveness (0.5 / 0.4 / 0.45) |
+| Elevator, aileron and rudder power | **modelled, derived from geometry through an estimate** | A6/A7 turn the published throws into angles (elevator 0.167 rad, aileron 0.146, rudder 0.216), and `derivatives.ts` builds `Cm_δe`, `Cl_δa` and `Cn_δr` from the tail volumes, the aileron's share of the chord and its arm as a fraction of the semi-span — geometry, times A11's estimated surface effectiveness (0.5 / 0.57 / 0.45) |
 | Static load split and braking load transfer | **modelled, derived** | The 0.12 m nose arm and the 0.023 m mains' arm give a 0.143 m wheelbase and **16.1 %** of the weight on the nose; braking moves the load onto that arm, which is what rolls the airframe over the outer main in 2.20 s at 1.5 m/s on a hard pedal |
 | Nose-wheel steering geometry | **modelled, derived** | `wheelbase / tan(20°) = 0.3918 m`, the linkage's own limit; the measured 0.6234 m turn is the tyres reaching their grip first |
 | Lateral set: `Cl_β` −0.09, `Cn_β` 0.09, the damping terms | **modelled, estimated, not measured** | A16: textbook magnitudes calibrated against the provisional §3 targets. Settled by the owner's §7.4 flight, not by a measurement in hand |
