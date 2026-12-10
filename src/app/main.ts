@@ -96,6 +96,17 @@
  * The measurement is cancelled by anything that changes what is being drawn — a
  * window resize, `M`, or `R` — and a completed result is not: it stays on screen,
  * labelled with the aircraft it measured, until the next `P`.
+ *
+ * **`I` calibrates the device that is plugged in, and the page keeps flying while it
+ * does** (S4). The panel is `src/app/calibration.ts`: it guides the owner through the
+ * device class, each channel's raw axis index, its inversion and its captured
+ * endpoints, then hands a validated registration to the pilot — through the same
+ * keyboard/device arbitration the page already shares, so the device starts flying on
+ * the next frame. It is fed at the HUD's existing 25 Hz from the same host gamepads
+ * the flight polls, so it adds no animation frame, no clock and no poll of its own; it
+ * never pauses the loop, the HUD or the disconnect failsafe; and it writes nothing to
+ * storage. A calibration lives in this page's memory for as long as the page is open,
+ * and `Cancel` puts the previous registration back.
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
@@ -103,6 +114,12 @@ import { defaultAircraft, nextAircraft, type AircraftEntry } from '../data/aircr
 import { readGamepads, type GamepadRegistration, type GamepadSource } from '../io/gamepad';
 import { Viewer } from '../render/viewer';
 import { AudioRig, browserAudioContext } from './audio';
+import {
+  CALIBRATION_KEY,
+  CalibrationOverlay,
+  CalibrationScreen,
+  adoptedPilot,
+} from './calibration';
 import { AppFlight } from './flight';
 import { HudOverlay, hudRows } from './hud';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
@@ -130,11 +147,13 @@ const WHEEL_LINE_PIXELS = 33;
  * The devices this page can read: a browser pad `id`, its class and the profile its
  * owner calibrated for it.
  *
- * It is **empty on purpose.** No universal controller mapping is inferred here from
- * `Gamepad.mapping`, from an axis index or from a model's reputation: a device's
- * endpoints, inversion and axis assignment are calibration data, and until one is
- * recorded or calibrated (T5/T7) this page reads no pad at all and the keyboard
- * flies. Adding a device is adding a registration; nothing else in the page changes.
+ * It is **empty on purpose**, and it stays the page's starting point. No universal
+ * controller mapping is inferred here from `Gamepad.mapping`, from an axis index or
+ * from a model's reputation: a device's endpoints, inversion and axis assignment are
+ * calibration data, and the only thing that produces them is the owner moving his own
+ * sticks on the panel `I` opens (`src/app/calibration.ts`). Until he does, this page
+ * reads no pad at all and the keyboard flies; once he does, the registration he
+ * applied replaces this list for the rest of the session and is never written down.
  */
 const GAMEPAD_PROFILES: readonly GamepadRegistration[] = [];
 
@@ -163,8 +182,12 @@ export function startViewer(host: FrameHost): void {
   const canvas = document.querySelector<HTMLCanvasElement>('#view');
   const hudElement = document.querySelector<HTMLElement>('#hud');
   const errorElement = document.querySelector<HTMLElement>('#error');
+  const calibrationElement = document.querySelector<HTMLElement>('#calibration');
   if (canvas === null || hudElement === null || errorElement === null) {
     throw new Error('index.html is missing #view, #hud or #error');
+  }
+  if (calibrationElement === null) {
+    throw new Error('index.html is missing #calibration');
   }
 
   // The airframe the page opens on, and the one it is flying: the outermost edge's
@@ -172,9 +195,23 @@ export function startViewer(host: FrameHost): void {
   // and the HUD. Nothing below reads a default of its own.
   let selected: AircraftEntry = defaultAircraft();
   const flight = new AppFlight(false, selected.aircraft);
-  const pilot = new Pilot(selected.aircraft, GAMEPAD_PROFILES);
+  // The device registrations the page flies. Session-only by design: a calibration
+  // is a value in this closure, replaced by the next one and forgotten with the page.
+  let registration: GamepadRegistration | undefined;
+  let pilot = new Pilot(selected.aircraft, GAMEPAD_PROFILES);
   const hud = new HudOverlay(hudElement);
   const perf = new FrameSampler();
+
+  // The calibration guide, and the one seam it owns into the flight: `adopt` puts a
+  // validated registration on the pilot that flies from now on, carrying the state
+  // the previous one had so a calibration is never a reset.
+  const calibration = new CalibrationScreen({
+    current: () => registration,
+    adopt: (next) => {
+      registration = next;
+      pilot = adoptedPilot(pilot, selected.aircraft, next);
+    },
+  });
 
   let viewer: Viewer;
   try {
@@ -190,6 +227,8 @@ export function startViewer(host: FrameHost): void {
     );
     return;
   }
+
+  const panel = new CalibrationOverlay(calibrationElement, calibration);
 
   const resize = (): void => {
     viewer.resize(window.innerWidth, window.innerHeight);
@@ -248,6 +287,13 @@ export function startViewer(host: FrameHost): void {
         bufferWidth: canvas.width,
         bufferHeight: canvas.height,
       });
+      return;
+    }
+    if (event.code === CALIBRATION_KEY) {
+      // `I` is not a flight control either: it opens or closes the calibration panel
+      // and the pilot never sees the key. The panel is opened on the pads the flight
+      // is about to poll, so its first paint already names the device.
+      panel.toggle(readGamepads(host.gamepads));
       return;
     }
     pilot.press(event.code);
@@ -416,6 +462,16 @@ export function startViewer(host: FrameHost): void {
         // cancellation exists. At the HUD's cadence, never at frame rate.
         ...perfRows(perf.snapshot()),
       ]);
+
+      // The calibration panel draws from this same frame, at this same cadence, and
+      // only while it is open: no animation frame of its own, no second clock, and the
+      // host is not asked for pads when there is no panel to show them. It reads the
+      // same callback the flight polls, and it can only ever change its own rows — the
+      // HUD, the physics and the failsafe above are untouched by it.
+      if (calibration.isOpen) {
+        calibration.observe(readGamepads(host.gamepads));
+        panel.render();
+      }
     }
 
     host.scheduleFrame(frame);

@@ -4,8 +4,9 @@ A flight simulator for RC pilots, built from the physics up. What exists today i
 **headless flight core** — a deterministic 6DOF model of one real airframe that can explain a
 crash instead of hiding it — and the first slice of milestone M2: a 3D viewer in the browser that
 flies that same model with no second physics path anywhere (see [Fly it](#fly-it)). There is no
-UI, no device model and no lesson arc yet. The owner judges the model by flying it, so both ways
-of flying it exist and they fly the same model.
+lesson arc and no airframe editor yet; what M3 adds is the input layer — a radio and a console
+controller, calibrated by the owner on the page itself. The owner judges the model by flying it, so
+both ways of flying it exist and they fly the same model.
 
 The reference airframe is the owner's **FMS Ranger V2 1220 mm** (EPO foam, electric, tricycle
 gear, no flaps), the way he flies it: 3S 2200 mAh pack, no gyro. Beside it — never instead of it —
@@ -22,7 +23,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 793 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
+pnpm test          # 1020 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -110,6 +111,7 @@ constants so they can be changed in one place.
 | `M` | next aircraft: the registry's other model, back on the strip at rest |
 | `C` | cycle the camera: chase, cockpit, side, free |
 | `P` | measure 8 s of frame time — the protocol is [below](#measure-the-frame-rate-s7) |
+| `I` | calibrate a radio or controller — [below](#calibrate-a-radio-or-controller-s4); session only |
 
 `M` picks which aircraft you fly. The list lives in `src/data/aircraft/registry.ts`, keyed by a stable
 id and loaded through the same validation the flight model uses, so adding a third model is a row
@@ -127,8 +129,48 @@ has no proportional travel and there is no half stick to give it. The elevator k
 stick itself: `UP` is the stick pushed forward and the nose goes **down**, `DOWN` is the stick pulled
 back and the nose goes up. The throttle is a lever and not a stick — `W`/`S` move it one notch per
 press and it ramps while a key is held, and it stays where you leave it — and `B` ramps the brake to
-the pedal. A gamepad, when there is one, will hand over an absolute stick position that the keys
-never overwrite (see the note in `src/app/input.ts`).
+the pedal. A gamepad, when there is one, hands over an absolute stick position that the keys never
+overwrite (see the note in `src/app/input.ts`) — but only after `I` has calibrated it, because no
+axis index, inversion or endpoint of a device is guessed in this repository.
+
+### Calibrate a radio or controller (S4)
+
+`I` opens the calibration screen, and `I` — or `Esc`, or the panel's own buttons — closes it. It is
+a **right-hand panel over the scene, not a modal dialog**: the simulation, the HUD and the
+disconnect failsafe keep running behind it, and the keyboard keeps flying while it is open. The
+panel draws at the HUD's own 25 Hz from the same gamepad snapshot the flight polls, so it adds no
+animation frame, no timer and no clock.
+
+Four steps, one explanation at a time, with the live raw and applied numbers always visible:
+
+1. **Connect a device.** Plug in or pair the radio or the controller, switch it on and move a stick:
+a browser only reports a pad after it has sent at least one input. Both classes are explained here.
+2. **Find each channel.** Choose the **raw axis index** for aileron, elevator, rudder and throttle
+(labeled *throttle stick* on a console, whose throttle is a virtual ratchet, not a lever). Move one
+stick at a time; the axis whose raw number changes is the one to assign. Nothing is read from
+`Gamepad.mapping`, from an array position or from a controller's model.
+3. **Invert and set endpoints.** Invert any channel whose applied number moves the wrong way, then
+hold each stick at its low end, its centre and its high end and press **Set** beside that endpoint.
+A radio's throttle is a lever: it has a low and a high end and **no centre**, because a phantom
+midpoint would fold a deadzone into a direct throttle.
+4. **Review and use.** A table of every channel's raw and applied value, updated live. **Applied**
+is the channel value the pilot receives; expo (30 %), dual rate and trim shape it afterwards, and
+the HUD's `Sticks` row shows the result.
+
+**Use this device** validates the mapping with the same validator the flight uses
+(`GamepadAdapter`, and through it the recorded-report rules of `src/io/reports.ts`) and hands the
+registration to the pilot, which flies it on the next poll through the existing keyboard/device
+arbitration. A broken mapping is refused with that validator's own message — a duplicate axis, a
+missing channel or endpoints that are not strictly increasing — and **never replaces a working
+registration**. `Cancel` or `Esc` puts the previous device back; `Close` keeps what was applied.
+
+Three limits, stated rather than dressed up. **Nothing is saved:** no device profile is written to
+any storage, and closing the page forgets the calibration (S4 — saved profiles are out of scope).
+**Re-entering starts from the device's last values**, not from a synthetic guess: the panel seeds
+itself from the registration the page is flying, and a *different* pad starts empty rather than
+inheriting one transmitter's endpoints. And **no real device has been calibrated in this
+repository** — the recorded fixtures under `tests/fixtures/hid/` are synthetic and say so; the first
+real calibration is the owner's (T7).
 
 `F` is a **ratchet**, not a spring: one press steps the flap lever to the next setting the airframe
 itself declares, and past its longest setting back to clean, so the stops come from the data file

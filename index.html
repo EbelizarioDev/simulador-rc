@@ -72,6 +72,375 @@
         font-weight: 600;
       }
 
+      /*
+        Input calibration (S4). The panel is a right-hand column over the scene: it
+        never covers the HUD or the legend, and the flight keeps rendering behind it.
+        `I` opens and closes it; the focus ring and the reduced-motion block below are
+        part of the contract, not decoration.
+      */
+      #calibration {
+        position: fixed;
+        z-index: 3;
+        top: 0.75rem;
+        right: 0.75rem;
+        bottom: 0.75rem;
+        width: min(30rem, 46vw);
+        overflow: auto;
+        overscroll-behavior: contain;
+        scroll-behavior: smooth;
+        padding: 0.8rem 0.9rem 1rem;
+        border: 1px solid #33505c;
+        border-radius: 0.4rem;
+        background: rgba(7, 13, 18, 0.95);
+        color: var(--hud-fg);
+        font-size: 0.76rem;
+        line-height: 1.45;
+      }
+
+      #calibration[hidden] {
+        display: none !important;
+      }
+
+      #calibration :focus-visible {
+        outline: 2px solid #ffd76b;
+        outline-offset: 2px;
+      }
+
+      #calibration h2 {
+        margin: 0.1rem 0 0.35rem;
+        font-size: 0.96rem;
+        line-height: 1.25;
+      }
+
+      #calibration h3 {
+        margin: 0;
+        font-size: 0.8rem;
+      }
+
+      #calibration p,
+      #calibration ol {
+        margin: 0.3rem 0;
+      }
+
+      #calibration ol {
+        padding-left: 1.1rem;
+      }
+
+      #calibration kbd {
+        display: inline-block;
+        min-width: 1.4em;
+        padding: 0 0.25em;
+        text-align: center;
+        color: var(--hud-fg);
+        background: #16262f;
+        border: 1px solid #33505c;
+        border-bottom-width: 2px;
+        border-radius: 3px;
+      }
+
+      .calibration__eyebrow {
+        margin: 0;
+        font-size: 0.64rem;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: #7cc7f2;
+      }
+
+      .calibration__status {
+        color: var(--hud-fg);
+      }
+
+      .calibration__status[data-cal-state="invalid"] {
+        color: #ff8b6b;
+        font-weight: 700;
+      }
+
+      .calibration__status[data-cal-state="disconnected"] {
+        color: #ffc46b;
+        font-weight: 700;
+      }
+
+      .calibration__device {
+        color: #9fb2c2;
+        overflow-wrap: anywhere;
+      }
+
+      .calibration__class {
+        display: flex;
+        gap: 0.35rem;
+        margin: 0.5rem 0;
+      }
+
+      .calibration__steps {
+        display: flex;
+        gap: 0.3rem;
+        list-style: none;
+        padding: 0;
+        margin: 0.4rem 0 0.5rem;
+        overflow-x: auto;
+      }
+
+      .calibration__step {
+        flex: 1 1 0;
+        min-width: 6.2rem;
+      }
+
+      #calibration button {
+        font: inherit;
+        font-size: 0.74rem;
+        color: var(--hud-fg);
+        background: #0f1d25;
+        border: 1px solid #33505c;
+        border-radius: 4px;
+        min-height: 2.1rem;
+        padding: 0.2rem 0.5rem;
+        cursor: pointer;
+      }
+
+      #calibration button:hover {
+        background: #14242d;
+      }
+
+      #calibration button[aria-pressed="true"] {
+        background: #17303c;
+        border-color: #3a6377;
+      }
+
+      #calibration button:disabled {
+        color: #8ba0b0;
+        border-style: dashed;
+        cursor: not-allowed;
+      }
+
+      .calibration__step-button {
+        display: grid;
+        gap: 0.1rem;
+        width: 100%;
+        text-align: left;
+      }
+
+      .calibration__step-button[aria-current="step"] {
+        border-color: #3a6377;
+        box-shadow: inset 0 -2px 0 #7cc7f2;
+      }
+
+      .calibration__step-index {
+        font-size: 0.6rem;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: #8ba0b0;
+      }
+
+      .calibration__step-state {
+        font-size: 0.6rem;
+        color: #8ba0b0;
+      }
+
+      .calibration__banner {
+        padding: 0.4rem 0.5rem;
+        border-left: 3px solid #ff8b6b;
+        border-radius: 3px;
+        background: #22130f;
+        color: #ffb9a4;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+
+      .calibration__banner[hidden] {
+        display: none !important;
+      }
+
+      .calibration__panel[hidden],
+      .calibration__list[hidden] {
+        display: none !important;
+      }
+
+      .calibration--hidden {
+        display: none !important;
+      }
+
+      .calibration__hint {
+        color: #9fb2c2;
+      }
+
+      .calibration__row {
+        display: grid;
+        gap: 0.3rem;
+        margin-top: 0.5rem;
+        padding: 0.45rem 0.5rem;
+        border: 1px solid #22363f;
+        border-radius: 4px;
+        background: #0b151c;
+      }
+
+      .calibration__row-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.4rem;
+      }
+
+      .calibration__chip {
+        padding: 0 0.4rem;
+        border: 1px solid #33505c;
+        border-radius: 999px;
+        font-size: 0.64rem;
+        color: #9fb2c2;
+      }
+
+      .calibration__chip[data-cal-chip="assigned"] {
+        color: #86e2b0;
+        border-color: #2f6b52;
+      }
+
+      .calibration__chip[data-cal-chip="unmapped"] {
+        color: #ffc46b;
+        border-color: #6e5526;
+      }
+
+      .calibration__live {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0.3rem 0.5rem;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .calibration__label {
+        font-size: 0.62rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #8ba0b0;
+      }
+
+      .calibration__num {
+        font-variant-numeric: tabular-nums;
+      }
+
+      .calibration__notes {
+        color: #8ba0b0;
+        font-size: 0.68rem;
+        overflow-wrap: anywhere;
+      }
+
+      .calibration__endpoints {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: end;
+        gap: 0.4rem;
+      }
+
+      .calibration__endpoint {
+        display: grid;
+        gap: 0.1rem;
+        grid-template-columns: 1fr auto;
+        align-items: end;
+      }
+
+      .calibration__endpoint .calibration__label {
+        grid-column: 1 / -1;
+      }
+
+      .calibration__check {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        min-height: 2.1rem;
+        color: #9fb2c2;
+      }
+
+      #calibration input[type="number"],
+      #calibration select {
+        font: inherit;
+        font-size: 0.72rem;
+        color: var(--hud-fg);
+        background: #08131a;
+        border: 1px solid #33505c;
+        border-radius: 4px;
+        min-height: 2.1rem;
+        padding: 0 0.3rem;
+        width: 5.4rem;
+      }
+
+      #calibration select {
+        width: 100%;
+      }
+
+      .calibration__table-wrap {
+        overflow-x: auto;
+      }
+
+      .calibration__table {
+        width: 100%;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .calibration__table th,
+      .calibration__table td {
+        padding: 0.25rem 0.3rem;
+        text-align: left;
+        border-bottom: 1px solid #22363f;
+        white-space: nowrap;
+      }
+
+      .calibration__table th {
+        font-size: 0.62rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #8ba0b0;
+      }
+
+      .calibration__table td.calibration__notes {
+        white-space: normal;
+      }
+
+      .calibration__actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.35rem;
+        margin-top: 0.6rem;
+        padding-top: 0.5rem;
+        border-top: 1px solid #22363f;
+      }
+
+      .calibration__actions button[hidden] {
+        display: none !important;
+      }
+
+      .calibration__primary {
+        background: #12303d !important;
+        border-color: #3f6d84 !important;
+        margin-left: auto;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      @media (max-width: 720px) {
+        #calibration {
+          left: 0.5rem;
+          top: 0.5rem;
+          bottom: 0.5rem;
+          width: auto;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #calibration {
+          scroll-behavior: auto;
+        }
+      }
+
       #error {
         position: fixed;
         inset: 0;
@@ -96,6 +465,7 @@
       <b>W/S</b> throttle &nbsp; <b>&uarr;</b> nose down / <b>&darr;</b> nose up &nbsp; <b>&larr;/&rarr;</b> aileron
       <b>A/D</b> rudder / nose wheel &nbsp; <b>F</b> flaps &nbsp; <b>B</b> brakes &nbsp; <b>G</b> wind &nbsp; <b>R</b> reset &nbsp; <b>M</b> aircraft
       <b>C</b> camera: chase &middot; cockpit &middot; side (ground observer) &middot; free (left-drag orbit, wheel zoom, right-drag pan)
+      <b>I</b> calibrate a radio or controller: assign axes, invert, capture endpoints &mdash; session only, nothing saved
       <b>P</b> measures 8 s of frame time: 2 s warmup, then 6 s collected &mdash; resize, <b>M</b> or <b>R</b> cancels a run
       flaps: a ratchet, one setting per press &mdash; only on the aircraft that have them
       aircraft: <b>M</b> picks the next model; the flight goes back to the strip at rest
@@ -105,6 +475,104 @@
       sticks: full deflection while held, centre on release &nbsp; throttle: notches, stays put
     </div>
     <pre id="error"></pre>
+    <!--
+      Input calibration (S4). `I` opens and closes it. The owner assigns each
+      channel to a raw axis index, inverts it, captures its endpoints from the live
+      raw reading and reviews the applied values; the result is a runtime
+      registration handed to `Pilot`, so the device flies through the existing
+      keyboard/device arbitration immediately. Session only: nothing is written to
+      storage, and closing the page forgets the calibration.
+
+      Only the shell is here. `src/app/calibration.ts` builds the channel rows and
+      writes their numbers, at the HUD's cadence, from the same host gamepads the
+      flight polls &mdash; the panel adds no animation frame and never pauses the
+      loop, the HUD or the disconnect failsafe.
+    -->
+    <section
+      id="calibration"
+      hidden
+      tabindex="-1"
+      aria-labelledby="calibration-title"
+    >
+      <header>
+        <p class="calibration__eyebrow">Input calibration &middot; session only</p>
+        <h2 id="calibration-title">Set up your radio or controller</h2>
+        <p class="calibration__status" data-cal-status role="status" aria-live="polite"></p>
+        <p class="calibration__device" data-cal-device></p>
+      </header>
+
+      <div class="calibration__class" role="group" aria-label="Device class">
+        <button type="button" data-cal-kind="radio" aria-pressed="true">Radio</button>
+        <button type="button" data-cal-kind="console" aria-pressed="false">Console pad</button>
+      </div>
+
+      <ol class="calibration__steps" data-cal-steps aria-label="Calibration steps"></ol>
+
+      <p class="calibration__banner" id="calibration-banner" data-cal-banner hidden></p>
+
+      <section class="calibration__panel" data-cal-panel="device" aria-label="Connect a device">
+        <p>Plug the device in or pair it, switch it on and move a stick. A browser only reports a
+          pad after it has sent at least one input.</p>
+        <ol class="calibration__hint">
+          <li>Radio over USB: plug in the trainer cable, turn the transmitter on and pick its
+            USB/HID trainer mode if it has one.</li>
+          <li>Console controller: pair it, then press a button once so the browser lists it.</li>
+          <li>Then move a stick: the raw numbers below start changing.</li>
+        </ol>
+        <p class="calibration__hint">No controller nearby? The keyboard flies at any time:
+          <kbd>W</kbd>/<kbd>S</kbd> throttle, arrows elevator and aileron, <kbd>A</kbd>/<kbd>D</kbd> rudder.</p>
+      </section>
+
+      <section class="calibration__panel" data-cal-panel="assign" aria-label="Find each channel" hidden>
+        <p class="calibration__hint">Move one stick at a time. The axis whose raw number changes is the
+          axis to assign: choose that index for the channel you moved. Nothing is inferred from a
+          controller's model, from its standard mapping or from an array position.</p>
+      </section>
+
+      <section class="calibration__panel" data-cal-panel="endpoints" aria-label="Invert and set endpoints" hidden>
+        <p class="calibration__hint">Hold a stick at one end and press <b>Set</b> beside that endpoint;
+          repeat for the centre and the other end. Invert a channel whose applied number moves the
+          wrong way for the stick.</p>
+      </section>
+
+      <div class="calibration__list" data-cal-list></div>
+
+      <section class="calibration__panel" data-cal-panel="review" aria-label="Review and use" hidden>
+        <p class="calibration__hint">Applied is the channel value the pilot receives; expo (30 %),
+          dual rate and trim shape it afterwards, and the HUD's Sticks row shows the result.</p>
+        <div class="calibration__table-wrap">
+          <table class="calibration__table">
+            <caption class="sr-only">Raw and applied values for each channel</caption>
+            <thead>
+              <tr>
+                <th scope="col">Channel</th>
+                <th scope="col">Axis</th>
+                <th scope="col">Direction</th>
+                <th scope="col">Endpoints</th>
+                <th scope="col">Raw</th>
+                <th scope="col">Applied</th>
+                <th scope="col">Notes</th>
+              </tr>
+            </thead>
+            <tbody data-cal-table></tbody>
+          </table>
+        </div>
+      </section>
+
+      <footer class="calibration__actions">
+        <button type="button" data-cal-action="back">Back</button>
+        <button type="button" data-cal-action="next">Next</button>
+        <button type="button" class="calibration__primary" data-cal-action="apply" disabled>
+          Use this device
+        </button>
+        <button type="button" data-cal-action="cancel">Cancel</button>
+        <button type="button" data-cal-action="close">Close</button>
+      </footer>
+
+      <p class="calibration__hint">Nothing is saved: closing the page forgets the calibration.
+        <b>Close</b> keeps what you applied, <b>Cancel</b> or <kbd>Esc</kbd> puts the previous device
+        back, and <kbd>I</kbd> closes the panel as well.</p>
+    </section>
     <!--
       The host page owns the three things src/ is forbidden to own: the clock, the
       animation-frame queue and the browser's own gamepad list.

@@ -1,0 +1,2104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Channel calibration — 01 Calibration workbench</title>
+    <style>
+      /*
+        Direction 01 — Calibration workbench.
+        Dense expert table: every channel, its axis, its inversion, its endpoints
+        and both of its live values are on one screen. The table is the product;
+        the side rail is context.
+
+        Responsive contract:
+        - 1440x900 is the intended artboard viewport.
+        - <=1120px the rail moves above the table.
+        - <=860px the table becomes stacked channel cards with visible labels,
+          so nothing depends on column position.
+        - Everything is sized in rem/em so 200% zoom reflows instead of clipping;
+          no fixed-height text boxes, and controls may wrap.
+      */
+      :root {
+        color-scheme: dark;
+        --bg: #060b10;
+        --panel: #0c161d;
+        --panel-2: #0f1d25;
+        --inset: #08131a;
+        --line: #22363f;
+        --line-strong: #33505c;
+        --fg: #eef4f8;
+        --dim: #a9bcca;
+        --dim-2: #8ba0b0;
+        --accent: #7cc7f2;
+        --ok: #86e2b0;
+        --warn: #ffc46b;
+        --flag: #ff8b6b;
+        --focus: #ffd76b;
+        --track: #1a2b34;
+        --radius: 6px;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      [hidden] {
+        display: none !important;
+      }
+
+      html,
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 16px;
+        line-height: 1.45;
+      }
+
+      body {
+        background-image: radial-gradient(1100px 520px at 12% -12%, #102530 0%, transparent 62%),
+          radial-gradient(900px 500px at 98% 0%, #0d1f2b 0%, transparent 55%);
+        background-repeat: no-repeat;
+      }
+
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        padding: 0;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .skip {
+        position: absolute;
+        left: 12px;
+        top: -60px;
+        z-index: 10;
+        padding: 12px 16px;
+        background: var(--focus);
+        color: #101010;
+        font-weight: 700;
+        text-decoration: none;
+        border-radius: 4px;
+      }
+
+      .skip:focus {
+        top: 12px;
+      }
+
+      a:focus-visible,
+      button:focus-visible,
+      input:focus-visible,
+      select:focus-visible,
+      summary:focus-visible {
+        outline: 2px solid var(--focus);
+        outline-offset: 2px;
+      }
+
+      h1,
+      h2,
+      h3,
+      p,
+      dl,
+      dd,
+      dt {
+        margin: 0;
+      }
+
+      h1 {
+        font-size: 1.25rem;
+        letter-spacing: -0.01em;
+        line-height: 1.2;
+      }
+
+      h2 {
+        font-size: 0.86rem;
+        letter-spacing: 0.02em;
+        text-transform: uppercase;
+        color: var(--dim);
+      }
+
+      .app {
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+      }
+
+      /* ---- top bar ---- */
+      .topbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 20px;
+        padding: 14px 20px;
+        border-bottom: 1px solid var(--line);
+        background: rgba(8, 16, 22, 0.86);
+      }
+
+      .brand {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        min-width: 0;
+      }
+
+      .eyebrow {
+        font-size: 0.7rem;
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+
+      .demo-badge {
+        margin-left: auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 6px 10px;
+        border: 1px dashed var(--line-strong);
+        border-radius: 999px;
+        font-size: 0.72rem;
+        color: var(--dim);
+        letter-spacing: 0.02em;
+        max-width: 100%;
+      }
+
+      .demo-badge b {
+        color: var(--warn);
+        font-weight: 700;
+      }
+
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .seg {
+        display: flex;
+        gap: 4px;
+        padding: 4px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--inset);
+      }
+
+      .seg button {
+        appearance: none;
+        font: inherit;
+        font-size: 0.78rem;
+        color: var(--dim);
+        background: transparent;
+        border: 1px solid transparent;
+        border-radius: 4px;
+        min-height: 44px;
+        padding: 0 0.72rem;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        cursor: pointer;
+      }
+
+      .seg button:hover {
+        color: var(--fg);
+        background: #13232c;
+      }
+
+      .seg button[aria-pressed="true"] {
+        color: var(--fg);
+        background: #17303c;
+        border-color: #3a6377;
+      }
+
+      .seg button[aria-pressed="true"] .dot {
+        background: var(--accent);
+      }
+
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #566d7b;
+        flex: none;
+      }
+
+      .seg .label {
+        white-space: nowrap;
+      }
+
+      .seg__hint {
+        font-size: 0.7rem;
+        color: var(--dim-2);
+      }
+
+      /* ---- state bar ---- */
+      .statebar {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px 16px;
+        padding: 10px 20px;
+        border-bottom: 1px solid var(--line);
+        background: #091218;
+      }
+
+      .statebar__label {
+        font-size: 0.68rem;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--dim-2);
+      }
+
+      #state-note {
+        font-size: 0.78rem;
+        color: var(--dim);
+        flex: 1 1 320px;
+        min-width: 0;
+      }
+
+      /* ---- layout ---- */
+      .layout {
+        flex: 1;
+        display: grid;
+        grid-template-columns: 292px minmax(0, 1fr);
+        gap: 18px;
+        align-items: start;
+        padding: 18px 20px 22px;
+      }
+
+      .rail {
+        display: grid;
+        gap: 12px;
+      }
+
+      .card {
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: linear-gradient(180deg, #0e1a22 0%, #0b151c 100%);
+        padding: 13px 14px 14px;
+      }
+
+      .card__head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 10px;
+      }
+
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--line-strong);
+        font-size: 0.68rem;
+        color: var(--dim);
+        white-space: nowrap;
+      }
+
+      .chip--live {
+        color: var(--ok);
+        border-color: #2f6b52;
+      }
+
+      .chip--flag {
+        color: var(--flag);
+        border-color: #77402f;
+      }
+
+      .chip--warn {
+        color: var(--warn);
+        border-color: #6e5526;
+      }
+
+      .device-name {
+        font-size: 0.86rem;
+        color: var(--fg);
+        line-height: 1.35;
+        margin-bottom: 10px;
+        overflow-wrap: anywhere;
+      }
+
+      .facts {
+        display: grid;
+        gap: 7px;
+        font-size: 0.76rem;
+      }
+
+      .facts > div {
+        display: grid;
+        grid-template-columns: 92px minmax(0, 1fr);
+        gap: 8px;
+      }
+
+      .facts dt {
+        color: var(--dim-2);
+      }
+
+      .facts dd {
+        color: var(--dim);
+        overflow-wrap: anywhere;
+      }
+
+      .note {
+        margin-top: 11px;
+        padding-top: 10px;
+        border-top: 1px solid var(--line);
+        font-size: 0.73rem;
+        line-height: 1.5;
+        color: var(--dim-2);
+      }
+
+      .keys {
+        display: grid;
+        gap: 6px;
+        font-size: 0.74rem;
+        color: var(--dim);
+      }
+
+      kbd {
+        display: inline-block;
+        min-width: 1.55em;
+        padding: 1px 5px;
+        margin-right: 3px;
+        text-align: center;
+        font: inherit;
+        font-size: 0.72rem;
+        color: var(--fg);
+        background: #16262f;
+        border: 1px solid var(--line-strong);
+        border-bottom-width: 2px;
+        border-radius: 3px;
+      }
+
+      /* ---- channel table ---- */
+      .panel {
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--panel);
+        overflow: hidden;
+      }
+
+      .panel__head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 16px;
+        padding: 13px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--panel-2);
+      }
+
+      .panel__titles {
+        min-width: 0;
+        display: grid;
+        gap: 3px;
+      }
+
+      .panel__titles p {
+        font-size: 0.74rem;
+        color: var(--dim-2);
+      }
+
+      .panel__actions {
+        margin-left: auto;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+
+      .btn {
+        appearance: none;
+        font: inherit;
+        font-size: 0.78rem;
+        color: var(--fg);
+        background: var(--panel-2);
+        border: 1px solid var(--line-strong);
+        border-radius: 4px;
+        min-height: 44px;
+        padding: 0 0.85rem;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .btn:hover {
+        background: #14242d;
+        border-color: var(--dim-2);
+      }
+
+      .btn--primary {
+        background: #12303d;
+        border-color: #3f6d84;
+      }
+
+      .btn--primary:hover {
+        background: #164054;
+      }
+
+      .btn[aria-pressed="true"] {
+        background: #1a3a30;
+        border-color: #2f6b52;
+        color: var(--ok);
+      }
+
+      .btn:disabled {
+        color: var(--dim-2);
+        border-style: dashed;
+        background: var(--inset);
+        cursor: not-allowed;
+      }
+
+      /* ---- banners ---- */
+      .banner {
+        display: grid;
+        grid-template-columns: 26px minmax(0, 1fr) auto;
+        gap: 12px;
+        align-items: start;
+        padding: 13px 16px;
+        border-bottom: 1px solid var(--line);
+        background: #101c23;
+      }
+
+      .banner[hidden] {
+        display: none;
+      }
+
+      .banner__mark {
+        display: grid;
+        place-items: center;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        border: 1px solid var(--line-strong);
+        font-size: 0.8rem;
+        color: var(--dim);
+      }
+
+      .banner__body {
+        display: grid;
+        gap: 4px;
+        font-size: 0.78rem;
+        color: var(--dim);
+        min-width: 0;
+      }
+
+      .banner__title {
+        font-size: 0.84rem;
+        color: var(--fg);
+        font-weight: 600;
+      }
+
+      .banner__body p {
+        max-width: 78ch;
+        line-height: 1.5;
+      }
+
+      .banner--alert {
+        background: #22130f;
+        border-bottom-color: #5c3226;
+      }
+
+      .banner--alert .banner__mark {
+        color: var(--flag);
+        border-color: #77402f;
+      }
+
+      .banner--alert .banner__title {
+        color: #ffb9a4;
+      }
+
+      .banner--flag {
+        background: #1e1710;
+        border-bottom-color: #5d4a22;
+      }
+
+      .banner--flag .banner__mark {
+        color: var(--warn);
+        border-color: #6e5526;
+      }
+
+      .banner__action {
+        align-self: center;
+      }
+
+      /* ---- table ---- */
+      .map {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.84rem;
+      }
+
+      .map caption {
+        caption-side: top;
+      }
+
+      .map thead th {
+        text-align: left;
+        vertical-align: bottom;
+        padding: 9px 12px;
+        font-size: 0.66rem;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--dim-2);
+        font-weight: 600;
+        border-bottom: 1px solid var(--line);
+        white-space: nowrap;
+      }
+
+      .map thead th .th-sub {
+        display: block;
+        margin-top: 3px;
+        font-size: 0.62rem;
+        letter-spacing: 0.02em;
+        text-transform: none;
+        color: var(--dim-2);
+        font-weight: 400;
+        white-space: normal;
+      }
+
+      .map tbody tr + tr {
+        border-top: 1px solid var(--line);
+      }
+
+      .map tbody tr:hover {
+        background: #0e1a22;
+      }
+
+      .map th[scope="row"] {
+        text-align: left;
+        padding: 10px 12px;
+        vertical-align: middle;
+        font-weight: 600;
+      }
+
+      .ch {
+        display: block;
+        font-size: 0.92rem;
+        color: var(--fg);
+      }
+
+      .ch-sub {
+        display: block;
+        margin-top: 3px;
+        font-size: 0.7rem;
+        line-height: 1.35;
+        color: var(--dim-2);
+        letter-spacing: 0.01em;
+        max-width: 24ch;
+      }
+
+      .cell {
+        padding: 10px 12px;
+        vertical-align: middle;
+      }
+
+      .num-row {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+        min-height: 1.4em;
+      }
+
+      .num {
+        font-size: 0.95rem;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.01em;
+        color: var(--fg);
+        white-space: nowrap;
+      }
+
+      .num--app {
+        color: var(--ok);
+      }
+
+      .num.is-empty {
+        color: var(--dim-2);
+      }
+
+      .notes {
+        display: inline-flex;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+
+      .notes:empty {
+        display: none;
+      }
+
+      .tag {
+        font-size: 0.66rem;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        padding: 1px 5px;
+        border: 1px solid var(--line-strong);
+        border-radius: 3px;
+        color: var(--dim);
+        white-space: nowrap;
+      }
+
+      .tag--ok {
+        color: var(--ok);
+        border-color: #2f6b52;
+      }
+
+      .tag--flag {
+        color: var(--warn);
+        border-color: #6e5526;
+      }
+
+      .tag--bad {
+        color: var(--flag);
+        border-color: #77402f;
+      }
+
+      /* ---- bars ---- */
+      .bar {
+        position: relative;
+        display: block;
+        height: 8px;
+        margin-top: 7px;
+        border-radius: 999px;
+        background: var(--track);
+        border: 1px solid #223640;
+        overflow: hidden;
+      }
+
+      .bar__fill {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 0;
+        background: var(--accent);
+        border-radius: 999px;
+        transition: width 0.09s linear, left 0.09s linear;
+      }
+
+      .bar--app .bar__fill {
+        background: var(--ok);
+      }
+
+      .bar--bipolar::after {
+        content: "";
+        position: absolute;
+        top: -1px;
+        bottom: -1px;
+        left: 50%;
+        width: 1px;
+        background: #5b7683;
+        z-index: 2;
+      }
+
+      .bar__tick {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+        background: #6b8794;
+        z-index: 3;
+      }
+
+      .bar--empty .bar__fill {
+        display: none;
+      }
+
+      .bar--empty {
+        background: repeating-linear-gradient(
+          90deg,
+          #16242c 0 6px,
+          #1d2e38 6px 12px
+        );
+        border-style: dashed;
+      }
+
+      /* ---- controls ---- */
+      .field {
+        display: inline-flex;
+      }
+
+      select,
+      input[type="number"] {
+        font: inherit;
+        font-size: 0.78rem;
+        color: var(--fg);
+        background: var(--inset);
+        border: 1px solid var(--line-strong);
+        border-radius: 4px;
+        min-height: 44px;
+        padding: 0 0.5rem;
+      }
+
+      select {
+        min-width: 108px;
+        max-width: 100%;
+      }
+
+      select:disabled,
+      input[type="number"]:disabled {
+        color: var(--dim-2);
+        background: #0a1218;
+        border-style: dashed;
+        cursor: not-allowed;
+      }
+
+      .check {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 0 4px;
+        font-size: 0.78rem;
+        color: var(--dim);
+        cursor: pointer;
+      }
+
+      .check input {
+        width: 18px;
+        height: 18px;
+        accent-color: var(--accent);
+        flex: none;
+      }
+
+      .check:has(input:disabled) {
+        color: var(--dim-2);
+        cursor: not-allowed;
+      }
+
+      .ep {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .ep__field {
+        display: grid;
+        gap: 3px;
+        min-width: 0;
+      }
+
+      .ep__label {
+        font-size: 0.66rem;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--dim-2);
+      }
+
+      .ep__input {
+        width: 68px;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ep__field--unused .ep__label {
+        text-decoration: line-through;
+      }
+
+      /* ---- footer ---- */
+      .footer {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 22px;
+        align-items: baseline;
+        padding: 12px 20px 16px;
+        border-top: 1px solid var(--line);
+        background: #080f14;
+        font-size: 0.72rem;
+        color: var(--dim-2);
+      }
+
+      .footer p {
+        max-width: 86ch;
+        line-height: 1.55;
+      }
+
+      .tradeoff {
+        color: var(--dim);
+      }
+
+      .tradeoff strong {
+        color: var(--warn);
+        font-weight: 700;
+      }
+
+      .reflow {
+        color: var(--dim-2);
+      }
+
+      .session {
+        margin-left: auto;
+        white-space: nowrap;
+        color: var(--dim);
+      }
+
+      /* ---- responsive ---- */
+      @media (max-width: 1120px) {
+        .layout {
+          grid-template-columns: minmax(0, 1fr);
+        }
+
+        .rail {
+          grid-template-columns: repeat(auto-fit, minmax(238px, 1fr));
+        }
+      }
+
+      @media (max-width: 860px) {
+        .topbar,
+        .layout,
+        .footer {
+          padding-left: 14px;
+          padding-right: 14px;
+        }
+
+        .demo-badge {
+          margin-left: 0;
+          order: 3;
+          width: 100%;
+        }
+
+        .panel__head {
+          padding: 12px 14px;
+        }
+
+        .panel__actions {
+          margin-left: 0;
+          width: 100%;
+        }
+
+        .panel__actions .btn {
+          flex: 1 1 140px;
+        }
+
+        .map,
+        .map tbody,
+        .map tr,
+        .map th,
+        .map td {
+          display: block;
+        }
+
+        .map thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip: rect(0 0 0 0);
+          white-space: nowrap;
+        }
+
+        .map tbody tr {
+          padding: 12px 14px 14px;
+        }
+
+        .map tbody tr + tr {
+          border-top: 1px solid var(--line-strong);
+        }
+
+        .map th[scope="row"] {
+          padding: 0 0 8px;
+        }
+
+        .map .cell {
+          display: grid;
+          grid-template-columns: 92px minmax(0, 1fr);
+          align-items: center;
+          gap: 10px;
+          padding: 7px 0;
+        }
+
+        .map .cell::before {
+          content: attr(data-label);
+          font-size: 0.64rem;
+          letter-spacing: 0.1em;
+          text-transform: uppercase;
+          color: var(--dim-2);
+        }
+
+        .cell--control {
+          align-items: start;
+        }
+
+        .ep__input {
+          width: 76px;
+        }
+
+        .ep__label {
+          font-size: 0.62rem;
+        }
+
+        .banner {
+          grid-template-columns: 26px minmax(0, 1fr);
+        }
+
+        .banner__action {
+          grid-column: 2;
+          justify-self: start;
+        }
+      }
+
+      @media (max-width: 480px) {
+        .seg {
+          flex-wrap: wrap;
+        }
+
+        .seg button {
+          flex: 1 1 40%;
+          justify-content: center;
+        }
+
+        .map .cell {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 5px;
+        }
+
+        .map .cell::before {
+          margin-bottom: -2px;
+        }
+
+        .session {
+          margin-left: 0;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .bar__fill {
+          transition: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to channel calibration</a>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <p class="eyebrow">Simulador-RC · M3 Input</p>
+          <h1>Channel calibration — workbench</h1>
+        </div>
+        <p class="demo-badge">
+          <b>Demonstration data</b>
+          <span>scripted device stream, not a hardware measurement</span>
+        </p>
+        <div class="topbar-actions">
+          <div class="seg" role="group" aria-label="Demonstration device class">
+            <button type="button" data-device="radio" aria-pressed="true">
+              <span class="dot" aria-hidden="true"></span>
+              <span class="label">Radio</span>
+            </button>
+            <button type="button" data-device="console" aria-pressed="false">
+              <span class="dot" aria-hidden="true"></span>
+              <span class="label">Console pad</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <section class="statebar" aria-labelledby="state-heading">
+        <h2 id="state-heading" class="statebar__label">Device state · demonstration</h2>
+        <div class="seg" role="group" aria-label="Demonstration device state">
+          <button type="button" data-view="live" aria-pressed="true">
+            <span class="dot" aria-hidden="true"></span><span class="label">Live</span>
+          </button>
+          <button type="button" data-view="nodevice" aria-pressed="false">
+            <span class="dot" aria-hidden="true"></span><span class="label">No device</span>
+          </button>
+          <button type="button" data-view="invalid" aria-pressed="false">
+            <span class="dot" aria-hidden="true"></span><span class="label">Invalid mapping</span>
+          </button>
+          <button type="button" data-view="disconnected" aria-pressed="false">
+            <span class="dot" aria-hidden="true"></span><span class="label">Disconnected</span>
+          </button>
+        </div>
+        <p id="state-note">
+          Receiving frames from the demonstration device. Values are a scripted stream, not hardware.
+        </p>
+      </section>
+
+      <p id="announce" class="sr-only" role="status" aria-live="polite"></p>
+
+      <main id="main" class="layout">
+        <aside class="rail" aria-label="Session context">
+          <section class="card" aria-labelledby="device-heading">
+            <div class="card__head">
+              <h2 id="device-heading">Device</h2>
+              <span class="chip chip--live" data-conn>Connected · demo</span>
+            </div>
+            <p class="device-name" data-device-name>Demo radio · 6-axis HID</p>
+            <dl class="facts">
+              <div><dt>Transport</dt><dd data-transport>USB · synthetic profile</dd></div>
+              <div><dt>Device ID</dt><dd data-device-id>demo-radio-6axis</dd></div>
+              <div><dt>Throttle</dt><dd data-throttle-model>Direct lever</dd></div>
+              <div><dt>Mapping</dt><dd>Session only · not saved</dd></div>
+            </dl>
+            <p class="note">
+              No device profile is written in this milestone. Closing the page discards the mapping,
+              and reconnecting starts from these demonstration defaults.
+            </p>
+          </section>
+
+          <section class="card" aria-labelledby="shaping-heading">
+            <div class="card__head">
+              <h2 id="shaping-heading">Shaping after this mapping</h2>
+            </div>
+            <dl class="facts">
+              <div><dt>Expo (sticks)</dt><dd>30 % · initial value</dd></div>
+              <div><dt>Trim range</dt><dd>±20 %</dd></div>
+              <div><dt>Dual rate</dt><dd>airframe throws</dd></div>
+              <div><dt>Airframe</dt><dd>Ranger V2 1220 mm</dd></div>
+            </dl>
+            <p class="note">
+              Order: clamp raw → expo → dual rate → trim. A radio throttle is direct; a console
+              throttle is held by a virtual ratchet at stick centre.
+            </p>
+          </section>
+
+          <section class="card" aria-labelledby="keyboard-heading">
+            <div class="card__head">
+              <h2 id="keyboard-heading">Keyboard stays available</h2>
+            </div>
+            <p class="keys">
+              <span><kbd>↑</kbd><kbd>↓</kbd> pitch</span>
+              <span><kbd>←</kbd><kbd>→</kbd> roll</span>
+              <span><kbd>A</kbd><kbd>D</kbd> rudder</span>
+              <span><kbd>W</kbd><kbd>S</kbd> throttle</span>
+            </p>
+            <p class="note">
+              Losing the device never ends the session: sticks centre, throttle closes and the
+              keyboard flies the trainer.
+            </p>
+          </section>
+        </aside>
+
+        <section class="panel" aria-labelledby="map-heading">
+          <div class="panel__head">
+            <div class="panel__titles">
+              <h2 id="map-heading">Channel map · four channels</h2>
+              <p>
+                Raw is the device axis (0.000–1.000). Applied is the value the aircraft receives.
+                Endpoints are raw axis units; a radio lever has no centre detent, so Centre applies
+                to console sticks only.
+              </p>
+            </div>
+            <div class="panel__actions">
+              <button type="button" class="btn" id="pause" aria-pressed="false">Pause stream</button>
+              <button type="button" class="btn" id="reset">Reset mapping</button>
+            </div>
+          </div>
+
+          <div id="banner" class="banner" hidden></div>
+
+          <form id="map-form" novalidate>
+            <table class="map">
+              <caption class="sr-only">
+                Channel calibration: raw device value, assigned axis, inversion, low, centre and
+                high endpoints, and the applied channel value for aileron, elevator, rudder and
+                throttle.
+              </caption>
+              <colgroup>
+                <col style="width: 18%" />
+                <col style="width: 15%" />
+                <col style="width: 15%" />
+                <col style="width: 10%" />
+                <col style="width: 24%" />
+                <col style="width: 18%" />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th scope="col">Channel</th>
+                  <th scope="col">Raw axis</th>
+                  <th scope="col">Axis assignment</th>
+                  <th scope="col">Invert</th>
+                  <th scope="col">
+                    Endpoints
+                    <span class="th-sub">low · centre · high</span>
+                  </th>
+                  <th scope="col">
+                    Applied
+                    <span class="th-sub">sticks: after expo 30 %</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr data-row="aileron">
+                  <th scope="row">
+                    <span class="ch">Aileron</span>
+                    <span class="ch-sub">Roll · + = right</span>
+                  </th>
+                  <td class="cell" data-label="Raw axis">
+                    <span class="num" data-raw>0.480</span>
+                    <span class="bar bar--raw" data-raw-bar aria-hidden="true">
+                      <span class="bar__fill"></span>
+                      <span class="bar__tick" data-tick="low"></span>
+                      <span class="bar__tick" data-tick="center"></span>
+                      <span class="bar__tick" data-tick="high"></span>
+                    </span>
+                  </td>
+                  <td class="cell cell--control" data-label="Axis assignment">
+                    <label class="field">
+                      <span class="sr-only">Aileron axis</span>
+                      <select data-axis aria-label="Aileron axis assignment">
+                        <option value="0">Axis 0</option>
+                        <option value="1">Axis 1</option>
+                        <option value="2">Axis 2</option>
+                        <option value="3">Axis 3</option>
+                        <option value="4">Axis 4</option>
+                        <option value="5">Axis 5</option>
+                        <option value="">Unassigned</option>
+                      </select>
+                    </label>
+                  </td>
+                  <td class="cell cell--control" data-label="Invert">
+                    <label class="check">
+                      <input type="checkbox" data-invert aria-label="Invert aileron" />
+                      <span>Invert</span>
+                    </label>
+                  </td>
+                  <td class="cell cell--control" data-label="Endpoints">
+                    <div class="ep">
+                      <label class="ep__field">
+                        <span class="ep__label">Low</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="low" aria-label="Aileron low endpoint" />
+                      </label>
+                      <label class="ep__field">
+                        <span class="ep__label">Centre</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="center" aria-label="Aileron centre endpoint" />
+                      </label>
+                      <label class="ep__field">
+                        <span class="ep__label">High</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="high" aria-label="Aileron high endpoint" />
+                      </label>
+                    </div>
+                  </td>
+                  <td class="cell" data-label="Applied">
+                    <span class="num-row">
+                      <span class="num num--app" data-app>0.00</span>
+                      <span class="notes" data-app-notes></span>
+                    </span>
+                    <span class="bar bar--bipolar bar--app" data-app-bar aria-hidden="true">
+                      <span class="bar__fill"></span>
+                    </span>
+                  </td>
+                </tr>
+
+                <tr data-row="elevator">
+                  <th scope="row">
+                    <span class="ch">Elevator</span>
+                    <span class="ch-sub">Pitch · + = pull</span>
+                  </th>
+                  <td class="cell" data-label="Raw axis">
+                    <span class="num" data-raw>0.714</span>
+                    <span class="bar bar--raw" data-raw-bar aria-hidden="true">
+                      <span class="bar__fill"></span>
+                      <span class="bar__tick" data-tick="low"></span>
+                      <span class="bar__tick" data-tick="center"></span>
+                      <span class="bar__tick" data-tick="high"></span>
+                    </span>
+                  </td>
+                  <td class="cell cell--control" data-label="Axis assignment">
+                    <label class="field">
+                      <span class="sr-only">Elevator axis</span>
+                      <select data-axis aria-label="Elevator axis assignment">
+                        <option value="0">Axis 0</option>
+                        <option value="1">Axis 1</option>
+                        <option value="2">Axis 2</option>
+                        <option value="3">Axis 3</option>
+                        <option value="4">Axis 4</option>
+                        <option value="5">Axis 5</option>
+                        <option value="">Unassigned</option>
+                      </select>
+                    </label>
+                  </td>
+                  <td class="cell cell--control" data-label="Invert">
+                    <label class="check">
+                      <input type="checkbox" data-invert aria-label="Invert elevator" />
+                      <span>Invert</span>
+                    </label>
+                  </td>
+                  <td class="cell cell--control" data-label="Endpoints">
+                    <div class="ep">
+                      <label class="ep__field">
+                        <span class="ep__label">Low</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="low" aria-label="Elevator low endpoint" />
+                      </label>
+                      <label class="ep__field">
+                        <span class="ep__label">Centre</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="center" aria-label="Elevator centre endpoint" />
+                      </label>
+                      <label class="ep__field">
+                        <span class="ep__label">High</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="high" aria-label="Elevator high endpoint" />
+                      </label>
+                    </div>
+                  </td>
+                  <td class="cell" data-label="Applied">
+                    <span class="num-row">
+                      <span class="num num--app" data-app>+0.42</span>
+                      <span class="notes" data-app-notes></span>
+                    </span>
+                    <span class="bar bar--bipolar bar--app" data-app-bar aria-hidden="true">
+                      <span class="bar__fill"></span>
+                    </span>
+                  </td>
+                </tr>
+
+                <tr data-row="rudder">
+                  <th scope="row">
+                    <span class="ch">Rudder</span>
+                    <span class="ch-sub">Yaw · + = right pedal</span>
+                  </th>
+                  <td class="cell" data-label="Raw axis">
+                    <span class="num" data-raw>0.723</span>
+                    <span class="bar bar--raw" data-raw-bar aria-hidden="true">
+                      <span class="bar__fill"></span>
+                      <span class="bar__tick" data-tick="low"></span>
+                      <span class="bar__tick" data-tick="center"></span>
+                      <span class="bar__tick" data-tick="high"></span>
+                    </span>
+                  </td>
+                  <td class="cell cell--control" data-label="Axis assignment">
+                    <label class="field">
+                      <span class="sr-only">Rudder axis</span>
+                      <select data-axis aria-label="Rudder axis assignment">
+                        <option value="0">Axis 0</option>
+                        <option value="1">Axis 1</option>
+                        <option value="2">Axis 2</option>
+                        <option value="3">Axis 3</option>
+                        <option value="4">Axis 4</option>
+                        <option value="5">Axis 5</option>
+                        <option value="">Unassigned</option>
+                      </select>
+                    </label>
+                  </td>
+                  <td class="cell cell--control" data-label="Invert">
+                    <label class="check">
+                      <input type="checkbox" data-invert aria-label="Invert rudder" />
+                      <span>Invert</span>
+                    </label>
+                  </td>
+                  <td class="cell cell--control" data-label="Endpoints">
+                    <div class="ep">
+                      <label class="ep__field">
+                        <span class="ep__label">Low</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="low" aria-label="Rudder low endpoint" />
+                      </label>
+                      <label class="ep__field">
+                        <span class="ep__label">Centre</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="center" aria-label="Rudder centre endpoint" />
+                      </label>
+                      <label class="ep__field">
+                        <span class="ep__label">High</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="high" aria-label="Rudder high endpoint" />
+                      </label>
+                    </div>
+                  </td>
+                  <td class="cell" data-label="Applied">
+                    <span class="num-row">
+                      <span class="num num--app" data-app>+0.33</span>
+                      <span class="notes" data-app-notes></span>
+                    </span>
+                    <span class="bar bar--bipolar bar--app" data-app-bar aria-hidden="true">
+                      <span class="bar__fill"></span>
+                    </span>
+                  </td>
+                </tr>
+
+                <tr data-row="throttle">
+                  <th scope="row">
+                    <span class="ch">Throttle</span>
+                    <span class="ch-sub">Lever on a radio; spring-centred stick with a virtual ratchet on a console</span>
+                  </th>
+                  <td class="cell" data-label="Raw axis">
+                    <span class="num" data-raw>0.400</span>
+                    <span class="bar bar--raw" data-raw-bar aria-hidden="true">
+                      <span class="bar__fill"></span>
+                      <span class="bar__tick" data-tick="low"></span>
+                      <span class="bar__tick" data-tick="center"></span>
+                      <span class="bar__tick" data-tick="high"></span>
+                    </span>
+                  </td>
+                  <td class="cell cell--control" data-label="Axis assignment">
+                    <label class="field">
+                      <span class="sr-only">Throttle axis</span>
+                      <select data-axis aria-label="Throttle axis assignment">
+                        <option value="0">Axis 0</option>
+                        <option value="1">Axis 1</option>
+                        <option value="2">Axis 2</option>
+                        <option value="3">Axis 3</option>
+                        <option value="4">Axis 4</option>
+                        <option value="5">Axis 5</option>
+                        <option value="">Unassigned</option>
+                      </select>
+                    </label>
+                  </td>
+                  <td class="cell cell--control" data-label="Invert">
+                    <label class="check">
+                      <input type="checkbox" data-invert aria-label="Invert throttle" />
+                      <span>Invert</span>
+                    </label>
+                  </td>
+                  <td class="cell cell--control" data-label="Endpoints">
+                    <div class="ep">
+                      <label class="ep__field">
+                        <span class="ep__label">Low</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="low" aria-label="Throttle low endpoint" />
+                      </label>
+                      <label class="ep__field ep__field--unused" data-center-field>
+                        <span class="ep__label">Centre</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="center" aria-label="Throttle centre endpoint"
+                          aria-describedby="lever-note" />
+                      </label>
+                      <label class="ep__field">
+                        <span class="ep__label">High</span>
+                        <input class="ep__input" type="number" step="0.01" min="-1" max="1"
+                          inputmode="decimal" data-ep="high" aria-label="Throttle high endpoint" />
+                      </label>
+                    </div>
+                    <p class="sr-only" id="lever-note">
+                      A radio lever has no centre detent, so this field is unused when the
+                      demonstration device is a radio.
+                    </p>
+                  </td>
+                  <td class="cell" data-label="Applied">
+                    <span class="num-row">
+                      <span class="num num--app" data-app>0.40</span>
+                      <span class="notes" data-app-notes></span>
+                    </span>
+                    <span class="bar bar--app" data-app-bar aria-hidden="true">
+                      <span class="bar__fill"></span>
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+
+            <div class="panel__head" style="border-bottom: none; border-top: 1px solid var(--line)">
+              <div class="panel__titles">
+                <p>
+                  Changes apply immediately. A duplicated axis or an out-of-order endpoint pauses the
+                  affected applied values until it is fixed.
+                </p>
+              </div>
+              <div class="panel__actions">
+                <button type="submit" class="btn btn--primary">Check mapping</button>
+              </div>
+            </div>
+          </form>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <p class="reflow">Reflow: below 860 px the table becomes labelled channel cards; at 200 % zoom the same reflow applies, so no value depends on column position.</p>
+        <p class="tradeoff">
+          <strong>Tradeoff:</strong> one dense table puts every channel and every control in the same
+          place, which is fastest for a pilot who already knows the mapping; newcomers meet four rows
+          of raw numbers at once, and the wide table has to stack into cards on narrow screens.
+        </p>
+        <p class="session">Session only · device profiles are not saved in M3</p>
+      </footer>
+    </div>
+
+    <script>
+      (function () {
+        'use strict';
+
+        var EXPO = 0.3;
+        var RATCHET_RATE = 1.0;
+
+        var CHANNELS = [
+          { id: 'aileron', label: 'Aileron', kind: 'stick' },
+          { id: 'elevator', label: 'Elevator', kind: 'stick' },
+          { id: 'rudder', label: 'Rudder', kind: 'stick' },
+          { id: 'throttle', label: 'Throttle', kind: 'lever' }
+        ];
+
+        var DEVICES = {
+          radio: {
+            name: 'Demo radio · 6-axis HID',
+            transport: 'USB · synthetic profile',
+            id: 'demo-radio-6axis',
+            throttleModel: 'Direct lever'
+          },
+          console: {
+            name: 'Demo console pad · dual-stick',
+            transport: 'Bluetooth · synthetic profile',
+            id: 'demo-console-dualstick',
+            throttleModel: 'Virtual ratchet · holds at stick centre'
+          }
+        };
+
+        var DEFAULTS = {
+          radio: {
+            aileron: { index: 3, invert: true, low: 0.12, center: 0.48, high: 0.86 },
+            elevator: { index: 0, invert: false, low: 0.2, center: 0.5, high: 0.9 },
+            rudder: { index: 2, invert: false, low: 0.1, center: 0.55, high: 0.95 },
+            throttle: { index: 1, invert: false, low: 0.02, center: 0.5, high: 0.98 }
+          },
+          console: {
+            aileron: { index: 2, invert: false, low: 0.15, center: 0.5, high: 0.85 },
+            elevator: { index: 3, invert: true, low: 0.25, center: 0.5, high: 0.75 },
+            rudder: { index: 0, invert: false, low: 0.1, center: 0.5, high: 0.9 },
+            throttle: { index: 1, invert: false, low: 0.1, center: 0.5, high: 0.9 }
+          }
+        };
+
+        var AXIS_WAVES = {
+          radio: [
+            function (t) { return 0.5 + 0.24 * Math.sin(1.25 * t + 1.1); },
+            function (t) { return 0.4 + 0.3 * Math.sin(0.33 * t); },
+            function (t) { return 0.55 + 0.2 * Math.sin(0.62 * t + 2.1); },
+            function (t) { return 0.48 + 0.34 * Math.sin(0.9 * t); },
+            function () { return 0.02; },
+            function () { return 0.0; }
+          ],
+          console: [
+            function (t) { return 0.5 + 0.2 * Math.sin(0.62 * t + 0.4); },
+            function (t) { return 0.5 + 0.45 * Math.sin(0.5 * t + 1.7); },
+            function (t) { return 0.5 + 0.3 * Math.sin(0.9 * t + 2.4); },
+            function (t) { return 0.5 + 0.3 * Math.sin(1.2 * t + 0.9); },
+            function () { return 0.0; },
+            function () { return 0.0; }
+          ]
+        };
+
+        var state = { view: 'live', device: 'radio', paused: false };
+        var configs = clone(DEFAULTS);
+        var invalidRestore = null;
+        var ratchet = 0;
+        var t = 0;
+        var acc = 0;
+        var lastFrame = 0;
+        var lastBannerKey = '';
+        var reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+        var form = document.getElementById('map-form');
+        var table = document.querySelector('.map');
+        var banner = document.getElementById('banner');
+        var pauseButton = document.getElementById('pause');
+        var resetButton = document.getElementById('reset');
+        var announceRegion = document.getElementById('announce');
+        var stateNote = document.getElementById('state-note');
+
+        function clone(value) {
+          return JSON.parse(JSON.stringify(value));
+        }
+
+        function clamp(value, low, high) {
+          return Math.min(high, Math.max(low, value));
+        }
+
+        function q(selector, root) {
+          return (root || document).querySelector(selector);
+        }
+
+        function qa(selector, root) {
+          return Array.prototype.slice.call((root || document).querySelectorAll(selector));
+        }
+
+        function announce(message) {
+          if (!announceRegion) return;
+          announceRegion.textContent = message;
+        }
+
+        /* ---- mapping maths (demonstration only) ---- */
+
+        function axisValues() {
+          var waves = AXIS_WAVES[state.device];
+          return waves.map(function (wave) {
+            return clamp(wave(t), 0, 1);
+          });
+        }
+
+        function normalizeStick(raw, low, center, high) {
+          if (!(low < center && center < high)) return null;
+          if (raw <= low) return -1;
+          if (raw >= high) return 1;
+          if (raw < center) return -1 + (raw - low) / (center - low);
+          if (raw > center) return (raw - center) / (high - center);
+          return 0;
+        }
+
+        function normalizeLever(raw, low, high) {
+          if (!(low < high)) return null;
+          return clamp((raw - low) / (high - low), 0, 1);
+        }
+
+        function expo(value) {
+          return (1 - EXPO) * value + EXPO * value * value * value;
+        }
+
+        function signed2(value) {
+          var rounded = Math.abs(value) < 0.005 ? 0 : value;
+          if (rounded === 0) return '0.00';
+          return (rounded > 0 ? '+' : '') + rounded.toFixed(2);
+        }
+
+        function unit2(value) {
+          return clamp(value, 0, 1).toFixed(2);
+        }
+
+        function raw3(value) {
+          return Number.isFinite(value) ? value.toFixed(3) : '—';
+        }
+
+        function channelError(config, channel) {
+          if (channel.kind === 'stick') {
+            if (!(config.low < config.center && config.center < config.high)) {
+              return channel.label + ' endpoints need low < centre < high.';
+            }
+            return null;
+          }
+          if (!(config.low < config.high)) {
+            return channel.label + ' endpoints need low < high.';
+          }
+          return null;
+        }
+
+        function mappingError() {
+          var config = configs[state.device];
+          var seen = {};
+          var duplicate = null;
+          CHANNELS.forEach(function (channel) {
+            var entry = config[channel.id];
+            if (entry.index === null || entry.index === undefined) return;
+            if (seen[entry.index] && !duplicate) {
+              duplicate = { index: entry.index, first: seen[entry.index], second: channel };
+            }
+            seen[entry.index] = channel;
+          });
+          if (duplicate) {
+            return {
+              text:
+                'Axis ' + duplicate.index + ' is assigned to both ' + duplicate.first.label +
+                ' and ' + duplicate.second.label + '. Each channel needs its own axis.',
+              channels: [duplicate.first.id, duplicate.second.id]
+            };
+          }
+          for (var i = 0; i < CHANNELS.length; i += 1) {
+            var channel = CHANNELS[i];
+            var message = channelError(config[channel.id], channel);
+            if (message) {
+              return { text: message, channels: [channel.id] };
+            }
+          }
+          return null;
+        }
+
+        function isLever() {
+          return state.device === 'radio';
+        }
+
+        function evaluate(channel, config, axes) {
+          if (config.index === null || config.index === undefined) {
+            return { state: 'unassigned' };
+          }
+          var raw = axes[config.index];
+          var throttle = channel.id === 'throttle';
+          if (throttle && isLever()) {
+            var leverValue = normalizeLever(raw, config.low, config.high);
+            if (leverValue === null) return { state: 'invalid', raw: raw };
+            return {
+              state: 'ok',
+              raw: raw,
+              applied: config.invert ? 1 - leverValue : leverValue,
+              inverted: !!config.invert,
+              clamped: raw < config.low || raw > config.high
+            };
+          }
+          var value = normalizeStick(raw, config.low, config.center, config.high);
+          if (value === null) return { state: 'invalid', raw: raw };
+          var normalized = clamp(config.invert ? -value : value, -1, 1);
+          if (throttle) {
+            return {
+              state: 'ok',
+              raw: raw,
+              applied: ratchet,
+              inverted: !!config.invert,
+              held: Math.abs(normalized) < 0.06,
+              clamped: raw < config.low || raw > config.high
+            };
+          }
+          return {
+            state: 'ok',
+            raw: raw,
+            applied: expo(normalized),
+            inverted: !!config.invert,
+            clamped: raw < config.low || raw > config.high
+          };
+        }
+
+        function stepRatchet(elapsed) {
+          if (state.device !== 'console') return;
+          var config = configs.console.throttle;
+          if (config.index === null || config.index === undefined) return;
+          var raw = clamp(AXIS_WAVES.console[config.index](t), 0, 1);
+          var value = normalizeStick(raw, config.low, config.center, config.high);
+          if (value === null) return;
+          var stick = config.invert ? -value : value;
+          if (Math.abs(stick) < 0.05) return;
+          ratchet = clamp(ratchet + stick * RATCHET_RATE * elapsed, 0, 1);
+        }
+
+        /* ---- view plumbing ---- */
+
+        function effectiveView() {
+          if (state.view === 'nodevice' || state.view === 'disconnected') return state.view;
+          return mappingError() ? 'invalid' : 'live';
+        }
+
+        function restoreInvalid() {
+          if (!invalidRestore) return;
+          if (invalidRestore.device === state.device) {
+            var entry = configs[state.device].rudder;
+            entry.index = invalidRestore.index;
+            entry.invert = invalidRestore.invert;
+          }
+          invalidRestore = null;
+        }
+
+        function stateNoteFor(view, error) {
+          if (view === 'nodevice') {
+            return 'No gamepad is reported. Axis assignment needs a live device; the mapping controls are locked.';
+          }
+          if (view === 'disconnected') {
+            return 'The failsafe ran on the last frame: sticks centred, throttle closed, keyboard available.';
+          }
+          if (view === 'invalid' && error) {
+            return 'The mapping cannot be applied until the highlighted conflict is fixed.';
+          }
+          if (state.paused) {
+            return 'Stream paused on the last received frame. Resume to see live values.';
+          }
+          return 'Receiving frames from the demonstration device. Values are a scripted stream, not hardware.';
+        }
+
+        function syncControls() {
+          var locked = effectiveView() === 'nodevice' || effectiveView() === 'disconnected';
+          CHANNELS.forEach(function (channel) {
+            var entry = configs[state.device][channel.id];
+            var row = q('[data-row="' + channel.id + '"]');
+            q('[data-axis]', row).value = entry.index === null ? '' : String(entry.index);
+            q('[data-invert]', row).checked = !!entry.invert;
+            q('[data-ep="low"]', row).value = entry.low.toFixed(2);
+            q('[data-ep="center"]', row).value = entry.center.toFixed(2);
+            q('[data-ep="high"]', row).value = entry.high.toFixed(2);
+            var centreField = q('[data-center-field]', row);
+            var lever = channel.id === 'throttle' && isLever();
+            if (centreField) centreField.classList.toggle('ep__field--unused', lever);
+            q('[data-ep="center"]', row).disabled = locked || lever;
+          });
+        }
+
+        function setBar(bar, ratio, bipolar, empty) {
+          var fill = q('.bar__fill', bar);
+          bar.classList.toggle('bar--empty', !!empty);
+          if (empty) {
+            fill.style.width = '0%';
+            return;
+          }
+          if (bipolar) {
+            var value = clamp(ratio, -1, 1);
+            if (value >= 0) {
+              fill.style.left = '50%';
+              fill.style.width = value * 50 + '%';
+            } else {
+              fill.style.left = 50 + value * 50 + '%';
+              fill.style.width = -value * 50 + '%';
+            }
+          } else {
+            fill.style.left = '0%';
+            fill.style.width = clamp(ratio, 0, 1) * 100 + '%';
+          }
+        }
+
+        function tagClass(text) {
+          if (text === 'mapping error' || text === 'endpoints') return 'tag tag--bad';
+          if (text.indexOf('fail-safe') === 0) return 'tag tag--flag';
+          if (text === 'ratchet hold') return 'tag tag--ok';
+          return 'tag';
+        }
+
+        function setNotes(root, notes) {
+          root.textContent = '';
+          notes.forEach(function (note) {
+            var tag = document.createElement('span');
+            tag.className = tagClass(note);
+            tag.textContent = note;
+            root.appendChild(tag);
+          });
+        }
+
+        function paint() {
+          var view = effectiveView();
+          var error = mappingError();
+          var axes = axisValues();
+          var config = configs[state.device];
+          var device = DEVICES[state.device];
+
+          q('[data-device-name]').textContent = device.name;
+          q('[data-transport]').textContent = device.transport;
+          q('[data-device-id]').textContent = device.id;
+          q('[data-throttle-model]').textContent = device.throttleModel;
+          q('[data-conn]').textContent =
+            view === 'live' ? (state.paused ? 'Paused · demo' : 'Connected · demo')
+              : view === 'nodevice' ? 'No device'
+              : view === 'invalid' ? 'Mapping error'
+              : 'Disconnected';
+          q('[data-conn]').className = 'chip ' +
+            (view === 'live' ? 'chip--live' : view === 'invalid' || view === 'disconnected' ? 'chip--flag' : 'chip--warn');
+
+          qa('[data-view]').forEach(function (button) {
+            var value = button.getAttribute('data-view');
+            var active = value === 'invalid' ? view === 'invalid' : value === view;
+            button.setAttribute('aria-pressed', active ? 'true' : 'false');
+          });
+          qa('[data-device]').forEach(function (button) {
+            var active = button.getAttribute('data-device') === state.device;
+            button.setAttribute('aria-pressed', active ? 'true' : 'false');
+          });
+
+          stateNote.textContent = stateNoteFor(view, error);
+          pauseButton.textContent = state.paused ? 'Resume stream' : 'Pause stream';
+          pauseButton.setAttribute('aria-pressed', state.paused ? 'true' : 'false');
+
+          var locked = view === 'nodevice' || view === 'disconnected';
+          pauseButton.disabled = locked;
+          resetButton.disabled = false;
+
+          CHANNELS.forEach(function (channel) {
+            var entry = config[channel.id];
+            var row = q('[data-row="' + channel.id + '"]');
+            var rawElement = q('[data-raw]', row);
+            var rawBar = q('[data-raw-bar]', row);
+            var appElement = q('[data-app]', row);
+            var appBar = q('[data-app-bar]', row);
+            var notesElement = q('[data-app-notes]', row);
+            var result = evaluate(channel, entry, axes);
+            var rowError = error && error.channels.indexOf(channel.id) !== -1;
+
+            var rawText = '—';
+            var appText = '—';
+            var rawRatio = 0;
+            var appRatio = 0;
+            var appEmpty = true;
+            var notes = [];
+
+            if (view === 'nodevice') {
+              notes = ['no device'];
+            } else if (view === 'disconnected') {
+              appText = '0.00';
+              appRatio = 0;
+              appEmpty = false;
+              notes = [channel.id === 'throttle' ? 'fail-safe closed' : 'fail-safe centred'];
+            } else if (rowError) {
+              if (result.state === 'ok' || result.state === 'invalid') {
+                rawText = raw3(result.raw);
+                rawRatio = result.raw;
+              }
+              notes = ['mapping error'];
+            } else if (result.state === 'unassigned') {
+              notes = ['unassigned'];
+            } else if (result.state === 'invalid') {
+              rawText = raw3(result.raw);
+              rawRatio = result.raw;
+              notes = ['endpoints'];
+            } else {
+              rawText = raw3(result.raw);
+              rawRatio = result.raw;
+              appEmpty = false;
+              appText = channel.id === 'throttle' ? unit2(result.applied) : signed2(result.applied);
+              appRatio = result.applied;
+              if (result.inverted) notes.push('inverted');
+              if (result.clamped) notes.push('outside endpoints');
+              if (result.held) notes.push('ratchet hold');
+            }
+
+            rawElement.textContent = rawText;
+            rawElement.classList.toggle('is-empty', rawText === '—');
+            setBar(rawBar, rawRatio, false, rawText === '—');
+
+            q('[data-tick="low"]', rawBar).style.left = clamp(entry.low, 0, 1) * 100 + '%';
+            q('[data-tick="center"]', rawBar).style.left = clamp(entry.center, 0, 1) * 100 + '%';
+            q('[data-tick="high"]', rawBar).style.left = clamp(entry.high, 0, 1) * 100 + '%';
+            q('[data-tick="center"]', rawBar).style.display =
+              channel.id === 'throttle' && isLever() ? 'none' : '';
+
+            appElement.textContent = appText;
+            appElement.classList.toggle('is-empty', appText === '—');
+            setBar(appBar, appRatio, channel.id !== 'throttle', appEmpty);
+            setNotes(notesElement, notes);
+
+            var centreInput = q('[data-ep="center"]', row);
+            if (centreInput) {
+              centreInput.disabled = locked || (channel.id === 'throttle' && isLever());
+            }
+            qa('[data-axis], [data-invert], [data-ep="low"], [data-ep="high"]', row).forEach(function (control) {
+              control.disabled = locked;
+            });
+          });
+
+          var key = view + '|' + (error ? error.text : '') + '|' + state.device + '|' + state.paused;
+          if (key !== lastBannerKey) {
+            lastBannerKey = key;
+            banner.innerHTML = bannerMarkup(view, error);
+            banner.hidden = view === 'live';
+            banner.setAttribute('role', view === 'invalid' ? 'alert' : 'status');
+          }
+        }
+
+        function bannerMarkup(view, error) {
+          if (view === 'live') return '';
+          if (view === 'nodevice') {
+            return [
+              '<span class="banner__mark" aria-hidden="true">?</span>',
+              '<div class="banner__body">',
+              '<p class="banner__title">No device connected</p>',
+              '<p>Plug in a radio over USB or pair a console controller over Bluetooth, then move a',
+              ' stick so the browser reports it. The keyboard still flies the trainer:</p>',
+              '<p><kbd>↑</kbd><kbd>↓</kbd> pitch · <kbd>←</kbd><kbd>→</kbd> roll ·',
+              ' <kbd>A</kbd><kbd>D</kbd> rudder · <kbd>W</kbd><kbd>S</kbd> throttle.</p>',
+              '</div>',
+              '<div class="banner__action">',
+              '<button type="button" class="btn btn--primary" data-action="connect">Connect demonstration device</button>',
+              '</div>'
+            ].join('');
+          }
+          if (view === 'disconnected') {
+            return [
+              '<span class="banner__mark" aria-hidden="true">!</span>',
+              '<div class="banner__body">',
+              '<p class="banner__title">“' + DEVICES[state.device].id +
+              '” lost · sticks centred · throttle closed · keyboard available</p>',
+              '<p>Raw axes stopped at the last frame, so they read as unavailable. The applied channels',
+              ' show the exact failsafe values the aircraft received; the session is still flying.</p>',
+              '</div>',
+              '<div class="banner__action">',
+              '<button type="button" class="btn btn--primary" data-action="connect">Reconnect demonstration device</button>',
+              '</div>'
+            ].join('');
+          }
+          return [
+            '<span class="banner__mark" aria-hidden="true">!</span>',
+            '<div class="banner__body">',
+            '<p class="banner__title">Mapping error · applied values paused for the marked channels</p>',
+            '<p>' + (error ? error.text : 'The mapping is incomplete.') +
+            ' The raw axis values stay visible so the live device is still identifiable.</p>',
+            '</div>',
+            '<div class="banner__action">',
+            '<button type="button" class="btn btn--primary" data-action="fix">Fix mapping</button>',
+            '</div>'
+          ].join('');
+        }
+
+        /* ---- actions ---- */
+
+        function setView(view) {
+          if (view === 'invalid') {
+            restoreInvalid();
+            if (!mappingError()) {
+              var entry = configs[state.device];
+              invalidRestore = {
+                device: state.device,
+                index: entry.rudder.index,
+                invert: entry.rudder.invert
+              };
+              entry.rudder.index = entry.aileron.index;
+              entry.rudder.invert = true;
+            }
+          } else {
+            restoreInvalid();
+            if (view === 'disconnected') ratchet = 0;
+          }
+          state.view = view;
+          if (view === 'live') state.paused = false;
+          syncControls();
+          lastBannerKey = '';
+          paint();
+          if (view === 'live' && effectiveView() === 'invalid') {
+            announce('The mapping still has a conflict. Fix it before applied values run.');
+            return;
+          }
+          var messages = {
+            live: 'Live device stream resumed. Values are demonstration data.',
+            nodevice: 'No device connected. Axis assignment is locked; the keyboard still flies.',
+            invalid: 'Mapping error. Axis ' + configs[state.device].aileron.index +
+              ' is assigned twice. Applied values are paused.',
+            disconnected: 'Device lost. Sticks centred, throttle closed, keyboard available.'
+          };
+          announce(messages[view] || '');
+        }
+
+        function setDevice(device) {
+          restoreInvalid();
+          state.device = device;
+          ratchet = 0;
+          syncControls();
+          lastBannerKey = '';
+          paint();
+          announce(DEVICES[device].name + ' selected. Mapping starts from the demonstration defaults.');
+        }
+
+        function fixMapping() {
+          var config = configs[state.device];
+          CHANNELS.forEach(function (channel) {
+            if (channelError(config[channel.id], channel)) {
+              var defaults = DEFAULTS[state.device][channel.id];
+              config[channel.id].low = defaults.low;
+              config[channel.id].center = defaults.center;
+              config[channel.id].high = defaults.high;
+            }
+          });
+          var used = {};
+          CHANNELS.forEach(function (channel) {
+            var entry = config[channel.id];
+            if (entry.index === null || entry.index === undefined) return;
+            if (used[entry.index]) {
+              var preferred = DEFAULTS[state.device][channel.id].index;
+              if (preferred !== null && preferred !== undefined && !used[preferred]) {
+                entry.index = preferred;
+              } else {
+                for (var i = 0; i < 6; i += 1) {
+                  if (!used[i]) {
+                    entry.index = i;
+                    break;
+                  }
+                }
+              }
+            }
+            used[entry.index] = true;
+          });
+          invalidRestore = null;
+          state.view = 'live';
+          syncControls();
+          lastBannerKey = '';
+          paint();
+          announce('Mapping fixed. Applied values are running again.');
+        }
+
+        function resetMapping() {
+          configs[state.device] = clone(DEFAULTS[state.device]);
+          invalidRestore = null;
+          state.view = 'live';
+          ratchet = 0;
+          syncControls();
+          lastBannerKey = '';
+          paint();
+          announce('Mapping reset to the demonstration defaults for ' + DEVICES[state.device].name + '.');
+        }
+
+        /* ---- events ---- */
+
+        qa('[data-view]').forEach(function (button) {
+          button.addEventListener('click', function () {
+            setView(button.getAttribute('data-view'));
+          });
+        });
+
+        qa('[data-device]').forEach(function (button) {
+          button.addEventListener('click', function () {
+            setDevice(button.getAttribute('data-device'));
+          });
+        });
+
+        pauseButton.addEventListener('click', function () {
+          state.paused = !state.paused;
+          paint();
+          announce(state.paused ? 'Stream paused.' : 'Stream resumed.');
+        });
+
+        resetButton.addEventListener('click', resetMapping);
+
+        function readControl(control) {
+          var row = control.closest('[data-row]');
+          var channelId = row.getAttribute('data-row');
+          return { row: row, channelId: channelId, entry: configs[state.device][channelId] };
+        }
+
+        table.addEventListener('change', function (event) {
+          var target = event.target;
+          if (target.matches('[data-axis]')) {
+            var axisContext = readControl(target);
+            axisContext.entry.index = target.value === '' ? null : Number(target.value);
+          } else if (target.matches('[data-invert]')) {
+            var invertContext = readControl(target);
+            invertContext.entry.invert = target.checked;
+          } else {
+            return;
+          }
+          paint();
+        });
+
+        table.addEventListener('input', function (event) {
+          var target = event.target;
+          if (!target.matches('[data-ep]')) return;
+          var context = readControl(target);
+          var value = target.value === '' ? NaN : Number(target.value);
+          context.entry[target.getAttribute('data-ep')] = value;
+          paint();
+        });
+
+        form.addEventListener('submit', function (event) {
+          event.preventDefault();
+          var error = mappingError();
+          if (error) {
+            state.view = 'invalid';
+            paint();
+            announce('Mapping check failed. ' + error.text);
+          } else {
+            state.view = state.view === 'invalid' ? 'live' : state.view;
+            lastBannerKey = '';
+            paint();
+            announce('Mapping check passed. Four channels are assigned and their endpoints are in order.');
+          }
+        });
+
+        banner.addEventListener('click', function (event) {
+          var action = event.target.closest('[data-action]');
+          if (!action) return;
+          if (action.getAttribute('data-action') === 'connect') setView('live');
+          if (action.getAttribute('data-action') === 'fix') fixMapping();
+        });
+
+        /* ---- live stream ---- */
+
+        function frame(now) {
+          var elapsed = lastFrame ? Math.min(0.05, (now - lastFrame) / 1000) : 0;
+          lastFrame = now;
+          if (!state.paused && effectiveView() === 'live') {
+            acc += elapsed;
+            var period = reduced.matches ? 1.0 : 0.1;
+            if (acc >= period) {
+              t += acc;
+              if (state.device === 'console') stepRatchet(acc);
+              acc = 0;
+              paint();
+            }
+          }
+          requestAnimationFrame(frame);
+        }
+
+        syncControls();
+        paint();
+        requestAnimationFrame(frame);
+      })();
+    </script>
+  </body>
+</html>

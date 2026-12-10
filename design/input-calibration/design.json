@@ -1,0 +1,28 @@
+{
+  "title": "RC input calibration",
+  "brief": "Calibration screen for M3 Input: connect a real RC radio or a console controller, watch raw and applied channels live, assign axes, invert them and tune endpoints, with clear no-device, live, invalid and disconnect states. No device profiles are saved in this milestone.",
+  "feature": "odd/tasks/input.md",
+  "artboards": [
+    {
+      "file": "01-workbench.html",
+      "title": "Calibration workbench",
+      "tradeoff": "One dense table puts every channel and every control in the same place, which is fastest for a pilot who already knows the mapping; newcomers meet four rows of raw numbers at once, and the wide table has to stack into cards on narrow screens.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-guided.html",
+      "title": "Guided setup",
+      "tradeoff": "One calm step at a time is hard to get lost in, and the live rail keeps all four channels visible; a full four-channel recalibration costs four guided screens instead of one table, and the workbench's compact side-by-side comparison is lost.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-live-monitor.html",
+      "title": "Live monitor first",
+      "tradeoff": "Nothing makes a wrong mapping more obvious than watching raw and applied side by side; but the adjustment fields sit below the monitor, so calibrating four channels is a longer trip than the one-screen workbench table.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}

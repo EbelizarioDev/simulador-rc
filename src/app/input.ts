@@ -472,6 +472,22 @@ export class Pilot {
     return this.notice;
   }
 
+  /**
+   * Take over the announcement of the pilot this one replaces — the seam
+   * `adoptedPilot` (`src/app/calibration.ts`) uses when a registration rebuilds the
+   * pilot, and the only reason this exists.
+   *
+   * A rebuilt pilot is the same flight continuing, so a device lost a moment before
+   * the panel opened is still lost to the HUD after it; `R`'s `centre()` and `M`'s
+   * `useAircraft()` remain the only things that clear it, exactly as they were. The
+   * text is never handed in here: a caller can only pass a pilot, so nobody can
+   * forge an announcement the flight never made. A previous pilot with nothing to
+   * announce leaves this one silent.
+   */
+  carryNoticeFrom(previous: Pilot): void {
+    this.notice = previous.notice;
+  }
+
   /** Apply a lever, flap, brake or switch action. The stick keys own their channels. */
   apply(action: Exclude<KeyAction, { kind: 'stick' }>): void {
     switch (action.kind) {
