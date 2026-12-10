@@ -8,8 +8,9 @@ S2. “Acceptance: the wing-strike chain (wing contact → pitch change → moto
 ## Tasks
 T1 (S1, S2) Structural contact detection and response, four-zone damage and degradation, physical scenario. Worker; 3e50d22 (11 focused tests).
 T2 (S1, S2) Integrate per-flight state, critical stop, reset, visual markers and telemetry. Worker; a233b43 (19 focused tests, typecheck).
-T3 (S1, S2) Trial documented in d77e2c8. Automated checks passed; independent verification unavailable and visual acceptance pending.
+T3 (S1, S2) Trial documented in d77e2c8. Automated checks passed; owner confirmed impact marker visibility. Critical stop and reset are covered by automated tests but not yet confirmed in the manual trial. Independent verification unavailable.
 
 ## Log
 L1: Continúa entonces en lo que sigue
-L2: Updated the renderer wiring assertion to require the damage argument alongside the existing state, elapsed-time clamp and controls. Typecheck, full suite (1106 passed, 3 skipped), sign-off (17 passed), and production build succeeded. Independent verifier could not start under the background-subagent policy. The live WebGL appearance has not been checked.
+L2: Updated the renderer wiring assertion to require the damage argument alongside the existing state, elapsed-time clamp and controls. Typecheck, full suite (1106 passed, 3 skipped), sign-off (17 passed), and production build succeeded. Independent verifier could not start under the background-subagent policy. At that point the live WebGL appearance had not been checked.
+L3: Owner confirmed marker visibility in the browser: «Si te refieres a las esferas de color que aparecen cuando algo se golpea, si, se pueden ver».
