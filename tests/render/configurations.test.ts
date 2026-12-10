@@ -190,7 +190,7 @@ describe('the page wiring', () => {
 
   it('the page has the panel, and the README names it', () => {
     expect(INDEX).toMatch(/id="selector"/);
-    expect(README).toMatch(/selector panel/);
+    expect(README).toMatch(/Aircraft menu/);
   });
 });
 
