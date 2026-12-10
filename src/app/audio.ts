@@ -24,6 +24,15 @@
  * physics clock's own `MAX_FRAME_SECONDS`: a stalled host loses time rather than
  * jumping a pitch.
  *
+ * **The wind is heard from the camera, and the camera is a number here.** S8 asks
+ * for the wind to follow the listener, so `update` takes the distance from the
+ * listener to the model — measured by the viewer's own placement — as a required
+ * argument and hands it to `audioTargets`, where the one distance law lives. Nothing
+ * in this file knows a view's name: a camera change arrives as a new distance, the
+ * existing envelope smooths it like any other parameter, and the graph gains no
+ * node. The motor and the propeller are not passed it at all, so a camera move
+ * cannot touch them.
+ *
  * **Reset and aircraft changes are discontinuities, not transients.** `R` puts the
  * flight back on the strip at rest, so the sound goes to rest *on that frame*
  * instead of spooling down over eighty milliseconds, and `M` starts the new
@@ -236,11 +245,20 @@ export class AudioRig {
   /**
    * One frame: retune the nodes that exist, and move the envelopes a step.
    *
-   * `throttle` is the lever the core is being handed and `airspeedMs` the
-   * air-relative speed the HUD reads; `dtSeconds` is the real time of the frame,
+   * `throttle` is the lever the core is being handed, `airspeedMs` the air-relative
+   * speed the HUD reads, `listenerDistanceM` how far the listener the placement has
+   * just attributed sits from the model, and `dtSeconds` the real time of the frame —
    * clamped here with the physics clock's own cap so a stall cannot jump the pitch.
+   *
+   * The distance is required, not defaulted: an optional argument would keep the full
+   * wind in the lateral view, which is the behaviour this parameter exists to end.
    */
-  update(throttle: number, airspeedMs: number, dtSeconds: number): void {
+  update(
+    throttle: number,
+    airspeedMs: number,
+    listenerDistanceM: number,
+    dtSeconds: number,
+  ): void {
     if (this.voice === null) {
       return;
     }
@@ -248,6 +266,7 @@ export class AudioRig {
       this.aircraft,
       propellerRevolutionsPerSecond(this.aircraft, throttle),
       airspeedMs,
+      listenerDistanceM,
     );
     const dt = Math.min(Math.max(Number.isFinite(dtSeconds) ? dtSeconds : 0, 0), MAX_FRAME_SECONDS);
     const envelope = this.envelope;

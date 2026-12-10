@@ -23,7 +23,10 @@ import { aircraftById } from '../../src/data/aircraft/registry';
 import { buildAirframe, disposeAirframe } from '../../src/render/airframe';
 import {
   CAMERA_MODES,
+  CHASE_BACK_M,
+  CHASE_UP_M,
   CameraRig,
+  cockpitEye,
   nextCameraMode,
   SIDE_VIEW_POSITION,
 } from '../../src/render/cameras';
@@ -338,6 +341,141 @@ describe('the fixed side view', () => {
     rig.update(initialState({ position: vec3(0, 0, -1) }), 0.1);
     // North is +x and east is +z in three's frame; the strip runs along x.
     expect(Math.abs(rig.camera.position.z)).toBeGreaterThan(4);
+  });
+});
+
+/**
+ * Where each view *listens* from, which is a camera fact and not an audio one.
+ *
+ * `listenerDistanceTo` is the distance between the listener the rig's placement
+ * attributes and the model, and it is what the wind's level is mixed against (S8):
+ * one measurement, read after the placement, so no view needs a gain of its own.
+ * Pinning it here keeps "the side view is an external ground observer" a camera
+ * statement; the audio tests pin what a metre is worth in gain.
+ */
+describe('the camera reports where it listens from', () => {
+  /** A rig settled in `mode`: two hundred frames is long past the chase lag. */
+  function settled(mode: (typeof CAMERA_MODES)[number], state: ReturnType<typeof initialState>) {
+    const rig = new CameraRig(16 / 9, DIMENSIONS);
+    while (rig.mode !== mode) {
+      rig.cycle();
+    }
+    for (let frame = 0; frame < 200; frame += 1) {
+      rig.update(state, 0.05);
+    }
+    return rig;
+  }
+
+  it('is the distance from the point each view attributes to its listener', () => {
+    const state = initialState({ position: vec3(4, 2, -12) });
+    for (const mode of CAMERA_MODES) {
+      const rig = settled(mode, state);
+      expect(rig.mode).toBe(mode);
+      // Three of the four placements are rigid, so the attributed point *is* the
+      // placed camera; a settled chase camera is at its station too.
+      expect(rig.listenerDistanceTo(state)).toBeCloseTo(
+        rig.camera.position.distanceTo(nedToThree(state.position)),
+        12,
+      );
+    }
+  });
+
+  it('keeps the chase listener at its station while the camera catches up', () => {
+    // The chase camera is a first-order filter of its station, so in flight it
+    // trails the model. The listener this view attributes is the station — a visual
+    // smoothing constant must not move the wind — while `side` and `free` are rigid
+    // and report the placed camera exactly.
+    const rig = new CameraRig(16 / 9, DIMENSIONS);
+    let state = initialState({ position: vec3(0, 40, 0) });
+    for (let frame = 0; frame < 200; frame += 1) {
+      rig.update(state, 1 / 60);
+    }
+    for (let frame = 1; frame <= 180; frame += 1) {
+      state = initialState({ position: vec3((20 * frame) / 60, 40, 0) });
+      rig.update(state, 1 / 60);
+    }
+
+    const model = nedToThree(state.position);
+    const attributed = rig.listenerDistanceTo(state);
+    const placed = rig.camera.position.distanceTo(model);
+    // The station is the standoff and stays there; the camera really did trail.
+    expect(attributed).toBeCloseTo(Math.hypot(CHASE_BACK_M, CHASE_UP_M), 9);
+    expect(placed).toBeGreaterThan(attributed + 1);
+    expect(rig.camera.position.distanceTo(model)).toBeCloseTo(4.7237, 3);
+
+    // The rigid views have no such gap: their reported distance is the camera's.
+    for (const mode of ['cockpit', 'side', 'free'] as const) {
+      const rigid = settled(mode, state);
+      expect(rigid.listenerDistanceTo(state)).toBeCloseTo(
+        rigid.camera.position.distanceTo(model),
+        12,
+      );
+    }
+  });
+
+  it('reads the station the placement wrote down, without moving the camera', () => {
+    const state = initialState({ position: vec3(0, 0, -10) });
+    const rig = settled('side', state);
+    const position = rig.camera.position.clone();
+    const quaternion = rig.camera.quaternion.clone();
+    const first = rig.listenerDistanceTo(state);
+    expect(rig.listenerDistanceTo(state)).toBe(first);
+    expect(rig.camera.position.toArray()).toEqual(position.toArray());
+    expect(rig.camera.quaternion.toArray()).toEqual(quaternion.toArray());
+    // No placement has happened, so it cannot have moved the rig into a view.
+    expect(rig.mode).toBe('side');
+  });
+
+  it('hears from each fixed view at that view\'s own declared distance', () => {
+    // A level aircraft at the origin, so each number is the view's own geometry.
+    const state = initialState({ position: vec3(0, 0, 0) });
+
+    // Chase: behind by CHASE_BACK_M and above by CHASE_UP_M, so the hypotenuse.
+    expect(settled('chase', state).listenerDistanceTo(state)).toBeCloseTo(
+      Math.hypot(CHASE_BACK_M, CHASE_UP_M),
+      9,
+    );
+    expect(settled('chase', state).listenerDistanceTo(state)).toBeCloseTo(2.563201123595259, 9);
+
+    // Cockpit: the eye inside the canopy, a thirteenth of a metre from the model's
+    // own origin — the listener is *at* the model, which is why its wind is full.
+    expect(settled('cockpit', state).listenerDistanceTo(state)).toBeCloseTo(
+      cockpitEye(DIMENSIONS).length(),
+      9,
+    );
+    expect(settled('cockpit', state).listenerDistanceTo(state)).toBeCloseTo(0.12884472485180914, 9);
+
+    // Side: 20 m up the strip, 1.2 m high, 8 m to the side of the centreline.
+    expect(SIDE_VIEW_POSITION).toEqual([20, 1.2, 8]);
+    expect(settled('side', state).listenerDistanceTo(state)).toBeCloseTo(
+      Math.hypot(20, 1.2, 8),
+      9,
+    );
+
+    // Free: the orbit opens from the side view, so it starts at the same distance.
+    expect(settled('free', state).listenerDistanceTo(state)).toBeCloseTo(
+      Math.hypot(20, 1.2, 8),
+      9,
+    );
+  });
+
+  it('follows the free orbit in and out, because the distance is the orbit\'s', () => {
+    const state = initialState({ position: vec3(0, 2, -10) });
+    const rig = settled('free', state);
+    expect(rig.listenerDistanceTo(state)).toBeCloseTo(rig.orbit.distance, 9);
+    const before = rig.listenerDistanceTo(state);
+
+    rig.orbitZoom(3);
+    rig.update(state, 0.1);
+    const closer = rig.listenerDistanceTo(state);
+    expect(closer).toBeCloseTo(rig.orbit.distance, 9);
+    expect(closer).toBeCloseTo(before / 1.1 ** 3, 9);
+
+    rig.orbitZoom(-6);
+    rig.update(state, 0.1);
+    const further = rig.listenerDistanceTo(state);
+    expect(further).toBeCloseTo(rig.orbit.distance, 9);
+    expect(further).toBeGreaterThan(closer);
   });
 });
 

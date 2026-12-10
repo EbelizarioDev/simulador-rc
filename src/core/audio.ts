@@ -29,6 +29,29 @@
  * never the ground speed: an airframe parked in a gale still hears the relative
  * wind even though its ground speed is zero.
  *
+ * **The wind is also heard from wherever the camera is listening.** S8 asks for
+ * the wind to stay present in the following view and to be reduced in the
+ * lateral/ground-pilot view, and the honest way to say that is one rule about the
+ * listener's actual distance from the model — not a per-view gain table, which would
+ * be an effects dial wearing a viewpoint's name. `windListenerGain` is that rule: the
+ * inverse of the distance, held at 1 from the chase camera's own station outwards
+ * down to a declared floor at the fixed side view's declared standoff, and finite
+ * for a distance that is not one. The lateral standoff is 8 m where the side camera
+ * actually sits 21.6 m from an aircraft on the strip, so the ground observer hears
+ * the floor (0.32) and the following view hears 1; the cockpit camera sits at the
+ * model and therefore hears 1 as well. The following view's distance is its
+ * placement's own station rather than its smoothed camera position, so a camera lag
+ * — a picture decision — cannot move the wind the owner accepted. Multiplying that
+ * gain into the wind and into nothing else is the whole of the change: a closed
+ * throttle is still exactly silent in the glide, whatever the camera is doing.
+ *
+ * **The two references are numbers this file owns.** `src/core/audio.ts` may not
+ * import the renderer — the core is testable without three, and a camera module is
+ * not a flight derivation — so the two distances are declared here, each beside the
+ * name of the constant it mirrors in `src/render/cameras.ts`, and
+ * `tests/render/audio.test.ts` is where they are held to it. Two numbers, pinned
+ * from outside, rather than an import that would put three in the core's graph.
+ *
  * **The derivations it does not own.** The shaft rate itself comes from
  * `propellerRevolutionsPerSecond` in `src/render/airframe.ts`, the function the
  * mesh's propeller turns by, so the picture and the sound cannot drift; this file
@@ -70,6 +93,52 @@ export const WIND_FULL_AIRSPEED_MS = 20;
  * a spectrum measurement.
  */
 export const WIND_FILTER_HZ = 1200;
+
+/**
+ * How far behind the model the chase camera stands, metres: `CHASE_BACK_M` in
+ * `src/render/cameras.ts`, repeated here because the core may not import the
+ * renderer. `tests/render/audio.test.ts` holds the two to each other.
+ */
+const WIND_LISTENER_NEAR_BACK_M = 2.4;
+
+/**
+ * How far above it, metres: `CHASE_UP_M` in `src/render/cameras.ts`, for the same
+ * reason and under the same pin.
+ */
+const WIND_LISTENER_NEAR_UP_M = 0.9;
+
+/**
+ * The listener's distance at which the wind is at full level, metres: the chase
+ * camera's own standoff, `hypot(CHASE_BACK_M, CHASE_UP_M)` = 2.5632 m.
+ *
+ * It is the view the owner accepted as right, measured rather than assumed: the
+ * chase camera sits behind and above, so the distance from the model is the
+ * hypotenuse of the two published offsets. Nearer than this the gain stays at 1,
+ * which is what makes the cockpit camera full wind — its listener is *at* the model.
+ */
+export const WIND_LISTENER_NEAR_M = Math.hypot(WIND_LISTENER_NEAR_BACK_M, WIND_LISTENER_NEAR_UP_M);
+
+/**
+ * The listener's distance at which the wind reaches its floor, metres: the fixed
+ * side view's declared lateral standoff from the strip's centreline,
+ * `SIDE_VIEW_POSITION[2]` in `src/render/cameras.ts`.
+ *
+ * The side view is the external ground observer: a person standing beside the strip
+ * watching an aeroplane, not somebody sitting in it. Eight metres is the view's own
+ * declared distance sideways, so the floor is reached there and held beyond it.
+ */
+export const WIND_LISTENER_FAR_M = 8;
+
+/**
+ * The quietest the wind gets, as a gain: the level at `WIND_LISTENER_FAR_M`, which
+ * is `near / far` = 0.3204 — the inverse-distance law evaluated at the far
+ * reference, so the two statements are one number instead of two.
+ *
+ * Not zero, and not a per-view pick: the ground observer still hears the air, at
+ * about a third of the chase view's level, which is what the owner's "too loud from
+ * the side" and S8's "reduced" both describe.
+ */
+export const WIND_LISTENER_GAIN_FLOOR = WIND_LISTENER_NEAR_M / WIND_LISTENER_FAR_M;
 
 /**
  * How long each parameter takes to close about two thirds of the gap to its
@@ -130,17 +199,61 @@ export function bladePassHz(
 }
 
 /**
+ * The relative tolerance, as a fraction of the distance, inside which the wind's
+ * plateau is taken to be reached **exactly**.
+ *
+ * A station measured against an aircraft hundreds of metres above the strip comes
+ * back a few ulps off the reference — 2.5632011235952593 m for a 2.563201123595259 m
+ * standoff — and without this the gain there reads 0.9999999999999979: a difference
+ * no ear has, but "full wind" is a level and not a number within a rounding error of
+ * one. 1e-9 of the distance is a nanometre at the near reference, well above the
+ * float noise at any coordinate this scene uses and far below anything audible, so
+ * the plateau is a plateau at every altitude instead of a rounding question.
+ */
+export const WIND_LISTENER_PLATEAU_TOLERANCE = 1e-9;
+
+/**
+ * The wind's level multiplier for a listener `distanceM` from the model.
+ *
+ * One rule, no table: `near / max(distance, near)` held inside
+ * [`WIND_LISTENER_GAIN_FLOOR`, 1]. That is 1 from the chase camera's standoff
+ * inwards (a listener at the model, like the cockpit camera, hears everything),
+ * the inverse of the distance outwards, and the declared floor from the side view's
+ * standoff onwards — so "the following view is right and the side view is too loud"
+ * is one arithmetic statement and the free view's own zoom is heard as the distance
+ * it is.
+ *
+ * A distance that is not a number is a listener the page could not place, and it is
+ * taken to be at the model: full wind, which is the mix that existed before this
+ * rule, rather than a cockpit that goes silent because a camera returned `NaN`. A
+ * negative distance is the same statement — there is no behind-the-model — and an
+ * infinite one falls to the floor on its own, because it *is* far away.
+ */
+export function windListenerGain(distanceM: number): number {
+  const distance = Number.isNaN(distanceM) ? 0 : distanceM;
+  const attenuation = WIND_LISTENER_NEAR_M / Math.max(distance, WIND_LISTENER_NEAR_M);
+  if (attenuation >= 1 - WIND_LISTENER_PLATEAU_TOLERANCE) {
+    return 1;
+  }
+  return clamped(attenuation, WIND_LISTENER_GAIN_FLOOR, 1);
+}
+
+/**
  * One frame's target for the whole voice.
  *
  * `shaftRevolutionsPerSecond` is the picture's own number
- * (`propellerRevolutionsPerSecond`), and `airspeedMs` is the air-relative speed
- * the HUD shows. Both are magnitudes here: a sign belongs to the physics, not to
- * a sound.
+ * (`propellerRevolutionsPerSecond`), `airspeedMs` is the air-relative speed the HUD
+ * shows, and `listenerDistanceM` is how far the camera — the listener — sits from
+ * the model this frame. Both speeds are magnitudes here: a sign belongs to the
+ * physics, not to a sound. The distance is required rather than optional, because an
+ * optional one would silently keep the full wind in every view, which is exactly the
+ * behaviour this parameter exists to end.
  */
 export function audioTargets(
   aircraft: Aircraft,
   shaftRevolutionsPerSecond: number,
   airspeedMs: number,
+  listenerDistanceM: number,
 ): AudioTargets {
   const designRevolutionsPerSecond = aircraft.thrust.designRpm / 60;
   const shaft = Math.abs(finite(shaftRevolutionsPerSecond, 0));
@@ -154,8 +267,12 @@ export function audioTargets(
     motorGain: MOTOR_GAIN_AT_FULL_THROTTLE * load,
     propellerHz: bladePassHz(shaft, aircraft.prop.blades),
     propellerGain: PROPELLER_GAIN_AT_FULL_THROTTLE * load,
+    // The airspeed sets the level and the listening point attenuates it; zero IAS
+    // is zero wind at any distance, because the first factor is the air.
     windGain:
-      WIND_GAIN_AT_FULL_AIRSPEED * clamped(airspeed / WIND_FULL_AIRSPEED_MS, 0, 1),
+      WIND_GAIN_AT_FULL_AIRSPEED *
+      clamped(airspeed / WIND_FULL_AIRSPEED_MS, 0, 1) *
+      windListenerGain(listenerDistanceM),
   };
 }
 

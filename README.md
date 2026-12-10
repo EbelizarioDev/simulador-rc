@@ -22,7 +22,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 769 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
+pnpm test          # 793 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -71,6 +71,16 @@ wind's level follows the **indicated** airspeed, the air-relative speed the HUD 
 ground speed, so an airframe parked in a gale still hears the wind. Close the throttle and the motor and the
 propeller fall to nothing while the wind stays: that is the glide, and it is the one thing the sound
 exists to say that the numbers do not.
+
+**The wind is heard from where you are watching it.** Its level follows the indicated airspeed and
+then the listener's *actual distance* from the model: full from `chase` (2.56 m behind and above, and
+its own placement's station rather than a camera still catching up, so that view's wind is exactly
+full at every speed) and from `cockpit` (the listener sits at the model), about a third of that from
+`side` — the external ground observer standing beside the strip, at a declared floor of
+0.32 = 2.56 m / 8 m — and in `free` whatever the orbit's own distance makes it, so zooming in is
+heard as getting closer and pulling out as moving away. That is one inverse-distance rule with two
+declared references in `src/core/audio.ts`, not a gain per view, and the motor and the propeller are
+not attenuated by it at all: they are the model's voice, not the camera's.
 
 **The sound starts on a real gesture.** Browsers refuse to start audio outside one, so nothing is
 played until the first key press or mouse click on the page, and it stays on from there. It is
@@ -127,8 +137,9 @@ Ranger carries none, so on it `F` does nothing at all and its HUD has no flap ro
 that would say `clean` forever about an aircraft with no flaps to lower.
 
 The four views are `chase` (behind and above the model), `cockpit` (at the pilot's eye, banking
-with it), `side` (a fixed point beside the strip that turns to keep the model in frame — the one to
-judge a flare from) and `free`, an orbit rig you drive yourself: **left-drag** orbits the aircraft
+with it), `side` (the **external ground observer**: a fixed point beside the strip that turns to keep
+the model in frame — the one to judge a flare from, and the one whose wind is the quieter mix) and
+`free`, an orbit rig you drive yourself: **left-drag** orbits the aircraft
 around a focus point, the **wheel** changes the distance between 0.5 m and 200 m, and
 **right-drag** slides the focus point so you can look at the model off-centre. `free` is fixed to
 the world, not to the airframe, so a banked aircraft stays banked in frame, and the focus follows

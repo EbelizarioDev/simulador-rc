@@ -43,6 +43,16 @@
  * own (`propellerRevolutionsPerSecond` in `src/render/airframe.ts`), so the picture
  * and the sound cannot drift.
  *
+ * **The wind is heard from wherever the camera is listening.** Once the frame has
+ * rendered — which is the call that places the camera — this file asks the rig how
+ * far that view's listener sits from the model (`CameraRig.listenerDistanceTo`) and
+ * hands that one number to the sound, so the following view keeps the wind the owner
+ * accepts, the cockpit is at the model and hears all of it, and the
+ * lateral/ground-observer view is the quieter one. There is no view name in the audio
+ * path and no per-view gain here: a camera change is a different distance, and the
+ * rig's existing envelope smooths it. It costs one `Vector3` distance per frame and
+ * no DOM work.
+ *
  * The mouse belongs to the `free` camera and to nothing else: left-drag orbits,
  * the wheel changes the distance, right-drag pans the focus. The handlers live
  * here, beside the keyboard, because `src/render/cameras.ts` is pure arithmetic —
@@ -337,7 +347,18 @@ export function startViewer(host: FrameHost): void {
 
     // The sound follows the same state: the lever the core was handed and the
     // air-relative speed above. The adapter clamps a stalled frame itself.
-    audio.update(flight.controls.throttle, readings.airspeed, elapsed);
+    //
+    // Its loudness follows the listener too, and the listener is the point the
+    // render above has just attributed to this view — so the distance is read
+    // *after* it, and read once into a named number. It changes no input of the
+    // flight: it is a measurement of where the picture is seen from.
+    const listenerDistance = viewer.cameras.listenerDistanceTo(flight.state);
+    audio.update(
+      flight.controls.throttle,
+      readings.airspeed,
+      listenerDistance,
+      elapsed,
+    );
 
     if (now - lastHud >= HUD_PERIOD_MS) {
       lastHud = now;

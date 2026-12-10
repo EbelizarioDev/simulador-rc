@@ -278,6 +278,14 @@ export class CameraRig {
 
   private readonly focus = new Vector3();
 
+  /**
+   * The point this rig's placement *attributes* to the listener, in three's frame:
+   * where the view places its listener, which is the camera's own position in every
+   * fixed view and the station the chase camera is catching up to. See
+   * `listenerDistanceTo` for why the lag is not part of the listening point.
+   */
+  private readonly station = new Vector3();
+
   constructor(aspect: number, dimensions: AirframeDimensions) {
     this.dimensions = dimensions;
     this.camera = new PerspectiveCamera(
@@ -331,6 +339,40 @@ export class CameraRig {
     this.camera.updateProjectionMatrix();
   }
 
+  /**
+   * How far the listener sits from the model, metres: the distance from the point
+   * this view's placement attributes to its listener to the aircraft's position.
+   *
+   * This is the number the wind's level is mixed against (S8: present in the
+   * following view, reduced in the lateral/ground-pilot view), and it is deliberately
+   * a *measurement* rather than a mode: the chase camera's station is 2.5632 m behind
+   * and above the model, the cockpit camera's is inside the canopy 0.13 m from the
+   * model's own origin, the fixed side camera's is 8.1-21.6 m from an aircraft on the
+   * strip, and the free view's is whatever the owner's zoom and pan have made of it.
+   * The gain itself is not decided here — `src/core/audio.ts` owns what a metre is
+   * worth — and `src/app/main.ts` reads this after `viewer.render` has placed the
+   * camera for the frame.
+   *
+   * **The chase view's station, not its smoothed position.** That camera is a
+   * first-order filter of its station (`CHASE_LAG_SECONDS`), so in flight it trails
+   * the model: at 20 m/s the camera sits 4.7 m away while its station is still 2.56 m.
+   * A visual smoothing constant must not decide a level — the owner accepted the
+   * wind in this view as it is, and a lag changed for the picture's sake would move
+   * the sound with it — so the following view's listener is attributed to its station
+   * and is at full wind at every speed, while `side` and `free` report the placed
+   * camera exactly, because those placements are rigid and their distance *is* the
+   * viewpoint. The transient this excludes is under a metre and the audio's own 80 ms
+   * envelope is longer than it lasts.
+   *
+   * Read after the placement, never before: before the frame's `update` the station is
+   * still the previous frame's, which on a camera change is a different view's. The
+   * aircraft's position is converted with the module's own `nedToThree`, so there is
+   * no second frame mapping anywhere.
+   */
+  listenerDistanceTo(state: FlightState): number {
+    return this.station.distanceTo(nedToThree(state.position));
+  }
+
   /** Place the camera for this state. `dt` is real seconds since the last frame. */
   update(state: FlightState, dt: number): void {
     if (this.mode === 'cockpit') {
@@ -358,6 +400,10 @@ export class CameraRig {
     const desired = aircraft.clone().addScaledVector(back, CHASE_BACK_M);
     desired.y = aircraft.y + CHASE_UP_M;
 
+    // The station this view attributes to its listener: the offset the camera is
+    // catching up to, not the smoothed position it is at this frame.
+    this.station.copy(desired);
+
     if (!this.placed || !(dt > 0)) {
       this.camera.position.copy(desired);
       this.placed = true;
@@ -376,12 +422,14 @@ export class CameraRig {
       .applyQuaternion(attitude)
       .add(nedToThree(state.position));
     this.camera.quaternion.copy(attitude).multiply(EYE_ROTATION);
+    this.station.copy(this.camera.position);
     this.placed = true;
   }
 
   private placeSide(state: FlightState): void {
     this.camera.position.set(...SIDE_VIEW_POSITION);
     this.camera.lookAt(nedToThree(state.position));
+    this.station.copy(this.camera.position);
     this.placed = true;
   }
 
@@ -407,6 +455,7 @@ export class CameraRig {
       this.focus.copy(aircraft).add(this.orbit.pan);
       this.orbit.place(this.camera, this.focus);
     }
+    this.station.copy(this.camera.position);
     this.placed = true;
   }
 }
