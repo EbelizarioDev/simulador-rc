@@ -142,6 +142,25 @@ endpoint of a device is invented in this repository. A device lost mid-flight is
 the sticks centre, the throttle closes, the HUD announces which device went, and the session and the
 keyboard keep flying — a key that was already held when the device went has to be pressed again.
 
+### Aircraft configurations (M4)
+
+The Ranger is one of **eight generated configurations**, not eight authored aircraft. Three axes each
+contribute deltas to the base trainer (`src/data/config/{structure,power,gear}.json`), and
+`src/data/config/index.ts` crosses them and validates every result with the core's own loader.
+
+| Axis | Items | What moves |
+| --- | --- | --- |
+| Structure | foam (default) / balsa | balsa is lighter with lower drag and a lower damage threshold (a proxy for M5) |
+| Power | electric (default) / nitro | nitro answers the throttle slowly: thrust response 0.25 s instead of 0.02 s (provisional) |
+| Gear | tricycle (default) / conventional | conventional is a taildragger: other contact points, ground handling and rest attitude |
+
+The default, **foam / electric / tricycle**, is a named constant and is the base trainer bit for bit,
+because lessons are graded in it. Press `N` to step through the eight; each press puts the aircraft
+back on the strip at rest. The HUD rows `Config` and `Derived` show the selection and the values
+computed from its geometry at load (wing loading, stall speed): only the structure axis changes them,
+the other two change how it flies. Fuel burn, the CG drift of a nitro tank and balsa stiffness have no
+seam in the rigid-body core and are recorded as `unmodelled` in the data files, not faked.
+
 ### Calibrate a radio or controller (S4)
 
 `I` opens the calibration screen, and `I` — or `Esc`, or the panel's own buttons — closes it. It is
