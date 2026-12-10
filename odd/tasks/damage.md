@@ -18,3 +18,5 @@ L3: Owner confirmed marker visibility in the browser: «Si te refieres a las esf
 ## Emergency glide amendment
 S3. «planee dependiendo de su velocidad horizontal para poder aterrizar de regreso en algún lado como emergencia». Confirmed: partial prop damage reduces thrust; destroyed prop means no thrust but continued controlled flight. Destroyed mount remains critical.
 T4 (S3) Implement and verify recoverable prop strikes, including visible state and updated M5 contract.
+
+L4: Independent verification at 82ecd58: S1–S3 passed, 33 focused checks and five independent probes; owner confirmed visible prop loss.
