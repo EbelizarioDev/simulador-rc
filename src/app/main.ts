@@ -73,6 +73,15 @@
  * adapters in `src/io/gamepad.ts`, and the only devices read are the ones a supplied
  * profile names — there is no universal controller mapping here.
  *
+ * **A device that goes mid-flight is a failsafe, and the HUD says so** (S7). The
+ * pilot sees it on the next poll — one frame, no debounce — centres the sticks,
+ * closes the lever and clears the keys that were holding channels, and holds one
+ * announcement naming the device. That text is handed to the HUD rows below on every
+ * tick until `R` or `M` clears it: the announcement outlives a reattach, so it cannot
+ * slip between two 25 Hz updates, and it needs no panel, no overlay and no clock of
+ * its own. Nothing here computes any of it — the failsafe is the pilot's and the row
+ * is the HUD's.
+ *
  * **`P` measures, and this file only wires it.** S7's 60 fps at 1080p is a
  * measurement of a browser drawing this scene on the owner's machine, and no test
  * in this repository can take it: `tools/fit` shades on the CPU and knows nothing
@@ -398,7 +407,11 @@ export function startViewer(host: FrameHost): void {
     if (now - lastHud >= HUD_PERIOD_MS) {
       lastHud = now;
       hud.update([
-        ...hudRows(readings, viewer.cameras.mode, flight.aircraft),
+        // The pilot's disconnect announcement (S7) is a row like any other: the
+        // failsafe has already centred the sticks and closed the lever by the time
+        // this frame's readings were taken, and the notice stays until `R` or `M`
+        // clears it, so a pad that reattaches between two ticks cannot hide it.
+        ...hudRows(readings, viewer.cameras.mode, flight.aircraft, pilot.deviceNotice),
         // At most three rows, and none at all until a run, a result or a
         // cancellation exists. At the HUD's cadence, never at frame rate.
         ...perfRows(perf.snapshot()),

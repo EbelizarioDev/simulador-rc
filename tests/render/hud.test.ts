@@ -26,9 +26,11 @@ import { rotateBodyToWorld, vec3 } from '../../src/core/frames';
 import { contactOffsets, restHeight, restingPitchRad } from '../../src/core/ground';
 import { FIXED_STEP_SECONDS, initialState } from '../../src/core/simulation';
 import { AIRCRAFT, AppFlight, stripState, windyAir } from '../../src/app/flight';
-import { hudRows, type HudRow } from '../../src/app/hud';
-import { Pilot } from '../../src/app/input';
+import { INPUT_ROW_LABEL, hudRows, inputNoticeRow, type HudRow } from '../../src/app/hud';
+import { Pilot, disconnectNotice } from '../../src/app/input';
 import { ceilingAlpha, readingsFrom, type Readings } from '../../src/app/readings';
+import type { GamepadLike, GamepadRegistration } from '../../src/io/gamepad';
+import type { ConsoleAxes, ReportProfile } from '../../src/io/reports';
 
 /** The airframe that has the flaps, read through the loader the app itself uses. */
 const PA18: Aircraft = validateAircraft(
@@ -39,6 +41,27 @@ const PA18: Aircraft = validateAircraft(
     ),
   ),
 );
+
+/** A registered console, from the synthetic authored fixture the io tests use. */
+const CONSOLE_PAD = 'synthetic-console';
+const CONSOLE_PROFILE = (
+  JSON.parse(
+    readFileSync(new URL('../fixtures/hid/console.json', import.meta.url), 'utf8'),
+  ) as { readonly profile: ReportProfile<ConsoleAxes> }
+).profile;
+const CONSOLE_REGISTRATION: GamepadRegistration = {
+  kind: 'console',
+  padId: CONSOLE_PAD,
+  profile: CONSOLE_PROFILE,
+};
+
+/** A console whose throttle stick is fully up: the ratchet winds on while it holds. */
+const CONSOLE_PUSHED: GamepadLike = {
+  index: 0,
+  id: CONSOLE_PAD,
+  connected: true,
+  axes: [0.5, 0.9, 0.5, 0.5],
+};
 
 const DEGREES = 180 / Math.PI;
 
@@ -434,5 +457,94 @@ describe('switching aircraft in the browser flight', () => {
     expect(flight.state.position.z).toBeCloseTo(-restHeight(AIRCRAFT), 9);
     expect(flight.controls.flap).toBe(0);
     expect(() => flight.stepOnce()).not.toThrow();
+  });
+});
+
+/**
+ * S7's announcement — "Centrar, cortar gas y avisar" — as the pilot sees it.
+ *
+ * The failsafe itself is the pilot's and is pinned in
+ * `tests/render/gamepad.test.ts`; what this file pins is that it reaches the screen
+ * through the panel that already exists: one **flagged** row, in the styling the
+ * stalled-wing row uses, carrying the lost device's id and the three things the
+ * failsafe did. No second panel, no overlay, no clock: the row is a value the HUD
+ * reads at its own 25 Hz, so it is still there when the device comes back — an
+ * announcement that vanished on reattach could be missed inside one HUD period.
+ */
+describe('a lost device is announced in the HUD', () => {
+  const NOTICE = disconnectNotice('synthetic-radio');
+
+  it('says which device went and what the failsafe did, word for word', () => {
+    expect(NOTICE).toBe(
+      '"synthetic-radio" lost \u00b7 sticks centred \u00b7 throttle closed \u00b7 keyboard available',
+    );
+    expect(INPUT_ROW_LABEL).toBe('INPUT');
+  });
+
+  it('is one flagged row in the existing panel, with no second element to keep in step', () => {
+    const rows = hudRows(parked(), 'chase', AIRCRAFT, NOTICE);
+    const announced = rows.filter((candidate) => candidate.label === INPUT_ROW_LABEL);
+    expect(announced).toHaveLength(1);
+    expect(announced[0]).toEqual({ label: 'INPUT', value: NOTICE, flag: true });
+    // The same `flag` the overlay already renders with its `.flag` class: `STALL`
+    // is the other row that wears it, and this one is styled by nothing new.
+    expect(inputNoticeRow(NOTICE)).toEqual(announced[0]);
+    expect(rows.filter((candidate) => candidate.flag === true)).toEqual([announced[0]]);
+  });
+
+  it('sits at the top of the panel, above the instruments it explains', () => {
+    const rows = hudRows(parked(), 'chase', AIRCRAFT, NOTICE);
+    expect(rows.findIndex((candidate) => candidate.label === INPUT_ROW_LABEL)).toBe(2);
+    expect(rows[0]?.label).toBe('Aircraft');
+    expect(rows[1]?.label).toBe('Mesh');
+  });
+
+  it('adds no row at all when no device was lost', () => {
+    const rows = hudRows(parked(), 'chase', AIRCRAFT);
+    expect(rows.some((candidate) => candidate.label === INPUT_ROW_LABEL)).toBe(false);
+    expect(hudRows(parked(), 'chase').some((candidate) => candidate.flag === true)).toBe(false);
+  });
+
+  it('shows one row and a centred aircraft across repeated loss polls, and after reattach', () => {
+    const pilot = new Pilot(AIRCRAFT, [CONSOLE_REGISTRATION]);
+    pilot.pollGamepads([CONSOLE_PUSHED]);
+    pilot.tick(0.5);
+    expect(pilot.throttle).toBeCloseTo(0.5, 12);
+
+    pilot.pollGamepads([]);
+    const notice = pilot.deviceNotice;
+    expect(notice).toBe(disconnectNotice(CONSOLE_PAD));
+    for (let frame = 0; frame < 5; frame += 1) {
+      pilot.pollGamepads([]);
+    }
+    // And the owner plugs it back in between two HUD ticks.
+    pilot.pollGamepads([CONSOLE_PUSHED]);
+
+    const readings = readingsFrom(
+      AIRCRAFT,
+      stripState(AIRCRAFT),
+      pilot.controls(),
+      0,
+      STILL_AIR,
+    );
+    const rows = hudRows(readings, 'chase', AIRCRAFT, pilot.deviceNotice);
+    expect(rows.filter((candidate) => candidate.label === INPUT_ROW_LABEL)).toHaveLength(1);
+    expect(row(rows, INPUT_ROW_LABEL).value).toBe(notice ?? '');
+    // The instruments agree with the failsafe: the lever row reads zero, and the
+    // sticks row is centred rather than frozen where the pad died.
+    expect(row(rows, 'Throttle').value).toContain('0 %');
+    expect(row(rows, 'Sticks').value).toBe('elev +0.00   ail +0.00   rud +0.00');
+
+    // The ordinary reset handling is what takes the row away.
+    pilot.press('KeyR');
+    expect(pilot.takeReset()).toBe(true);
+    expect(pilot.deviceNotice).toBe(notice);
+    pilot.centre();
+    expect(pilot.deviceNotice).toBeUndefined();
+    expect(
+      hudRows(parked(), 'chase', AIRCRAFT, pilot.deviceNotice).some(
+        (candidate) => candidate.label === INPUT_ROW_LABEL,
+      ),
+    ).toBe(false);
   });
 });

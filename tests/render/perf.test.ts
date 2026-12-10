@@ -139,6 +139,28 @@ describe('the frame feeds the sampler and the HUD shows it', () => {
   });
 });
 
+describe('the disconnect announcement reuses the HUD and its flag styling', () => {
+  it('passes the pilot’s notice into the one HUD update, at the HUD’s own cadence', () => {
+    const frame = frameSource();
+    const hud = frame.slice(frame.indexOf('if (now - lastHud'));
+    expect(hud).toMatch(/hud\.update\(/);
+    // The row is data the pilot owns, handed to the rows the HUD already builds —
+    // never a second DOM write and never a write at frame rate.
+    expect(hud).toMatch(/pilot\.deviceNotice/);
+    expect(frame.match(/hud\.update\(/g) ?? []).toHaveLength(1);
+    expect(frame.match(/pilot\.deviceNotice/g) ?? []).toHaveLength(1);
+  });
+
+  it('adds no panel and no overlay for it', () => {
+    // The `#error` overlay the page already has is for a missing WebGL context; the
+    // failsafe gets a row, not a dialog.
+    expect(INDEX).not.toMatch(/id="(?:notice|disconnect|gamepad|input)(?:-[a-z]+)?"/);
+    expect(INDEX).not.toMatch(/class="(?:notice|warning|failsafe)"/);
+    // And the flag is still the overlay's single styling path.
+    expect(HUD).toMatch(/if \(row\.flag === true\) \{\s*value\.className = 'flag';/);
+  });
+});
+
 describe('the viewer and the physics are untouched by the measurement', () => {
   it('constructs and drives the viewer exactly as it did', () => {
     const built = /new Viewer\(([\s\S]*?)\);/.exec(MAIN);

@@ -55,12 +55,12 @@
  *
  * ## What is not here
  *
- * The keyboard/device arbitration is `Pilot`'s (`src/app/input.ts`), because only
- * the pilot knows which key is held. The disconnect failsafe (centring, closing,
- * announcing), the calibration screen, buttons and profile persistence are T4, T5
- * and T6; this file only exposes the seam they will use — `reset()`, which drops
- * the active pad and closes the ratchet — and deliberately leaves a pad that
- * disappears mid-flight with its last values until that failsafe is built.
+ * The keyboard/device arbitration and the disconnect failsafe (centring, closing,
+ * announcing) are `Pilot`'s (`src/app/input.ts`), because only the pilot knows which
+ * key is held and which pad it adopted. The calibration screen, buttons and profile
+ * persistence are T5/T6. This file exposes the seam those policies use — `reset()`,
+ * which drops the active pad and closes the ratchet. A disappearing pad stops being
+ * selected here; `Pilot` clears its applied values through that seam in the same poll.
  */
 
 import type { Aircraft } from '../core/aircraft';
@@ -327,7 +327,7 @@ export class GamepadAdapter {
     return this.reading !== undefined;
   }
 
-  /** The `id` of the pad being read, for a HUD row or an announcement (T4/T6). */
+  /** The `id` of the pad being read, for the pilot's disconnect notice and HUD. */
   get padId(): string | undefined {
     return this.reading?.pad.id;
   }
@@ -337,7 +337,7 @@ export class GamepadAdapter {
    *
    * Called once per animation frame by the page; the fixed steps of that frame all
    * read this same snapshot. A pad that disappears is simply no longer selected —
-   * nothing is centred, closed or announced here (T4).
+   * the pilot, not this adapter, centres, closes and announces the loss.
    */
   poll(pads: readonly (GamepadLike | null)[] | null | undefined): boolean {
     this.reading = select(pads, this.registrations);
@@ -372,9 +372,9 @@ export class GamepadAdapter {
   }
 
   /**
-   * Drop the device and close the lever: the seam a disconnect failsafe (T4), a
-   * reset and an aircraft change use. It does not centre the pilot's sticks, close
-   * nothing that is not the device's, and announces nothing — those belong to T4.
+   * Drop the device and close the lever: the seam the pilot's disconnect failsafe,
+   * a reset and an aircraft change use. It does not centre the pilot's sticks or
+   * announce the loss; that policy stays in `Pilot`.
    */
   reset(): void {
     this.ratchet.reset();

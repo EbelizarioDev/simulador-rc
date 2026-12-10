@@ -65,6 +65,13 @@
  * lever belongs to the airframe (the PA-18's setting must survive a pad being
  * dragged around), so only the four channels the device owns are merged, one at a
  * time.
+ *
+ * **A device that is lost mid-flight is a failsafe** (S7 — "Centrar, cortar gas y
+ * avisar"), and it is decided in `pollGamepads`, on the frame the adapter stops
+ * reading the pad that was flying. Losing the device is not a reason to stop flying:
+ * the sticks centre, the lever closes, the keys that were holding channels lose
+ * their ownership, and the HUD is told which device went. The session and the
+ * keyboard stay alive throughout.
  */
 
 import { FLAP_SETTINGS, flapSettingPosition, hasFlaps, type Aircraft } from '../core/aircraft';
@@ -197,6 +204,19 @@ function stickAction(code: string): Extract<KeyAction, { kind: 'stick' }> | unde
 }
 
 /**
+ * What the HUD announces when a device is lost (S7): which one went, and the three
+ * things the failsafe did about it.
+ *
+ * The id is the browser's own string, quoted because it is data and not this file's
+ * wording. There is no time in it on purpose: the announcement is a value the HUD
+ * reads at its own 25 Hz, not a message that expires, so it cannot disappear between
+ * two ticks.
+ */
+export function disconnectNotice(padId: string): string {
+  return `${JSON.stringify(padId)} lost \u00b7 sticks centred \u00b7 throttle closed \u00b7 keyboard available`;
+}
+
+/**
  * The pilot: five control positions, plus the brake pedal and the two toggles.
  *
  * The stick fields are the positions the core is handed, merged from the two
@@ -233,6 +253,23 @@ export class Pilot {
 
   /** The active device's last shaped controls, or nothing with no device. */
   private deviceControls: ControlInputs | undefined;
+
+  /**
+   * The `id` of the pad whose controls are merged right now, or nothing.
+   *
+   * It is remembered here rather than read back off the adapter after a poll,
+   * because the adapter answers "who is plugged in" and this answers "who was
+   * flying": a loss is the difference between the two, and a different device
+   * arriving is the old one's loss rather than a quiet hand-over.
+   */
+  private activePadId: string | undefined;
+
+  /**
+   * The last disconnect announcement, kept until the pilot's own reset handling
+   * clears it. It is a value and not a timer: nothing here knows when the HUD reads
+   * it, which is why a device that reattaches immediately cannot swallow it.
+   */
+  private notice: string | undefined;
 
   /** The airframe the device's channels are shaped against. */
   private aircraft: Aircraft;
@@ -296,6 +333,9 @@ export class Pilot {
     this.flapStops = flapStops(aircraft);
     this.flap = 0;
     this.flapKeyHeld = undefined;
+    // The previous aircraft's disconnect is not this flight's news, and `M` is one
+    // of the two ordinary handlings that clears the announcement.
+    this.notice = undefined;
     this.releaseGamepads();
   }
 
@@ -374,28 +414,62 @@ export class Pilot {
    * its own lever only while no throttle key is held. Every fixed step of this
    * frame then reads this same snapshot, so a frame's worth of flight cannot be
    * split across two device states.
+   *
+   * **One frame without the flying device is a loss**, and a loss is the failsafe:
+   * the pad that was being read is gone when the adapter reads no pad at all — an
+   * empty list, a hole, a `connected: false` snapshot, a read the browser refused,
+   * a replacement with no registered profile — or when it reads a **different** `id`.
+   * Both are the last device's disconnect; it is announced, its sticks are centred
+   * and its lever is closed. A replacement is adopted on the **next** poll, with a
+   * closed ratchet, so one frame never flies two devices and a pad can never
+   * inherit the lever the previous one died holding.
+   *
+   * The same `id` at another index is the same device and is continuous: a browser
+   * that renumbers its pads has not unplugged anything, so the ratchet keeps its
+   * position. Two identical physical pads that report one `id` cannot be told apart
+   * here — a documented limitation of matching on `id`, not a case this guesses at.
    */
   pollGamepads(pads: readonly (GamepadLike | null)[] | null | undefined): void {
     this.gamepads.poll(pads);
+    const padId = this.gamepads.padId;
+    if (this.activePadId !== undefined && padId !== this.activePadId) {
+      this.failsafe(this.activePadId);
+      return;
+    }
+    this.activePadId = padId;
     this.applyDevice(this.gamepads.controls(this.aircraft));
   }
 
   /**
    * Let go of the device: no pad is read any more and a console's ratchet is closed.
    *
-   * This is the seam a disconnect failsafe (T4), a reset and an aircraft change use.
-   * It drops the device's state and nothing else: the sticks it last set are not
-   * centred here, no throttle other than the device's is touched, and nothing is
-   * announced — that visible failsafe is T4's, not this task's.
+   * This is the seam a reset (`R`), an aircraft change (`M`) and the disconnect
+   * failsafe all use. Called on its own it drops the device's own state and nothing
+   * else: the sticks it last set are not centred, no throttle other than the
+   * device's is touched, and nothing is announced. The failsafe is `pollGamepads`' —
+   * it uses this seam and then centres, closes and announces by itself, because a
+   * reset is the pilot's decision and a disconnect is not.
    */
   releaseGamepads(): void {
     this.gamepads.reset();
+    // Nothing is flying, so the next pad to arrive is an adoption and not a loss.
+    this.activePadId = undefined;
     this.applyDevice(undefined);
   }
 
-  /** True while a registered device is being read: the condition T4 will announce. */
+  /** True while a registered device is being read. */
   get gamepadActive(): boolean {
     return this.gamepads.attached;
+  }
+
+  /**
+   * The text of the last disconnect announcement, or nothing once the pilot's
+   * ordinary reset handling has cleared it — `R`'s `centre()` or `M`'s
+   * `useAircraft()`. It survives a reattach on purpose: the HUD reads at 25 Hz, and
+   * an announcement that vanished between two ticks would never be seen.
+   */
+  get deviceNotice(): string | undefined {
+    return this.notice;
   }
 
   /** Apply a lever, flap, brake or switch action. The stick keys own their channels. */
@@ -475,6 +549,9 @@ export class Pilot {
     this.keyboardThrottle = 0;
     // The device's own lever and ratchet are part of the switch too.
     this.releaseGamepads();
+    // A reset is one of the two ordinary handlings that clear a disconnect
+    // announcement; the other is an aircraft change.
+    this.notice = undefined;
     this.brakes = 0;
     this.brakeTarget = 0;
     this.resetRequested = false;
@@ -486,6 +563,38 @@ export class Pilot {
     }
     this.throttleKeys.clear();
     this.stickKeys.length = 0;
+  }
+
+  /**
+   * The disconnect failsafe (S7 — "Centrar, cortar gas y avisar"): centre the three
+   * sticks, close the lever exactly, drop the lost device's controls and every key
+   * that was holding a channel, and say which device went.
+   *
+   * The keys are cleared because the pilot's hands are still on the keyboard: without
+   * this, a key that was down when the radio died would own its channel for as long
+   * as it was held, which is the opposite of a failsafe. Nothing re-registers it
+   * either — a repeat is the same press and no keydown follows a key that never went
+   * up — so the only way back is a fresh press, which flies normally.
+   *
+   * This is deliberately **not** `centre()`: a failsafe must not put the flaps up,
+   * release the brakes or switch the wind off of an aeroplane that is still flying.
+   * Only the channels a device can move are touched.
+   */
+  private failsafe(padId: string): void {
+    const notice = disconnectNotice(padId);
+    for (const axis of STICK_AXES) {
+      this.absolute[axis] = 0;
+      this[axis] = 0;
+    }
+    this.throttleKeys.clear();
+    this.stickKeys.length = 0;
+    // With no device the keyboard's own latch is the whole lever, so closing the
+    // lever exactly means closing that too: a notch left behind is a thrust.
+    this.keyboardThrottle = 0;
+    // Drops the device's controls and closes a console's ratchet, so the lever
+    // cannot be resurrected by the same pad coming back.
+    this.releaseGamepads();
+    this.notice = notice;
   }
 
   /** Read and clear the reset request, so one press resets once. */

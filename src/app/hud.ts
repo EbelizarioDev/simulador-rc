@@ -20,6 +20,13 @@
  * documents: a parked airframe in a crosswind has no flight path to measure, so
  * `atan2(w, u)` would report noise as if it were an angle.
  *
+ * **One row is the disconnect announcement (S7).** When the pilot loses the radio or
+ * the console it was flying, its failsafe centres the sticks and closes the lever;
+ * this row says which device went and that the keyboard is still there. It is the
+ * same `flag` styling the stalled-wing row wears and the same panel — no second
+ * element, no overlay, no clock — and its text is the pilot's, so an announcement
+ * that has not been cleared yet is still on screen when the device comes back.
+ *
  * **Two rows say which aircraft this is.** `Aircraft` names the model the owner
  * selected, so he can never be unsure which one he is looking at. `Mesh` names the
  * model whose *shapes* are being drawn — each airframe's own since T4, so the two rows
@@ -79,6 +86,21 @@ export function flapSettingName(aircraft: Aircraft, lever: number): string {
     }
   }
   return `lever ${lever.toFixed(2)}`;
+}
+
+/**
+ * The label the disconnect announcement wears. It names the pilot's input channel
+ * rather than an error: the flight is still flying, on the keyboard.
+ */
+export const INPUT_ROW_LABEL = 'INPUT';
+
+/**
+ * The disconnect announcement as one flagged row: the text is `Pilot`'s
+ * (`disconnectNotice`), and this function only says where it goes and how it is
+ * styled — the `flag` the overlay already draws in its warning class.
+ */
+export function inputNoticeRow(notice: string): HudRow {
+  return { label: INPUT_ROW_LABEL, value: notice, flag: true };
 }
 
 /** A fixed number of decimals, or `--` if the number is not finite. */
@@ -161,6 +183,7 @@ export function hudRows(
   readings: Readings,
   camera: CameraMode,
   aircraft: Aircraft = AIRCRAFT,
+  inputNotice?: string,
 ): readonly HudRow[] {
   const rows: HudRow[] = [];
   rows.push({
@@ -168,6 +191,12 @@ export function hudRows(
     value: `${aircraftLabel(aircraft)}   [M: next aircraft]`,
   });
   rows.push(meshRow(aircraft));
+  if (inputNotice !== undefined) {
+    // Above the instruments, because it explains them: the sticks it reports are
+    // centred and the lever it reports is closed. It stays until the pilot resets,
+    // which is why it is a value and not a message with a lifetime of its own.
+    rows.push(inputNoticeRow(inputNotice));
+  }
   if (readings.stalled && alphaMeaningful(readings)) {
     rows.push({
       label: 'STALL',
