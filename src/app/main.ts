@@ -122,7 +122,7 @@ import {
 } from './calibration';
 import { DEFAULT_SELECTOR_STATE, SelectorPanel } from './selector';
 import { AppFlight } from './flight';
-import { HudOverlay, hudRows } from './hud';
+import { HudOverlay, flightStatusRow, hudRows } from './hud';
 import { Menus } from './menus';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
@@ -132,6 +132,7 @@ import { FrameSampler, PERF_KEY, perfRows } from './perf';
 export const HUD_RATE_HZ = 25;
 
 const HUD_PERIOD_MS = 1000 / HUD_RATE_HZ;
+const RESTART_NOTICE_MS = 2000;
 
 /** The most real time one frame may hand the model, seconds. */
 const MAX_FRAME_SECONDS = 0.25;
@@ -234,7 +235,7 @@ export function startViewer(host: FrameHost): void {
       'No WebGL context.\n\n' +
         'The 3D viewer needs WebGL, which this browser or this machine did not give\n' +
         'it. The flight model itself does not: `npm run demo` flies the same aircraft\n' +
-        'with the same physics in a terminal.\n\n' +
+        'without impact damage in a terminal.\n\n' +
         String(error),
     );
     return;
@@ -288,12 +289,14 @@ export function startViewer(host: FrameHost): void {
   if (selectorElement === null) {
     throw new Error('index.html is missing #selector');
   }
+  let restartNoticeUntil = 0;
   const selector: SelectorPanel = new SelectorPanel(
     selectorElement,
     DEFAULT_SELECTOR_STATE,
     (state, aircraft) => {
       selected = aircraftById(state.aircraftId);
       flight.selectAircraft(aircraft);
+      restartNoticeUntil = 0;
       pilot.useAircraft(aircraft);
       pilot.centre();
       viewer.setAircraft(aircraft);
@@ -445,14 +448,17 @@ export function startViewer(host: FrameHost): void {
     pilot.pollGamepads(readGamepads(host.gamepads));
 
     clock.advance(elapsed, () => {
+      if (flight.crashed) return;
       pilot.tick(FIXED_STEP_SECONDS);
       flight.controls = pilot.controls();
       flight.brakes = pilot.brakes;
       flight.stepOnce();
+      if (flight.crashed) audio.reset();
     });
 
     if (pilot.takeReset()) {
       flight.reset();
+      restartNoticeUntil = now + RESTART_NOTICE_MS;
       pilot.centre();
       // `R` is not a transient: the flight is back on the strip at rest, so the
       // sound is at rest on this frame rather than spooling down over eighty ms.
@@ -474,6 +480,7 @@ export function startViewer(host: FrameHost): void {
       flight.state,
       Math.min(Math.max(elapsed, 0), MAX_FRAME_SECONDS),
       flight.controls,
+      flight.damage,
     );
 
     // The sound follows the same state: the lever the core was handed and the
@@ -484,16 +491,15 @@ export function startViewer(host: FrameHost): void {
     // *after* it, and read once into a named number. It changes no input of the
     // flight: it is a measurement of where the picture is seen from.
     const listenerDistance = viewer.cameras.listenerDistanceTo(flight.state);
-    audio.update(
-      flight.controls.throttle,
-      readings.airspeed,
-      listenerDistance,
-      elapsed,
-    );
+    if (!flight.crashed) {
+      audio.update(flight.controls.throttle, readings.airspeed, listenerDistance, elapsed);
+    }
 
     if (now - lastHud >= HUD_PERIOD_MS) {
       lastHud = now;
+      const status = flightStatusRow(flight.crashed, now < restartNoticeUntil);
       hud.update([
+        ...(status === undefined ? [] : [status]),
         // The pilot's disconnect announcement (S7) is a row like any other: the
         // failsafe has already centred the sticks and closed the lever by the time
         // this frame's readings were taken, and the notice stays until `R` or `M`

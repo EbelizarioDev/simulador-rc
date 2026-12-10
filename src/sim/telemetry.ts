@@ -23,16 +23,15 @@
  * public interface. A caller that observes once per physics step sees at most
  * one frame per observation.
  *
- * **Not modelled yet.** Damage (S5/M5) and ground contact (T6c) do not exist in
- * the core, so the frame carries an explicit sentinel instead of an invented
- * number: `damage` is `{ modelled: false }` and `contacts` is empty. The flight
- * states of a contact are T6c's to define, and the four damage zones are M5's;
- * until then a reader can tell "no damage" from "damage not measured", which a
- * zeroed number could not.
+ * Damage-aware callers supply the current zones and step impacts. Impacts between
+ * grid boundaries are carried to the next sample with their own timestamps.
+ * A terminal observation can add a final off-grid sample. Callers that omit
+ * these inputs still get `{ modelled: false }` and an empty contact list.
  */
 
 import { STILL_AIR, type Atmosphere } from '../core/atmosphere';
 import type { Aircraft } from '../core/aircraft';
+import { degradedAircraft, type DamageState as ZoneDamage, type ImpactEvent } from '../core/damage';
 import { aerodynamicForce, type ControlInputs } from '../core/forces';
 import {
   add,
@@ -87,29 +86,19 @@ export interface ChannelOutputs {
   readonly throttle: number;
 }
 
-/**
- * The damage state. Damage is not modelled in v1 (`S5`, `M5`), and the frame
- * says so instead of writing a zero: `{ modelled: false }` means "not measured",
- * which a reader can tell apart from "measured, no damage". M5 adds the modelled
- * variant with the four zones.
- */
+/** A caller did not supply damage observations. */
 export interface DamageNotModelled {
   readonly modelled: false;
 }
 
-/** The damage state a frame carries. M5 widens this union. */
-export type DamageState = DamageNotModelled;
+/** Whether damage is measured, with an immutable snapshot of the four zones if so. */
+export type DamageState = DamageNotModelled | { readonly modelled: true; readonly zones: ZoneDamage };
 
 /** The one damage state v1 can report. Shared and frozen: it carries no data. */
-export const DAMAGE_NOT_MODELLED: DamageState = Object.freeze({ modelled: false });
+export const DAMAGE_NOT_MODELLED: DamageNotModelled = Object.freeze({ modelled: false });
 
-/**
- * A ground-contact event. The ground model is T6c, so v1 records an empty list
- * and never a fabricated touchdown; T6c settles the fields at the same time it
- * produces them. For now an event can only say when it happened, which is the
- * one quantity every contact has.
- */
-export interface ContactEvent {
+/** A timed contact; recorded structural impacts include zone, energy and point. */
+export interface ContactEvent extends Partial<ImpactEvent> {
   /** Simulated time of the contact, seconds. */
   readonly time: number;
 }
@@ -158,9 +147,9 @@ export interface TelemetryFrame {
    * +1 in level flight, negative in a pushover.
    */
   readonly loadFactor: number;
-  /** Damage state. Not modelled in v1: see `DAMAGE_NOT_MODELLED`. */
+  /** Damage measured at the sampled state, if provided by the caller. */
   readonly damage: DamageState;
-  /** Ground-contact events in this frame. Empty until T6c. */
+  /** Impacts observed since the previous sample, in observation order. */
   readonly contacts: readonly ContactEvent[];
 }
 
@@ -171,14 +160,23 @@ export interface TelemetrySource {
   readonly atmosphere?: Atmosphere;
 }
 
+/** Optional information from a damage-aware observer. */
+export interface TelemetryObservation {
+  readonly damage?: ZoneDamage;
+  /** Only the impacts from the step that produced the observed state. */
+  readonly impacts?: readonly ImpactEvent[];
+  /** Preserve the last state and any pending contacts even before the next grid boundary. */
+  readonly terminal?: boolean;
+}
+
 /**
  * The always-on 5 s recorder. Call `observe` once per physics step, after the
  * step; the recorder drops the oldest frame when the ring is full and never
  * fabricates a frame for a boundary the caller skipped past.
  */
 export interface TelemetryRecorder {
-  /** Sample `state` if it reaches the next 10 ms boundary. */
-  observe(state: FlightState, controls: ControlInputs): void;
+  /** Sample `state` at the next 10 ms boundary or on terminal observation. */
+  observe(state: FlightState, controls: ControlInputs, observation?: TelemetryObservation): void;
   /** The retained frames, oldest first. A copy: mutating it cannot corrupt the ring. */
   frames(): readonly TelemetryFrame[];
   /** The newest frame, or `undefined` before the first sample. */
@@ -220,6 +218,8 @@ function sampleFrame(
   state: FlightState,
   controls: ControlInputs,
   boundary: number,
+  damage: DamageState,
+  contacts: readonly ContactEvent[],
 ): TelemetryFrame {
   // Airspeed is relative to the air mass at the state's own instant; the air is
   // a function of simulated time, so a replay meets the same gust here.
@@ -246,8 +246,8 @@ function sampleFrame(
     channels,
     thrust: state.thrust,
     loadFactor: -nonGravityBody.z / (aircraft.mass.allUpMass * G),
-    damage: DAMAGE_NOT_MODELLED,
-    contacts: NO_CONTACTS,
+    damage,
+    contacts,
   };
 }
 
@@ -275,6 +275,7 @@ export function createTelemetryRecorder(source: TelemetrySource): TelemetryRecor
   let oldest = 0;
   /** The next 10 ms boundary to serve, or -1 before the first observation. */
   let nextBoundary = -1;
+  let pendingContacts: ContactEvent[] = [];
 
   const push = (frame: TelemetryFrame): void => {
     if (retained < TELEMETRY_CAPACITY) {
@@ -288,7 +289,10 @@ export function createTelemetryRecorder(source: TelemetrySource): TelemetryRecor
   };
 
   return {
-    observe(state, controls) {
+    observe(state, controls, observation) {
+      if (observation?.impacts !== undefined) {
+        for (const impact of observation.impacts) pendingContacts.push({ ...impact, time: state.time });
+      }
       if (nextBoundary < 0) {
         nextBoundary = boundaryIndexFor(state.time);
       }
@@ -302,11 +306,16 @@ export function createTelemetryRecorder(source: TelemetrySource): TelemetryRecor
         boundary = nextBoundary / TELEMETRY_RATE_HZ;
       }
 
-      if (state.time + TIME_TOLERANCE_SECONDS < boundary) {
-        return;
-      }
-      push(sampleFrame(aircraft, atmosphere, state, controls, boundary));
-      nextBoundary += 1;
+      const reachedBoundary = state.time + TIME_TOLERANCE_SECONDS >= boundary;
+      if (!reachedBoundary && !observation?.terminal) return;
+
+      const zones = observation?.damage;
+      const damage: DamageState = zones === undefined ? DAMAGE_NOT_MODELLED : { modelled: true, zones };
+      const effective = zones === undefined ? aircraft : degradedAircraft(aircraft, zones);
+      const contacts = pendingContacts.length === 0 ? NO_CONTACTS : pendingContacts;
+      push(sampleFrame(effective, atmosphere, state, controls, reachedBoundary ? boundary : state.time, damage, contacts));
+      if (pendingContacts.length > 0) pendingContacts = [];
+      if (reachedBoundary) nextBoundary += 1;
     },
 
     frames() {

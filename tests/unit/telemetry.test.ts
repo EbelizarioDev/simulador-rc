@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import { createDamageState, recordImpact, type ImpactEvent } from '../../src/core/damage';
 import { STILL_AIR, constantWind, type Atmosphere } from '../../src/core/atmosphere';
 import { validateAircraft, type Aircraft } from '../../src/core/aircraft';
 import {
@@ -281,6 +282,40 @@ describe('the telemetry frame', () => {
 
     expect(frame.damage).toEqual({ modelled: false });
     expect(frame.contacts).toEqual([]);
+  });
+});
+
+it('queues off-grid impacts and reports each once with its original simulated time', () => {
+  const recorder = createTelemetryRecorder({ aircraft: load() });
+  const intact = createDamageState();
+  const damage = recordImpact(intact, 'wing', 0.25);
+  const impact: ImpactEvent = { zone: 'wing', energyJ: 0.25, point: vec3(1, 2, 0) };
+  recorder.observe(initialState(), NEUTRAL_CONTROLS, { damage: intact });
+  recorder.observe(initialState({ time: 0.004 }), NEUTRAL_CONTROLS, { damage, impacts: [impact] });
+  recorder.observe(initialState({ time: 0.008 }), NEUTRAL_CONTROLS, { damage });
+  expect(recorder.size()).toBe(1);
+  recorder.observe(initialState({ time: 0.012 }), NEUTRAL_CONTROLS, { damage });
+  expect(recorder.latest()).toMatchObject({
+    time: 0.01,
+    damage: { modelled: true, zones: damage },
+    contacts: [{ ...impact, time: 0.004 }],
+  });
+  recorder.observe(initialState({ time: 0.02 }), NEUTRAL_CONTROLS, { damage });
+  expect(recorder.latest()?.contacts).toEqual([]);
+});
+
+it('records a terminal state even when the flight ends before the next boundary', () => {
+  const recorder = createTelemetryRecorder({ aircraft: load() });
+  const intact = createDamageState();
+  const damage = recordImpact(intact, 'propeller', 1);
+  const impact: ImpactEvent = { zone: 'propeller', energyJ: 1, point: vec3(0, 0, 0) };
+  recorder.observe(initialState(), NEUTRAL_CONTROLS, { damage: intact });
+  recorder.observe(initialState({ time: 0.004 }), NEUTRAL_CONTROLS, { damage, impacts: [impact], terminal: true });
+  expect(recorder.size()).toBe(2);
+  expect(recorder.latest()).toMatchObject({
+    time: 0.004,
+    damage: { modelled: true, zones: damage },
+    contacts: [{ ...impact, time: 0.004 }],
   });
 });
 

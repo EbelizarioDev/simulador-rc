@@ -179,6 +179,13 @@ function meshRow(aircraft: Aircraft): HudRow {
   return { label: 'Mesh', value: `${profile.label} shapes` };
 }
 
+/** One contextual line; a healthy flight adds no permanent HUD clutter. */
+export function flightStatusRow(crashed: boolean, restarted: boolean): HudRow | undefined {
+  if (crashed) return { label: 'Flight', value: 'Crashed — press R to restart' };
+  if (restarted) return { label: 'Flight', value: 'Restarted on the strip' };
+  return undefined;
+}
+
 /** Every instrument line, in the order the overlay shows them. */
 export function hudRows(
   readings: Readings,

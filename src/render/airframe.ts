@@ -59,12 +59,14 @@ import {
   LinearFilter,
   Matrix4,
   Mesh,
+  MeshBasicMaterial,
   MeshStandardMaterial,
   NoColorSpace,
   Quaternion,
   RepeatWrapping,
   RGBAFormat,
   SRGBColorSpace,
+  SphereGeometry,
   TextureLoader,
   UnsignedByteType,
   type BufferGeometry,
@@ -73,6 +75,7 @@ import {
 } from 'three';
 
 import { flapDeflectionRad, flownDeflectionRad, type Aircraft } from '../core/aircraft';
+import type { DamageState, DamageZone } from '../core/damage';
 import { steerAngle } from '../core/ground';
 import { vec3 } from '../core/frames';
 import type { ControlInputs } from '../core/forces';
@@ -187,6 +190,8 @@ export interface AirframeModel {
   readonly steer: Group;
   /** The rotating assembly: hub and blades, at the propeller's station. */
   readonly propeller: Group;
+  /** Show damage on the airframe without changing its pristine meshes. */
+  setDamage(damage?: DamageState): void;
   /**
    * Place the model from the core's state, deflect the surfaces and spin what
    * spins. `dt` is the real time since the last call and `controls` is the stick
@@ -1200,6 +1205,28 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
   let thirdWheelAngle = 0;
   let propellerAngle = 0;
 
+  let markers: Record<DamageZone, Mesh<SphereGeometry, MeshBasicMaterial>> | undefined;
+  const markerZones = ['wing', 'gear', 'propeller', 'motorMount'] as const;
+
+  function buildMarkers() {
+    const geometry = new SphereGeometry(dimensions.wing.span * 0.021, 8, 6);
+    const mark = (zone: DamageZone, x: number, y: number, z: number) => {
+      const marker = new Mesh(geometry, new MeshBasicMaterial({ toneMapped: false }));
+      marker.name = `damage-${zone}`;
+      marker.position.set(x, y, z);
+      group.add(marker);
+      return marker;
+    };
+    const wing = dimensions.wing;
+    const propX = dimensions.propeller.stationX;
+    return {
+      wing: mark('wing', wing.leadingEdgeX - wing.rootChord * 0.5, wing.midPlaneY + wing.thickness / 2, 0),
+      gear: mark('gear', dimensions.gear.mainStationX, dimensions.gear.axleY, dimensions.gear.halfTrack),
+      propeller: mark('propeller', propX, aircraft.prop.diameter * 0.32, 0),
+      motorMount: mark('motorMount', propX, 0, 0),
+    };
+  }
+
   return {
     group,
     dimensions,
@@ -1213,6 +1240,18 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
     ...(flaps === undefined ? {} : { flaps }),
     steer,
     propeller,
+    setDamage(damage) {
+      if (markers === undefined) {
+        if (damage === undefined || !markerZones.some((zone) => damage[zone] > 0)) return;
+        markers = buildMarkers();
+      }
+      for (const zone of markerZones) {
+        const severity = damage?.[zone] ?? 0;
+        const marker = markers[zone];
+        marker.visible = severity > 0;
+        marker.material.color.setHex(severity >= 1 ? 0xff3030 : 0xffa020);
+      }
+    },
     update(state: FlightState, dt: number, controls: ControlInputs): void {
       // per-frame start
       group.position.set(state.position.x, -state.position.z, state.position.y);
