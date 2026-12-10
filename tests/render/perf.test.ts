@@ -173,7 +173,7 @@ describe('the viewer and the physics are untouched by the measurement', () => {
       'canvas, flight.aircraft, () => flight.atmosphere',
     );
     expect(MAIN).toMatch(
-      /viewer\.render\(\s*flight\.state,\s*Math\.min\(Math\.max\(elapsed, 0\), MAX_FRAME_SECONDS\),\s*flight\.controls,?\s*\)/,
+      /viewer\.render\(\s*flight\.state,\s*Math\.min\(Math\.max\(elapsed, 0\), MAX_FRAME_SECONDS\),\s*flight\.controls,\s*flight\.damage,?\s*\)/,
     );
     // No new door into the renderer: the buffer size comes from the canvas the page owns.
     expect(MAIN).not.toMatch(/viewer\.renderer|viewer\.canvas|viewer\.gl\b/);
