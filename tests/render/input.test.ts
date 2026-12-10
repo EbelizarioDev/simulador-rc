@@ -15,7 +15,12 @@
  * the airframe rather than against a number this file already knows.
  */
 
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+
+import { adoptedPilot } from '../../src/app/calibration';
+import type { GamepadLike, GamepadRegistration } from '../../src/io/gamepad';
+import type { RadioAxes, ReportProfile } from '../../src/io/reports';
 
 import { AIRCRAFT } from '../../src/app/flight';
 import { defaultAircraft, nextAircraft } from '../../src/data/aircraft/registry';
@@ -204,6 +209,70 @@ describe('the fixed step ramps the lever and the brake, and nothing on the stick
       1 - THROTTLE_NOTCH - THROTTLE_NOTCH * REPEAT_PER_SECOND * 0.25,
       12,
     );
+  });
+});
+
+describe('T moves the throttle lever directly to full', () => {
+  const { profile, frames } = JSON.parse(readFileSync(
+    new URL('../fixtures/hid/radio.json', import.meta.url), 'utf8',
+  )) as { profile: ReportProfile<RadioAxes>; frames: { axes: number[] }[] };
+  const registration: GamepadRegistration = { kind: 'radio', padId: 'radio', profile };
+  const radio = (frame: number): GamepadLike => ({
+    id: 'radio', index: 0, connected: true, axes: frames[frame]!.axes,
+  });
+
+  it('latches immediately without moving a stick; S can still reduce it, even if T repeats', () => {
+    const pilot = new Pilot();
+    pilot.press('KeyT');
+    expect(pilot.controls()).toEqual({ ...NEUTRAL_CONTROLS, throttle: 1 });
+    pilot.press('KeyS');
+    pilot.tick(0.25);
+    expect(pilot.throttle).toBeCloseTo(0.7, 12);
+    pilot.release('KeyS');
+    pilot.press('KeyT'); // same press, not a second command
+    expect(pilot.throttle).toBeCloseTo(0.7, 12);
+    pilot.release('KeyT');
+    expect(pilot.throttle).toBeCloseTo(0.7, 12);
+    pilot.press('KeyT');
+    pilot.release('KeyT');
+    expect(pilot.throttle).toBe(1);
+    pilot.centre();
+    expect(pilot.controls()).toEqual(NEUTRAL_CONTROLS);
+  });
+
+  it('owns only throttle while held and hands back to the live radio on release', () => {
+    const pilot = new Pilot(AIRCRAFT, [registration]);
+    const reference = new Pilot(AIRCRAFT, [registration]);
+    pilot.pollGamepads([radio(1)]);
+    pilot.press('KeyT');
+    pilot.pollGamepads([radio(2)]);
+    reference.pollGamepads([radio(2)]);
+    pilot.tick(FIXED_STEP_SECONDS);
+    expect(pilot.controls()).toEqual({ ...reference.controls(), throttle: 1 });
+    pilot.release('KeyT');
+    expect(pilot.controls()).toEqual(reference.controls());
+  });
+
+  it('drops the full-power latch and key ownership on device loss', () => {
+    const pilot = new Pilot(AIRCRAFT, [registration]);
+    pilot.pollGamepads([radio(1)]);
+    pilot.press('KeyT');
+    expect(pilot.throttle).toBe(1);
+    pilot.pollGamepads([]);
+    pilot.tick(FIXED_STEP_SECONDS);
+    expect(pilot.controls()).toEqual(NEUTRAL_CONTROLS);
+    expect(pilot.deviceNotice).toContain('throttle closed');
+    pilot.pollGamepads([radio(1)]);
+    expect(pilot.throttle).toBeCloseTo(0.3, 12);
+  });
+
+  it('carries the current lever through calibration, not the held shortcut', () => {
+    const pilot = new Pilot();
+    pilot.press('KeyT');
+    const replacement = adoptedPilot(pilot, AIRCRAFT, registration);
+    expect(replacement.throttle).toBe(1);
+    replacement.pollGamepads([radio(1)]);
+    expect(replacement.throttle).toBeCloseTo(0.3, 12);
   });
 });
 
