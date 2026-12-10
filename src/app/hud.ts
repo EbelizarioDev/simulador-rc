@@ -306,15 +306,72 @@ function cameraState(camera: CameraMode): string {
     : `${camera}   ${cycle}`;
 }
 
+/**
+ * Where a row is drawn. The page starts with the few rows a pilot reads every
+ * second (`always`) and a toolbar; the rest sit behind a button each.
+ *
+ * - `always`: airspeed, altitude, every flagged row (a stall, a lost device — they
+ *   must never be hidden by a closed menu) and the frame-time measurement, which
+ *   the owner just asked for with `P`.
+ * - `aircraft`: which aircraft, which shapes, which configuration and its derived
+ *   values — the rows the Aircraft menu explains.
+ * - `instruments`: everything else.
+ */
+export type RowGroup = 'always' | 'aircraft' | 'instruments';
+
+const ALWAYS_LABELS: readonly string[] = ['Airspeed', 'Altitude'];
+const AIRCRAFT_LABELS: readonly string[] = ['Aircraft', 'Mesh', 'Config', 'Derived'];
+const FRAME_ROW_PREFIX = 'Frame ';
+
+/** The group a row belongs to. */
+export function rowGroup(row: HudRow): RowGroup {
+  if (row.flag === true || ALWAYS_LABELS.includes(row.label) || row.label.startsWith(FRAME_ROW_PREFIX)) {
+    return 'always';
+  }
+  return AIRCRAFT_LABELS.includes(row.label) ? 'aircraft' : 'instruments';
+}
+
+/** The rows split by group, each in the order `hudRows` gave them. */
+export function groupRows(rows: readonly HudRow[]): Readonly<Record<RowGroup, readonly HudRow[]>> {
+  const groups: Record<RowGroup, HudRow[]> = { always: [], aircraft: [], instruments: [] };
+  for (const row of rows) {
+    groups[rowGroup(row)].push(row);
+  }
+  return groups;
+}
+
+/** The targets the groups are drawn into; a missing one falls back to the main panel. */
+export interface HudTargets {
+  readonly aircraft?: HTMLElement;
+  readonly instruments?: HTMLElement;
+}
+
 /** The DOM half: one text line per row, rebuilt only when the frame updates. */
 export class HudOverlay {
   private readonly element: HTMLElement;
 
-  constructor(element: HTMLElement) {
+  private readonly targets: HudTargets;
+
+  constructor(element: HTMLElement, targets: HudTargets = {}) {
     this.element = element;
+    this.targets = targets;
   }
 
   update(rows: readonly HudRow[]): void {
+    const groups = groupRows(rows);
+    const main: HudRow[] = [...groups.always];
+    for (const group of ['aircraft', 'instruments'] as const) {
+      const target = this.targets[group];
+      if (target === undefined) {
+        main.push(...groups[group]);
+      } else {
+        this.draw(target, groups[group]);
+      }
+    }
+    this.draw(this.element, main);
+  }
+
+  private draw(element: HTMLElement, rows: readonly HudRow[]): void {
     const fragment = document.createDocumentFragment();
     for (const row of rows) {
       const line = document.createElement('div');
@@ -332,6 +389,6 @@ export class HudOverlay {
     }
     // Rebuilding rather than patching: the STALL row appears and disappears, and
     // a dozen short nodes at 25 Hz is not a cost worth a stale-node bug.
-    this.element.replaceChildren(fragment);
+    element.replaceChildren(fragment);
   }
 }

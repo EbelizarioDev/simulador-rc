@@ -86,3 +86,8 @@ un selector en el que pudieramos combinar a nuestro gusto, de momento estarían 
 el Cub, pero para el Ranger tendríamos todas la variantes de cada cosa y pudiéramos escoger cada una
 a nuestro gusto.» S6 stays (picker + derived values); the picker is now a panel (`src/app/selector.ts`):
 model buttons, and for the Ranger one button group per axis. `N` is removed; `M` goes through the panel.
+
+**L8** — Owner correction on the prototype, verbatim: «El HUD está repleto de cosas, hay que reducir eso
+con botones para abrir cada menú.» Done: a toolbar (Instruments, Aircraft, Controls, Input) over a
+HUD that starts with airspeed and altitude; warnings and the frame test are never hidden
+(`src/app/menus.ts`, `groupRows` in `src/app/hud.ts`).

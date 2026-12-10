@@ -47,9 +47,7 @@
       }
 
       #hud {
-        top: 0.75rem;
-        left: 0.75rem;
-        min-width: 26rem;
+        min-width: 18rem;
       }
 
       #hud .label {
@@ -62,19 +60,64 @@
       }
 
 
-      /* Aircraft selector (M4): top right, under nothing but the calibration column. */
-      #selector {
+      /* The left column: toolbar, the always-on rows, then the open menus. */
+      #stack {
         position: fixed;
         z-index: 2;
         top: 0.75rem;
-        right: 0.75rem;
-        max-width: 24rem;
-        padding: 0.6rem 0.8rem;
-        border-radius: 0.4rem;
+        left: 0.75rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        align-items: flex-start;
+        max-height: calc(100vh - 1.5rem);
+        overflow: auto;
+      }
+      #stack .panel {
+        position: static;
+        pointer-events: auto;
+      }
+      #stack [hidden] {
+        display: none;
+      }
+      #toolbar {
+        display: flex;
+        gap: 0.3rem;
+      }
+      #toolbar button {
+        font: inherit;
+        font-size: 0.75rem;
+        padding: 0.25rem 0.6rem;
+        border: 1px solid #4a6676;
+        border-radius: 0.3rem;
         background: var(--hud-bg);
         color: var(--hud-fg);
+        cursor: pointer;
+      }
+      #toolbar button:hover {
+        background: rgba(255, 255, 255, 0.15);
+      }
+      #toolbar button[aria-pressed="true"] {
+        background: #2f6f8f;
+        border-color: #7fc4e4;
+        font-weight: 700;
+      }
+      #menu-aircraft {
+        white-space: normal;
         font-size: 0.78rem;
-        line-height: 1.4;
+      }
+      #hud-aircraft {
+        white-space: pre;
+        margin-bottom: 0.5rem;
+      }
+      #hud-aircraft .label,
+      #hud-instruments .label {
+        color: var(--hud-dim);
+      }
+      #hud-aircraft .flag,
+      #hud-instruments .flag {
+        color: var(--hud-flag);
+        font-weight: 700;
       }
       #selector .selector__title { font-weight: 700; margin-bottom: 0.3rem; }
       #selector .selector__row { display: flex; align-items: center; gap: 0.5rem; margin: 0.2rem 0; }
@@ -93,6 +136,10 @@
       }
       #selector button:hover { background: rgba(255, 255, 255, 0.1); }
       #selector button[aria-pressed="true"] { background: #2f6f8f; border-color: #7fc4e4; font-weight: 700; }
+
+      #legend[hidden] {
+        display: none;
+      }
 
       #legend {
         bottom: 0.75rem;
@@ -489,13 +536,25 @@
   </head>
   <body>
     <canvas id="view"></canvas>
-    <div id="hud" class="panel"></div>
-    <div id="selector"></div>
+    <div id="stack">
+      <div id="toolbar" role="toolbar" aria-label="Menus">
+        <button type="button" data-menu="instruments" aria-pressed="false">Instruments</button>
+        <button type="button" data-menu="aircraft" aria-pressed="false">Aircraft</button>
+        <button type="button" data-menu="controls" aria-pressed="false">Controls</button>
+        <button type="button" data-menu="input" aria-pressed="false">Input (I)</button>
+      </div>
+      <div id="hud" class="panel"></div>
+      <div id="menu-instruments" class="panel" hidden><div id="hud-instruments"></div></div>
+      <div id="menu-aircraft" class="panel" hidden>
+        <div id="hud-aircraft"></div>
+        <div id="selector"></div>
+      </div>
+    </div>
     <!--
       `white-space: pre`: every source line below is a line on screen, so keep each
       one whole. The sticks spring back on their own; the throttle is a lever.
     -->
-    <div id="legend" class="panel">
+    <div id="legend" class="panel" hidden>
       <b>W/S</b> throttle &nbsp; <b>&uarr;</b> nose down / <b>&darr;</b> nose up &nbsp; <b>&larr;/&rarr;</b> aileron
       <b>A/D</b> rudder / nose wheel &nbsp; <b>F</b> flaps &nbsp; <b>B</b> brakes on/off (ramps) &nbsp; <b>G</b> wind on/off
       <b>R</b> reset &nbsp; <b>M</b> aircraft
@@ -504,7 +563,7 @@
       panel: <b>I</b> or <b>Esc</b> closes it &mdash; <b>Esc</b> puts the previous device back
       <b>P</b> measures 8 s of frame time: 2 s warmup, then 6 s collected &mdash; resize, <b>M</b> or <b>R</b> cancels a run
       flaps: a ratchet, one setting per press &mdash; only on the aircraft that have them
-      selector: the panel at the top right picks the model and, for the Ranger, each axis (structure, power, gear)
+      menus: the buttons at the top left open the instruments, the aircraft selector (model and, for the Ranger, each axis), this legend and the input calibration
       aircraft: <b>M</b> steps to the next model; the flight goes back to the strip at rest
       sound: synthesized in code, starts with your first key press or click &mdash; motor, propeller, wind (silence in the glide)
       wind: heard from where the camera listens &mdash; full in chase and cockpit, quieter from the side observer

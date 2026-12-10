@@ -123,6 +123,7 @@ import {
 import { DEFAULT_SELECTOR_STATE, SelectorPanel } from './selector';
 import { AppFlight } from './flight';
 import { HudOverlay, hudRows } from './hud';
+import { Menus } from './menus';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
 import { FrameSampler, PERF_KEY, perfRows } from './perf';
@@ -200,7 +201,17 @@ export function startViewer(host: FrameHost): void {
   // is a value in this closure, replaced by the next one and forgotten with the page.
   let registration: GamepadRegistration | undefined;
   let pilot = new Pilot(selected.aircraft, GAMEPAD_PROFILES);
-  const hud = new HudOverlay(hudElement);
+  const menuElement = (id: string): HTMLElement => {
+    const found = document.querySelector<HTMLElement>(id);
+    if (found === null) {
+      throw new Error(`index.html is missing ${id}`);
+    }
+    return found;
+  };
+  const hud = new HudOverlay(hudElement, {
+    instruments: menuElement('#hud-instruments'),
+    aircraft: menuElement('#hud-aircraft'),
+  });
   const perf = new FrameSampler();
 
   // The calibration guide, and the one seam it owns into the flight: `adopt` puts a
@@ -230,6 +241,23 @@ export function startViewer(host: FrameHost): void {
   }
 
   const panel = new CalibrationOverlay(calibrationElement, calibration);
+
+  // The toolbar: the instruments, the aircraft selector and the key legend each sit
+  // behind a button. The input menu is the calibration panel, which `I` and `Esc`
+  // also open and close, so its button follows `calibration.isOpen` on every tick.
+  const menus = new Menus(
+    menuElement('#toolbar'),
+    {
+      instruments: menuElement('#menu-instruments'),
+      aircraft: menuElement('#menu-aircraft'),
+      controls: menuElement('#legend'),
+    },
+    (name) => {
+      if (name === 'input') {
+        panel.toggle(readGamepads(host.gamepads));
+      }
+    },
+  );
 
   const resize = (): void => {
     viewer.resize(window.innerWidth, window.innerHeight);
@@ -481,6 +509,7 @@ export function startViewer(host: FrameHost): void {
       // host is not asked for pads when there is no panel to show them. It reads the
       // same callback the flight polls, and it can only ever change its own rows — the
       // HUD, the physics and the failsafe above are untouched by it.
+      menus.set('input', calibration.isOpen);
       if (calibration.isOpen) {
         calibration.observe(readGamepads(host.gamepads));
         panel.render();

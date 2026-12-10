@@ -26,7 +26,14 @@ import { rotateBodyToWorld, vec3 } from '../../src/core/frames';
 import { contactOffsets, restHeight, restingPitchRad } from '../../src/core/ground';
 import { FIXED_STEP_SECONDS, initialState } from '../../src/core/simulation';
 import { AIRCRAFT, AppFlight, stripState, windyAir } from '../../src/app/flight';
-import { INPUT_ROW_LABEL, hudRows, inputNoticeRow, type HudRow } from '../../src/app/hud';
+import {
+  INPUT_ROW_LABEL,
+  groupRows,
+  hudRows,
+  inputNoticeRow,
+  rowGroup,
+  type HudRow,
+} from '../../src/app/hud';
 import { Pilot, disconnectNotice } from '../../src/app/input';
 import { ceilingAlpha, readingsFrom, type Readings } from '../../src/app/readings';
 import type { GamepadLike, GamepadRegistration } from '../../src/io/gamepad';
@@ -546,5 +553,42 @@ describe('a lost device is announced in the HUD', () => {
         (candidate) => candidate.label === INPUT_ROW_LABEL,
       ),
     ).toBe(false);
+  });
+});
+
+/**
+ * Menus: the page starts with the few rows read every second, and the rest sit
+ * behind a toolbar button each. Warnings are never behind a closed menu.
+ */
+describe('the HUD rows are grouped behind menus', () => {
+  const rows = (): readonly HudRow[] => hudRows(parked(), 'chase', AIRCRAFT, 'Pad lost');
+
+  it('keeps airspeed, altitude, warnings and the frame test always visible', () => {
+    const always = groupRows(rows()).always.map((row) => row.label);
+    expect(always).toEqual(expect.arrayContaining(['Airspeed', 'Altitude', INPUT_ROW_LABEL]));
+    expect(rowGroup({ label: 'STALL', value: 'x', flag: true })).toBe('always');
+    expect(rowGroup({ label: 'Frame time', value: 'x' })).toBe('always');
+  });
+
+  it('puts the aircraft rows behind the aircraft menu and the instruments behind theirs', () => {
+    const groups = groupRows(rows());
+    expect(groups.aircraft.map((row) => row.label)).toEqual(
+      expect.arrayContaining(['Aircraft', 'Mesh', 'Config', 'Derived']),
+    );
+    expect(groups.instruments.map((row) => row.label)).toEqual(
+      expect.arrayContaining(['Attitude', 'Heading', 'Throttle', 'Sticks', 'Gear', 'Camera']),
+    );
+  });
+
+  it('loses no row and duplicates none', () => {
+    const all = rows();
+    const groups = groupRows(all);
+    expect(groups.always.length + groups.aircraft.length + groups.instruments.length).toBe(
+      all.length,
+    );
+  });
+
+  it('starts with at most a handful of rows on screen', () => {
+    expect(groupRows(hudRows(parked(), 'chase', AIRCRAFT)).always.length).toBeLessThanOrEqual(3);
   });
 });

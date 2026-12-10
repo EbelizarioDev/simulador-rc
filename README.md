@@ -40,6 +40,11 @@ Two ways to fly the same aircraft, and the same 250 Hz core step behind both.
 
 ### The 3D viewer (M2, slice 1)
 
+The page opens clean: airspeed and altitude, plus a toolbar. **Instruments** opens the rest of the
+readings, **Aircraft** the model and configuration selector, **Controls** the key legend, and **Input**
+the calibration panel (the same one `I` opens). Warnings (a stall, a lost device) and the frame test
+stay on screen whatever is closed.
+
 ```
 npm run dev        # then open http://localhost:5173
 ```
@@ -154,7 +159,7 @@ contribute deltas to the base trainer (`src/data/config/{structure,power,gear}.j
 | Gear | tricycle (default) / conventional | conventional is a taildragger: other contact points, ground handling and rest attitude |
 
 The default, **foam / electric / tricycle**, is a named constant and is the base trainer bit for bit,
-because lessons are graded in it. The **selector panel** (top right of the page) picks the model — Ranger or Cub — and, for the
+because lessons are graded in it. The **Aircraft menu** (toolbar button, top left) picks the model — Ranger or Cub — and, for the
 Ranger, one item per axis, so any of the eight combinations is a few clicks. Each change puts the
 aircraft back on the strip at rest, and the Cub shows no axes because it has no variants. The HUD rows `Config` and `Derived` show the selection and the values
 computed from its geometry at load (wing loading, stall speed): only the structure axis changes them,
