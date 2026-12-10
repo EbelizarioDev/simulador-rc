@@ -43,10 +43,37 @@
  * is down, and on release the channel falls back to the absolute position instead
  * of to zero. Do not make the keyboard's discrete path write a channel that no key
  * of its own is holding: the sticks must be able to dictate where each surface is.
+ *
+ * **The browser's pads are read through `src/io/gamepad.ts` and arbitrated here.**
+ * That module owns the snapshot → channels → `ControlInputs` path (a radio's
+ * physical throttle, a console's virtual ratchet, supplied profiles only); this
+ * class owns the one question it cannot answer alone — who is holding what — and
+ * the declared, reversible rule is:
+ *
+ * - **A stick key owns its channel only while it is held.** Otherwise the device's
+ *   own (shaped) stick is that channel's position. With no device the keyboard is
+ *   the whole story, exactly as before.
+ * - **`W`/`S` own the throttle only while one is held.** Otherwise the active
+ *   device's lever is the throttle; with no device the keyboard's own latch is.
+ *   The device's state keeps running underneath — a console's ratchet keeps
+ *   integrating the stick it is being given — so releasing the key hands the lever
+ *   back to where the device has moved it to, not to where it was.
+ * - **A throttle key starts from where the lever already is**, so taking over from a
+ *   device is a notch on top of the device's position rather than a jump to zero.
+ *
+ * The device's four channels never replace the pilot's `ControlInputs`: the flap
+ * lever belongs to the airframe (the PA-18's setting must survive a pad being
+ * dragged around), so only the four channels the device owns are merged, one at a
+ * time.
  */
 
 import { FLAP_SETTINGS, flapSettingPosition, hasFlaps, type Aircraft } from '../core/aircraft';
 import type { ControlInputs } from '../core/forces';
+import {
+  GamepadAdapter,
+  type GamepadLike,
+  type GamepadRegistration,
+} from '../io/gamepad';
 import { AIRCRAFT } from './flight';
 
 /** How far one press moves the throttle lever. */
@@ -196,6 +223,23 @@ export class Pilot {
 
   private brakeTarget = 0;
 
+  /**
+   * The keyboard's own lever: a latch, exactly as it always was. It is the applied
+   * throttle while a throttle key is held, and the whole of the throttle when no
+   * device is attached; the device's own lever is tracked beside it, never added to
+   * it.
+   */
+  private keyboardThrottle = 0;
+
+  /** The active device's last shaped controls, or nothing with no device. */
+  private deviceControls: ControlInputs | undefined;
+
+  /** The airframe the device's channels are shaped against. */
+  private aircraft: Aircraft;
+
+  /** The registered devices, and the one being read. */
+  private readonly gamepads: GamepadAdapter;
+
   /** The stops the flap lever ratchets through, read off the airframe it flies. */
   private flapStops: readonly number[];
 
@@ -219,12 +263,20 @@ export class Pilot {
   };
 
   /**
-   * The airframe whose flaps this lever moves. The default is the viewer's own
-   * airframe, so a caller that builds a `Pilot` without naming one gets exactly
-   * the keys the terminal demo has on the Ranger.
+   * The airframe whose flaps this lever moves, and whose flown throws the device's
+   * sticks are shaped against. The default is the viewer's own airframe, so a caller
+   * that builds a `Pilot` without naming one gets exactly the keys the terminal demo
+   * has on the Ranger.
+   *
+   * `gamepads` is the devices this pilot can read: a registration names a browser
+   * pad `id` and the recorded/calibrated profile for it, and is validated here, at
+   * construction, by the recorded-report layer. No registration at all is the
+   * keyboard-only pilot this class has always been.
    */
-  constructor(aircraft: Aircraft = AIRCRAFT) {
+  constructor(aircraft: Aircraft = AIRCRAFT, gamepads: readonly GamepadRegistration[] = []) {
+    this.aircraft = aircraft;
     this.flapStops = flapStops(aircraft);
+    this.gamepads = new GamepadAdapter(gamepads);
   }
 
   /**
@@ -235,12 +287,16 @@ export class Pilot {
    * changed the aircraft without changing them would leave `F` stepping settings no
    * file declares — or refusing to step the flaps of the one aircraft that has
    * them. The lever itself goes back to clean with the rest of the switch: the
-   * position it was in was a position of the previous aircraft.
+   * position it was in was a position of the previous aircraft. The device's own
+   * state goes with it: a ratchet wound up in the previous flight is not a throttle
+   * for the next one.
    */
   useAircraft(aircraft: Aircraft): void {
+    this.aircraft = aircraft;
     this.flapStops = flapStops(aircraft);
     this.flap = 0;
     this.flapKeyHeld = undefined;
+    this.releaseGamepads();
   }
 
   /** A key went down: a stick to full travel, the throttle lever one notch on. */
@@ -257,8 +313,13 @@ export class Pilot {
         this.settleStick(action.axis);
         return;
       case 'throttle':
-        this.apply(action);
+        // The keyboard takes the lever from wherever it already is: a notch on top of
+        // the position it had, not a jump back to the keyboard's own last value.
+        if (this.throttleKeys.size === 0) {
+          this.keyboardThrottle = this.throttle;
+        }
         this.throttleKeys.add(code);
+        this.apply(action);
         return;
       case 'flap':
         // One press, one stop. A key that is still down is the same press, so a
@@ -277,6 +338,9 @@ export class Pilot {
   /** A key came up: a stick springs back to centre, the lever stays put. */
   release(code: string): void {
     this.throttleKeys.delete(code);
+    // The key is up, so the lever is whoever's it is now: the device's, or the
+    // keyboard's own latch when there is no device (which is where it already was).
+    this.settleThrottle();
     if (this.flapKeyHeld === code) {
       this.flapKeyHeld = undefined;
     }
@@ -303,11 +367,43 @@ export class Pilot {
     this.settleStick(axis);
   }
 
+  /**
+   * Adopt one frame's device snapshots, read once per animation frame.
+   *
+   * The device moves a channel only where no key of this pilot is holding it, and
+   * its own lever only while no throttle key is held. Every fixed step of this
+   * frame then reads this same snapshot, so a frame's worth of flight cannot be
+   * split across two device states.
+   */
+  pollGamepads(pads: readonly (GamepadLike | null)[] | null | undefined): void {
+    this.gamepads.poll(pads);
+    this.applyDevice(this.gamepads.controls(this.aircraft));
+  }
+
+  /**
+   * Let go of the device: no pad is read any more and a console's ratchet is closed.
+   *
+   * This is the seam a disconnect failsafe (T4), a reset and an aircraft change use.
+   * It drops the device's state and nothing else: the sticks it last set are not
+   * centred here, no throttle other than the device's is touched, and nothing is
+   * announced — that visible failsafe is T4's, not this task's.
+   */
+  releaseGamepads(): void {
+    this.gamepads.reset();
+    this.applyDevice(undefined);
+  }
+
+  /** True while a registered device is being read: the condition T4 will announce. */
+  get gamepadActive(): boolean {
+    return this.gamepads.attached;
+  }
+
   /** Apply a lever, flap, brake or switch action. The stick keys own their channels. */
   apply(action: Exclude<KeyAction, { kind: 'stick' }>): void {
     switch (action.kind) {
       case 'throttle':
-        this.throttle = lever(this.throttle + action.delta);
+        this.keyboardThrottle = lever(this.keyboardThrottle + action.delta);
+        this.settleThrottle();
         return;
       case 'flap':
         this.flap = nextFlapStop(this.flapStops, this.flap);
@@ -338,6 +434,17 @@ export class Pilot {
       }
     }
 
+    // The device advances by exactly the fixed step the physics is given — never by
+    // the animation frame's duration and never by the pad's own timestamp — so the
+    // console's ratchet reaches the same place however a frame's steps were grouped.
+    // The sticks are unchanged by a step (same snapshot, same shaping); the lever is
+    // what moves.
+    const device = this.gamepads.step(this.aircraft, dt);
+    if (device !== undefined) {
+      this.deviceControls = device;
+      this.settleThrottle();
+    }
+
     const travel = BRAKE_RAMP_PER_SECOND * dt;
     if (this.brakes < this.brakeTarget) {
       this.brakes = Math.min(this.brakeTarget, this.brakes + travel);
@@ -362,9 +469,12 @@ export class Pilot {
     };
   }
 
-  /** Sticks centred, throttle closed, flaps up, brake released, every key let go. */
+  /** Sticks centred, throttle closed, flaps up, brake released, every key and pad let go. */
   centre(): void {
     this.throttle = 0;
+    this.keyboardThrottle = 0;
+    // The device's own lever and ratchet are part of the switch too.
+    this.releaseGamepads();
     this.brakes = 0;
     this.brakeTarget = 0;
     this.resetRequested = false;
@@ -394,6 +504,33 @@ export class Pilot {
       }
     }
     return undefined;
+  }
+
+  /**
+   * Merge a device's shaped controls into this pilot: its sticks become the fallback
+   * position of their channels and its lever is applied wherever the keyboard is not
+   * holding one. `undefined` is "no device" — the keyboard alone, exactly as before.
+   */
+  private applyDevice(controls: ControlInputs | undefined): void {
+    this.deviceControls = controls;
+    if (controls !== undefined) {
+      for (const axis of STICK_AXES) {
+        this.setStick(axis, controls[axis]);
+      }
+    }
+    this.settleThrottle();
+  }
+
+  /**
+   * Re-derive the applied lever. A held throttle key owns it; otherwise the active
+   * device's own lever does; with no device the keyboard's latch is the whole of it.
+   */
+  private settleThrottle(): void {
+    const device = this.deviceControls;
+    this.throttle =
+      this.throttleKeys.size > 0 || device === undefined
+        ? this.keyboardThrottle
+        : lever(device.throttle);
   }
 
   /**

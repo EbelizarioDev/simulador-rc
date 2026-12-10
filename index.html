@@ -106,10 +106,17 @@
     </div>
     <pre id="error"></pre>
     <!--
-      The host page owns the two things src/ is forbidden to own: the clock and the
-      animation-frame queue. `tests/unit/simulation.test.ts` keeps the wall clock
-      out of every .ts file under src/, and that rule is what makes the flight core
-      reproducible headless. The viewer asks for time here.
+      The host page owns the three things src/ is forbidden to own: the clock, the
+      animation-frame queue and the browser's own gamepad list.
+      `tests/unit/simulation.test.ts` keeps the wall clock out of every .ts file
+      under src/, and that rule is what makes the flight core reproducible headless.
+      The viewer asks for time here.
+
+      `gamepads` is asked once per frame. A browser that has no Gamepad API, or one
+      that refuses the request (`SecurityError` in a cross-origin frame or under a
+      permissions policy), answers with nothing: that is a page with no device, and
+      the keyboard flies it. The viewer decides nothing about a pad's axes — it
+      reads only the profiles it was registered with.
     -->
     <script type="module">
       import { startViewer } from '/src/app/main.ts';
@@ -117,6 +124,15 @@
       startViewer({
         now: () => performance.now(),
         scheduleFrame: (callback) => requestAnimationFrame(() => callback()),
+        gamepads: () => {
+          try {
+            return typeof navigator.getGamepads === 'function'
+              ? navigator.getGamepads()
+              : null;
+          } catch {
+            return null;
+          }
+        },
       });
     </script>
   </body>

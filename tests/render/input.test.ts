@@ -18,6 +18,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { AIRCRAFT } from '../../src/app/flight';
+import { defaultAircraft, nextAircraft } from '../../src/data/aircraft/registry';
 import {
   BRAKE_RAMP_PER_SECOND,
   KEY_ACTIONS,
@@ -238,6 +239,63 @@ describe('an absolute stick position survives the keyboard', () => {
     pilot.setStick('rudder', 0.7);
     pilot.centre();
     expect(pilot.rudder).toBe(0);
+  });
+});
+
+describe('the keyboard lever keeps its latch now that a device can share it', () => {
+  it('still takes one notch from a caller’s own action, with no device attached', () => {
+    const pilot = new Pilot(AIRCRAFT);
+    pilot.apply({ kind: 'throttle', delta: THROTTLE_NOTCH });
+    expect(pilot.throttle).toBe(THROTTLE_NOTCH);
+    pilot.apply({ kind: 'throttle', delta: -2 * THROTTLE_NOTCH });
+    expect(pilot.throttle).toBe(0);
+  });
+
+  it('keeps the latch across a release of a key that is not held', () => {
+    const pilot = new Pilot(AIRCRAFT);
+    pilot.press('KeyW');
+    // A keyup for a key this pilot never saw is not a lever movement.
+    pilot.release('KeyS');
+    expect(pilot.throttle).toBe(THROTTLE_NOTCH);
+  });
+
+  it('starts the next notch from the lever’s own position, not from zero', () => {
+    const pilot = new Pilot(AIRCRAFT);
+    pilot.press('KeyW');
+    pilot.release('KeyW');
+    pilot.press('KeyW');
+    expect(pilot.throttle).toBeCloseTo(2 * THROTTLE_NOTCH, 12);
+  });
+
+  it('clears the keyboard’s latch on a reset, so the old lever cannot come back', () => {
+    const pilot = new Pilot(AIRCRAFT);
+    pilot.press('KeyW');
+    for (let step = 0; step < 20; step += 1) {
+      pilot.tick(1 / 20);
+    }
+    pilot.release('KeyW');
+    expect(pilot.throttle).toBeCloseTo(1, 12);
+    pilot.centre();
+    pilot.press('KeyS');
+    // Closed, held at the stop: nothing of the previous lever is left underneath.
+    expect(pilot.throttle).toBe(0);
+  });
+
+  it('re-reads the flap stops off the new airframe and keeps the keyboard’s lever', () => {
+    const pa18 = nextAircraft(defaultAircraft()).aircraft;
+    const pilot = new Pilot(pa18);
+    pilot.press('KeyF');
+    const flap = pilot.flap;
+    expect(flap, 'the PA-18 declares flaps').toBeGreaterThan(0);
+    pilot.press('KeyW');
+
+    pilot.useAircraft(AIRCRAFT);
+    // The lever is clean, and an airframe with no flaps has one stop to step to.
+    expect(pilot.flap).toBe(0);
+    pilot.press('KeyF');
+    expect(pilot.flap).toBe(0);
+    // The keyboard's own throttle latch is not part of a flap-stop change.
+    expect(pilot.throttle).toBe(THROTTLE_NOTCH);
   });
 });
 

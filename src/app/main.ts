@@ -60,6 +60,19 @@
  * flying the aircraft in every view, including this one: the mouse chooses where to
  * look, never what the model does.
  *
+ * **A radio or a console controller flies beside the keyboard.** The browser's own
+ * `navigator.getGamepads` is not called here: the host page hands this function in
+ * as `gamepads()`, the same way it hands in `now()` and `scheduleFrame`, so `src/`
+ * never touches a browser global for it. It is asked **once per animation frame**,
+ * before the fixed steps, and every step of that frame then reads that same
+ * snapshot: a frame of flight cannot be split across two device states, and the
+ * console's virtual ratchet advances by `FIXED_STEP_SECONDS` per physics step rather
+ * than by the frame's duration. `readGamepads` turns a missing callback, a browser
+ * without the API and a refused request (`SecurityError`) into the same thing: no
+ * device. The keyboard arbitration lives in `Pilot` (`src/app/input.ts`), the device
+ * adapters in `src/io/gamepad.ts`, and the only devices read are the ones a supplied
+ * profile names — there is no universal controller mapping here.
+ *
  * **`P` measures, and this file only wires it.** S7's 60 fps at 1080p is a
  * measurement of a browser drawing this scene on the owner's machine, and no test
  * in this repository can take it: `tools/fit` shades on the CPU and knows nothing
@@ -78,6 +91,7 @@
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
 import { defaultAircraft, nextAircraft, type AircraftEntry } from '../data/aircraft/registry';
+import { readGamepads, type GamepadRegistration, type GamepadSource } from '../io/gamepad';
 import { Viewer } from '../render/viewer';
 import { AudioRig, browserAudioContext } from './audio';
 import { AppFlight } from './flight';
@@ -104,15 +118,30 @@ const WHEEL_NOTCH_PIXELS = 100;
 const WHEEL_LINE_PIXELS = 33;
 
 /**
- * The host page's half of the viewer: the clock and the frame queue.
+ * The devices this page can read: a browser pad `id`, its class and the profile its
+ * owner calibrated for it.
+ *
+ * It is **empty on purpose.** No universal controller mapping is inferred here from
+ * `Gamepad.mapping`, from an axis index or from a model's reputation: a device's
+ * endpoints, inversion and axis assignment are calibration data, and until one is
+ * recorded or calibrated (T5/T7) this page reads no pad at all and the keyboard
+ * flies. Adding a device is adding a registration; nothing else in the page changes.
+ */
+const GAMEPAD_PROFILES: readonly GamepadRegistration[] = [];
+
+/**
+ * The host page's half of the viewer: the clock, the frame queue and the pads.
  *
  * `now()` is monotonic real time in milliseconds; `scheduleFrame` asks for the
  * next animation frame and calls back with nothing, so the loop asks `now()` again
- * and there is only ever one source of time.
+ * and there is only ever one source of time. `gamepads` is the browser's own
+ * `navigator.getGamepads`, handed in rather than reached for, and called with no
+ * receiver; a host without pads omits it, which is a page with no device.
  */
 export interface FrameHost {
   now(): number;
   scheduleFrame(callback: () => void): void;
+  gamepads?: GamepadSource;
 }
 
 function showError(element: HTMLElement, message: string): void {
@@ -134,7 +163,7 @@ export function startViewer(host: FrameHost): void {
   // and the HUD. Nothing below reads a default of its own.
   let selected: AircraftEntry = defaultAircraft();
   const flight = new AppFlight(false, selected.aircraft);
-  const pilot = new Pilot(selected.aircraft);
+  const pilot = new Pilot(selected.aircraft, GAMEPAD_PROFILES);
   const hud = new HudOverlay(hudElement);
   const perf = new FrameSampler();
 
@@ -312,6 +341,12 @@ export function startViewer(host: FrameHost): void {
     // does any work: it measures the interval between consecutive frames, not the
     // clamped `elapsed` the physics is handed.
     perf.sample(now);
+
+    // One snapshot of the pads per frame, adopted before the fixed steps: every step
+    // below reads this same one, so the device cannot change halfway through a
+    // frame's worth of physics. Polling here rather than inside the step is what
+    // keeps a console's ratchet on the physics clock instead of the frame rate.
+    pilot.pollGamepads(readGamepads(host.gamepads));
 
     clock.advance(elapsed, () => {
       pilot.tick(FIXED_STEP_SECONDS);
