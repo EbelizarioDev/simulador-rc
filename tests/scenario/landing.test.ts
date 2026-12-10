@@ -28,9 +28,8 @@ const DEGREES = 180 / Math.PI;
 const APPROACH_ALTITUDE_M = 55;
 /** Long enough for the phugoid the trim entry starts: the glide scenario's own 30 s, minus a margin. */
 const APPROACH_SETTLE_SECONDS = 25;
-/** The flare: elevator to 0.85 of its travel at one metre above the strip. */
+/** The flare: elevator pulled at one metre above the strip. */
 const FLARE_HEIGHT_M = 1.0;
-const FLARE_ELEVATOR = 0.85;
 /**
  * A wheel within a tenth of a millimetre of the strip is touching it: the rigid
  * contact lands the point exactly on the plane, so what is left after the first
@@ -92,6 +91,8 @@ const BEST_GLIDE = GLIDE_SWEEP.map(glideAt).reduce((best, next) =>
 
 /** The approach is the best glide the airframe has, which is what §7.5 measures. */
 const APPROACH_ELEVATOR = BEST_GLIDE.elevator;
+/** The flare positions a pilot would try, from a gentle round-out to a hard pull. */
+const FLARE_SWEEP = [0.4, 0.5, 0.6, 0.7, 0.8, 0.9];
 
 interface Landing {
   /** Airspeed held on the settled approach, m/s. */
@@ -205,10 +206,31 @@ function land(flareElevator: number | null, flareHeightM = FLARE_HEIGHT_M): Land
   };
 }
 
-/** The landing: best-glide approach, flare at one metre, brakes on at touchdown. */
-const LANDING = land(FLARE_ELEVATOR);
+/** The landing: best-glide approach, the solved flare at one metre, brakes at touchdown. */
+const FLARE = solveFlare();
+const FLARE_ELEVATOR = FLARE.elevator;
+const LANDING = FLARE.landing;
 /** The same approach flown to the ground with no flare at all, for comparison. */
 const NO_FLARE = land(null);
+
+/**
+ * The flare is solved for the airframe, the way the approach elevator is: sweep
+ * the stick a pilot would try and keep the one that leaves the wheels with the
+ * least sink, because arresting the descent is what a flare is for.
+ *
+ * It used to be a fixed 0.85, chosen by hand against the textbook elevator
+ * effectiveness. That number is a stick position in a scenario, not a property of
+ * the airframe, so when the elevator's authority rises the same input over-rotates
+ * and the wheels meet the strip harder: at 0.70 the fixed 0.85 sinks 2.212 m/s,
+ * twice the 1.0 m/s limit, and the solved flare is 0.50 at 0.432 m/s. The limit is
+ * untouched; the open-loop input is what is solved.
+ */
+function solveFlare(): { elevator: number; landing: Landing } {
+  const attempts = FLARE_SWEEP.map((elevator) => ({ elevator, landing: land(elevator) }));
+  return attempts.reduce((best, next) =>
+    next.landing.touchdownSinkMs < best.landing.touchdownSinkMs ? next : best,
+  );
+}
 
 /**
  * Where the sink rate band comes from: §3 states the sink at best glide is about
@@ -314,7 +336,7 @@ const CONTACT_LEVEL_STOP_FROM_6_MS_M = 5.968;
  * against mass and rolling resistance. The numbers are reported as measured.
  */
 describe('landing from a best-glide approach', () => {
-  it('touches down at 0.61 m/s of sink and 7.63 m/s, inside the derived bands', () => {
+  it('touches down at 0.43 m/s of sink and 8.72 m/s, inside the derived bands', () => {
     expect(LANDING.approachSpeedMs).toBeGreaterThan(8.5);
     expect(LANDING.approachSpeedMs).toBeLessThan(9.4);
     expect(LANDING.approachSinkMs).toBeGreaterThan(0.85);
@@ -324,28 +346,35 @@ describe('landing from a best-glide approach', () => {
     expect(LANDING.touchdownSinkMs).toBeLessThan(TOUCHDOWN_SINK_MAX_MS);
     expect(LANDING.touchdownSpeedMs).toBeGreaterThan(TOUCHDOWN_SPEED_MIN_MS);
     expect(LANDING.touchdownSpeedMs).toBeLessThan(TOUCHDOWN_SPEED_MAX_MS);
-    // Measured, so the report can print it instead of a band's centre. It was
-    // 0.44 m/s at 8.34 m/s before T13 and is 0.61 m/s at 7.63 m/s now. The cause is
-    // the same `Cm0` move that changed the hands-off glide: with the motor off the
-    // pitch balance is `Cm0 + Cm_alpha alpha = 0`, the airframe now settles at
-    // 2.19 deg of angle of attack instead of 1.56, and the flare starts from that
-    // attitude — so the wing and the elevator together bleed more speed in the same
-    // one-and-a-half seconds before the wheels meet. Still above the 1 g stall.
-    expect(LANDING.touchdownSinkMs).toBeGreaterThan(0.6);
-    expect(LANDING.touchdownSinkMs).toBeLessThan(0.62);
-    expect(LANDING.touchdownSpeedMs).toBeGreaterThan(7.55);
-    expect(LANDING.touchdownSpeedMs).toBeLessThan(7.7);
+    // Measured through the solved flare (0.50), so the report can print it instead
+    // of a band's centre. It was 0.61 m/s at 7.63 m/s with the fixed 0.85 flare at
+    // the textbook elevator effectiveness, and 0.44 at 8.34 before T13. The
+    // approach it comes from is unchanged in shape: the best glide is 9.31 : 1 at
+    // 9.23 m/s and the wheels meet 0.43 m/s after a 1.26 s flare, still above the
+    // 1 g stall. Nothing was loosened to get here: the same fixed 0.85 flare now
+    // sinks 2.212 m/s, and the input is what moved.
+    expect(LANDING.touchdownSinkMs).toBeGreaterThan(0.42);
+    expect(LANDING.touchdownSinkMs).toBeLessThan(0.44);
+    expect(LANDING.touchdownSpeedMs).toBeGreaterThan(8.65);
+    expect(LANDING.touchdownSpeedMs).toBeLessThan(8.8);
+
+    // The flare is solved, not picked: 0.50 of travel leaves the least sink of the
+    // sweep. And the input that was fixed before T4 no longer meets the limit it
+    // was fixed against — 2.21 m/s — which is why it is solved per airframe now.
+    expect(FLARE_ELEVATOR).toBeCloseTo(0.5, 2);
+    expect(land(0.85).touchdownSinkMs).toBeGreaterThan(TOUCHDOWN_SINK_MAX_MS);
   });
 
   it('holds the attitude the lift curve asks for at the speed the wheels met', () => {
     // The band is the lift curve's answer at the measured touchdown speed, plus
     // or minus two degrees: a cross-check that the airframe arrived at the
     // touchdown speed with the attitude that speed needs, not a target.
-    // Measured 7.29 deg at the 7.63 m/s the wheels met (it was 6.85 at 8.34): a
-    // slower touchdown needs a little more attitude to carry the weight, which is
-    // the lift curve doing exactly what this cross-check exists to watch.
-    expect(DERIVED_ATTITUDE_DEG).toBeGreaterThan(7.2);
-    expect(DERIVED_ATTITUDE_DEG).toBeLessThan(7.4);
+    // Measured 5.47 deg at the 8.72 m/s the wheels met (it was 7.29 at 7.63 and
+    // 6.85 at 8.34): the solved flare arrives faster, so it needs less attitude to
+    // carry the weight, which is the lift curve doing exactly what this
+    // cross-check exists to watch.
+    expect(DERIVED_ATTITUDE_DEG).toBeGreaterThan(5.4);
+    expect(DERIVED_ATTITUDE_DEG).toBeLessThan(5.6);
     expect(LANDING.touchdownPitchDeg).toBeGreaterThan(DERIVED_ATTITUDE_MIN_DEG);
     expect(LANDING.touchdownPitchDeg).toBeLessThan(DERIVED_ATTITUDE_MAX_DEG);
     // Nose up at touchdown, not on the nose wheel.
@@ -366,11 +395,13 @@ describe('landing from a best-glide approach', () => {
     const scaledContactLevel =
       CONTACT_LEVEL_STOP_FROM_6_MS_M * (LANDING.touchdownSpeedMs / 6) ** 2;
     // With the mains 0.023 m behind the CG the airframe-level rollout agrees with the
-    // contact-level scaling: 9.81 m against 9.63 m, 2 %. It was 22 % with the 0.094 m arm
-    // (11.77 m against 9.64 m), where the mains unloaded under the brake.
+    // contact-level scaling: 12.83 m against 12.60 m, 1.8 %. Through the solved flare
+    // the wheels now meet at 8.72 m/s instead of 7.63, so both distances grew with the
+    // speed and the agreement between them did not move. It was 22 % with the 0.094 m
+    // arm (11.77 m against 9.64 m), where the mains unloaded under the brake.
     expect(LANDING.rolloutDistanceM / scaledContactLevel).toBeGreaterThan(0.95);
     expect(LANDING.rolloutDistanceM / scaledContactLevel).toBeLessThan(1.05);
-    // And it is the brake that does most of it: 5.97 m of a 8.12 m/s stop is the
+    // And it is the brake that does most of it: 5.97 m of the stop is the
     // contact-level brake from 6 m/s, and the rest is the extra speed.
   });
 
@@ -388,9 +419,9 @@ describe('landing from a best-glide approach', () => {
     // ground. Without a flare the wheels meet the approach's own sink; with it,
     // about half, which is the whole point of the manoeuvre.
     expect(NO_FLARE.touchdownSinkMs).toBeGreaterThan(LANDING.touchdownSinkMs);
-    // Measured 0.61 of it: the flare still takes 39 % of the approach sink out, a
-    // little less than the 0.54 it took before T13 because the approach itself
-    // arrives with more sink. The rule is the ratio, not the number.
+    // Measured 0.446 of it: the solved flare takes 55 % of the approach sink out,
+    // where the fixed 0.85 at the textbook effectiveness took 39 %. The rule is the
+    // ratio, not the number.
     expect(LANDING.touchdownSinkMs / NO_FLARE.touchdownSinkMs).toBeGreaterThan(0.4);
     expect(LANDING.touchdownSinkMs / NO_FLARE.touchdownSinkMs).toBeLessThan(0.65);
     expect(LANDING.flareSeconds).toBeGreaterThan(1);

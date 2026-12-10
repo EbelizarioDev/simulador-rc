@@ -7,11 +7,18 @@
  * arithmetic that says *why*.
  *
  * The measurements are recorded as descriptive assertions with the measured
- * value in the comment beside them, and the two things the owner says his model
- * does (S4: «si es capaz de volar invertido sin problema, incluso puede hacer un
- * loop invertido», «Bastante, pero se mantiene», «Desde invertido, empujando»)
- * are the only cases written as `it.fails`. A green suite therefore means "the
- * reproduction is still accurate", not "the Ranger can fly inverted".
+ * value in the comment beside them. The two things the owner says his model does
+ * (S4: «si es capaz de volar invertido sin problema, incluso puede hacer un loop
+ * invertido», «Bastante, pero se mantiene», «Desde invertido, empujando») were the
+ * only cases written as `it.fails` while the airframe could not do them. T4 fitted
+ * A11's elevator effectiveness to 0.70 — the smallest value at which the outside
+ * loop closes — and they are real assertions now: a green suite means the model
+ * reproduces the owner's three inverted-flight observations.
+ *
+ * The before/after record is kept: the descriptive numbers say what the value was
+ * at the textbook 0.5 estimate, and the diagnostic at the bottom flies both values
+ * side by side, because the value is fitted to the owner's qualitative answers and
+ * not measured.
  *
  * Where a measurement depends on how the roll-in went, the comment says so: the
  * aileron-effectiveness calibration is being changed in the airframe file by
@@ -323,6 +330,8 @@ function pushLoop(options: LoopOptions) {
     pathSweepDegrees: maxSweep * DEGREES,
     verticalExtent: bottom.position.z - top.position.z,
     topSpeed,
+    /** Airspeed at the highest point of the path: the slowest state of the loop. */
+    apexSpeed: airspeed(top),
     minAlphaDegrees: minAlpha,
     maxAlphaDegrees: maxAlpha,
     exitHeightDelta: entry.position.z - flight.state.position.z,
@@ -372,11 +381,13 @@ describe('inverted flight of the stock low-rate Ranger', () => {
     const deflection = flownDeflectionRad(AIRCRAFT, 'elevator');
 
     // The estimates the moment comes from: the low-rate throw is 9.594 deg of a
-    // 60 mm elevator chord, and Cm_de is 0.6552/rad on a Cm_alpha of -0.7225.
+    // 60 mm elevator chord, and Cm_de is 0.9173/rad on a Cm_alpha of -0.7225. The
+    // throw did not move with T4; only A11's effectiveness did (0.5 -> 0.7), and
+    // Cm_de moved with it from 0.6552.
     expect(deflection).toBeCloseTo(0.167448, 6);
     expect(deflection * DEGREES).toBeCloseTo(9.594, 3);
     expect(derivatives.pitchStiffnessPerRad).toBeCloseTo(-0.7225, 4);
-    expect(derivatives.elevatorPitchPerRad).toBeCloseTo(0.6552, 4);
+    expect(derivatives.elevatorPitchPerRad).toBeCloseTo(0.917326, 6);
 
     // Cm0 is solved from the upright trim, so the centred stick sits at
     // alpha_trim = +1.556 deg: the push has to undo that bias before it can
@@ -386,25 +397,28 @@ describe('inverted flight of the stock low-rate Ranger', () => {
     expect(trim.liftCoefficient).toBeCloseTo(0.372242, 6);
     expect(zeroLiftPitchMoment(AIRCRAFT)).toBeCloseTo(0.027591, 6);
 
-    // Inverted level flight at the trim speed needs 113 % of the low-rate throw
-    // at full throttle and 114 % at cruise: the demand is past the stop (the
-    // negative sign is the core's push). It fits only above ~15.8 m/s, and only
-    // just.
-    expect(pushDemand(TRIM_SPEED, 1)).toBeCloseTo(-1.12532, 5);
-    expect(pushDemand(TRIM_SPEED, 0.5)).toBeCloseTo(-1.14186, 5);
-    expect(pushDemand(16, 1)).toBeCloseTo(-0.99043, 5);
-    expect(pushDemand(18, 1)).toBeCloseTo(-0.9216, 5);
-    expect(pushDemand(21.5, 1)).toBeCloseTo(-0.8349, 5);
+    // Inverted level flight at the trim speed needs 80 % of the low-rate throw at
+    // full throttle and 82 % at cruise (it was 113 % and 114 %, past the stop; the
+    // negative sign is the core's push). The whole throw holds it from 13.6 m/s up.
+    expect(pushDemand(TRIM_SPEED, 1)).toBeCloseTo(-0.8038, 5);
+    expect(pushDemand(TRIM_SPEED, 0.5)).toBeCloseTo(-0.81561, 5);
+    expect(pushDemand(16, 1)).toBeCloseTo(-0.70745, 5);
+    expect(pushDemand(18, 1)).toBeCloseTo(-0.65829, 5);
+    expect(pushDemand(21.5, 1)).toBeCloseTo(-0.59636, 5);
 
-    // Held at the stop, the airframe settles at -6.87 deg at the trim speed,
-    // CL -0.290 against the -0.374 the height needs: it cannot hold it.
+    // Held at the stop, the airframe settles at -10.29 deg at the trim speed,
+    // CL -0.558 against the -0.374 the height needs: it climbs with the stop in,
+    // and neither the throw nor the negative stall is the limit any more — the
+    // alpha is 75 % of the -13.751 deg stall and the CL 67 % of the -0.83 ceiling.
     const settled = equilibriumAlpha(AIRCRAFT, TRIM_SPEED, -1, 1);
-    expect(settled * DEGREES).toBeCloseTo(-6.8714, 3);
-    expect(liftCoefficient(AIRCRAFT, settled)).toBeCloseTo(-0.2897, 4);
+    expect(settled * DEGREES).toBeCloseTo(-10.2872, 3);
+    expect(liftCoefficient(AIRCRAFT, settled)).toBeCloseTo(-0.558, 4);
     expect(levelLiftCoefficient(TRIM_SPEED)).toBeCloseTo(-0.37373, 5);
-    expect(Math.abs(liftCoefficient(AIRCRAFT, settled))).toBeLessThan(
+    expect(Math.abs(liftCoefficient(AIRCRAFT, settled))).toBeGreaterThan(
       Math.abs(levelLiftCoefficient(TRIM_SPEED)),
     );
+    expect(Math.abs(settled) / AIRCRAFT.lift.alphaStall).toBeLessThan(0.76);
+    expect(Math.abs(liftCoefficient(AIRCRAFT, settled)) / 0.83).toBeLessThan(0.68);
   });
 
   it('rolls inverted with the keyboard and sinks from the entry it makes', () => {
@@ -421,21 +435,22 @@ describe('inverted flight of the stock low-rate Ranger', () => {
 
     // ArrowUp is the keyboard's whole push: the core is handed -1, not a
     // fraction. Twenty seconds at full throttle and full push measured mean
-    // climb -3.406 m/s (68.12 m lost), alpha -6.31 deg [-7.67, -0.35],
-    // 18.46 m/s [12.92, 24.17]: the roll-in's dive is not recovered.
-    // (Aileron effectiveness 0.40 gives -4.605 m/s, 0.75 gives -1.882 m/s.)
+    // climb -2.479 m/s (49.58 m lost), alpha -8.59 deg [-11.19, -0.37],
+    // 16.55 m/s [6.40, 22.90]: the roll-in's dive is still not recovered, but it
+    // loses 49.58 m where the textbook 0.5 lost 68.12.
+    // (Aileron effectiveness 0.40 gives -2.724 m/s, 0.75 gives -1.909 m/s.)
     expect(hold.stickPosition).toBe(-1);
     expect(hold.throttle).toBeCloseTo(1, 8);
     expect(hold.meanClimb).toBeLessThan(-1);
-    expect(hold.meanAlphaDegrees).toBeGreaterThan(-7.2);
-    expect(hold.meanAlphaDegrees).toBeLessThan(-5.2);
-    expect(hold.minAlphaDegrees).toBeGreaterThan(-9);
+    expect(hold.meanAlphaDegrees).toBeGreaterThan(-8.7);
+    expect(hold.meanAlphaDegrees).toBeLessThan(-8.4);
+    expect(hold.minAlphaDegrees).toBeGreaterThan(-11.3);
     expect(hold.crashed).toBe(false);
   });
 
-  it('holds inverted only with the push almost at the stop and full throttle', () => {
-    // Started from a stabilized inverted level entry at 14.91 m/s, so the
-    // measurement belongs to the hold and not to a roll-in transient.
+  it('holds inverted level flight with four fifths of the push, not the whole stop', () => {
+    // Started from a stabilized inverted entry at 14.91 m/s, so the measurement
+    // belongs to the hold and not to a roll-in transient.
     const entryFor = (speed: number, throttle: number) =>
       invertedState(speed, equilibriumAlpha(AIRCRAFT, speed, -1, 1), throttle);
     const at = (elevator: number, throttle: number) =>
@@ -447,43 +462,48 @@ describe('inverted flight of the stock low-rate Ranger', () => {
         start: cruise(),
       });
 
-    // Measured at full throttle: push -1.00 climbs 0.694 m/s (alpha -7.12 deg,
-    // 14.91 m/s, CL -0.310), push -0.97 sinks only 0.202 m/s (alpha -6.70 deg,
-    // 15.80 m/s, CL -0.276), push -0.90 sinks 3.654 m/s. So the height is held
-    // by 97 % of the throw at 15.8 m/s and there is no margin above it.
+    // Full throttle and the stick on the stop: it climbs 3.322 m/s at alpha
+    // -11.80 deg, because the stop is a fifth more push than the trim needs.
     const full = at(-1, 1);
-    const nearly = at(-0.97, 1);
-    const generous = at(-0.9, 1);
-    expect(full.meanClimb).toBeCloseTo(0.694, 2);
-    expect(full.meanAlphaDegrees).toBeCloseTo(-7.12, 2);
-    expect(nearly.meanClimb).toBeCloseTo(-0.202, 2);
-    expect(nearly.meanAlphaDegrees).toBeCloseTo(-6.70, 2);
-    expect(Math.abs(nearly.meanClimb)).toBeLessThan(0.5);
-    expect(generous.meanClimb).toBeCloseTo(-3.654, 2);
+    expect(full.meanClimb).toBeCloseTo(3.322, 2);
+    expect(full.meanAlphaDegrees).toBeCloseTo(-11.8, 1);
 
-    // At cruise throttle nothing holds it: full push sinks 1.305 m/s.
-    const lean = at(-1, 0.5);
-    expect(lean.meanClimb).toBeCloseTo(-1.305, 2);
-    expect(lean.meanAlphaDegrees).toBeCloseTo(-6.76, 2);
+    // Cruise throttle and 80 % of the push: the height is held — 0.051 m/s of mean
+    // climb, 1.02 m gained in twenty seconds at 13.50 m/s, alpha -8.06 deg and
+    // CL -0.383 against the -0.377 the height needs. This is the owner's
+    // «Bastante, pero se mantiene»: a big push, well short of the stop.
+    const eighty = at(-0.8, 0.5);
+    expect(eighty.meanClimb).toBeCloseTo(0.051, 2);
+    expect(eighty.meanAlphaDegrees).toBeCloseTo(-8.06, 2);
+    expect(Math.abs(eighty.meanClimb)).toBeLessThan(0.25);
 
-    // The negative stall is nowhere in sight: -6.70 deg of a -13.751 deg stall
-    // and CL -0.276 of a -0.83 ceiling.
-    expect(Math.abs(nearly.meanAlphaDegrees) / (AIRCRAFT.lift.alphaStall * DEGREES))
-      .toBeLessThan(0.55);
-    expect(Math.abs(nearly.meanLiftCoefficient) / 0.83).toBeLessThan(0.4);
+    // Ten per cent less stick and it sinks 1.82 m/s: the margin is real but
+    // small, which is why the push the owner describes is «bastante».
+    const seventy = at(-0.7, 0.5);
+    expect(seventy.meanClimb).toBeCloseTo(-1.821, 2);
+    expect(seventy.meanAlphaDegrees).toBeCloseTo(-6.53, 2);
+
+    // The negative stall is closer than it was at the stop, but still not the
+    // limit of the hold: -8.06 deg of a -13.751 deg stall and CL -0.383 of -0.83.
+    expect(Math.abs(eighty.meanAlphaDegrees) / (AIRCRAFT.lift.alphaStall * DEGREES))
+      .toBeLessThan(0.6);
+    expect(Math.abs(eighty.meanLiftCoefficient) / 0.83).toBeLessThan(0.47);
   });
 
   it('records the sixty second inverted holds', () => {
     const keyboard = holdInverted({ elevator: 0, throttle: 1, seconds: 60, keyboardPush: true });
-    // Roll-in entry, keyboard push, full throttle: 278.52 m lost in a minute,
-    // mean climb -4.642 m/s, alpha -6.02 deg, 19.65 m/s. The height is not held.
+    // Roll-in entry, keyboard push, full throttle: 188.72 m lost in a minute,
+    // mean climb -3.145 m/s, alpha -8.29 deg, 17.59 m/s. It was 278.52 m and
+    // -4.642 m/s: the dive is 90 m shallower and still not held.
     expect(keyboard.meanClimb).toBeLessThan(-1);
-    expect(keyboard.altitudeChange).toBeLessThan(-200);
+    expect(keyboard.altitudeChange).toBeLessThan(-150);
 
-    // A stabilized inverted entry at 14.91 m/s settles at alpha -7.22 deg
-    // [-7.36, -6.53], 14.58 m/s [14.09, 17.19] and climbs 1.012 m/s: the model
-    // can sustain inverted flight, but only at the elevator stop, only with the
-    // stick held there, and only as a slow climb it has no trim to remove.
+    // A stabilized inverted entry at 14.91 m/s settles at alpha -10.91 deg
+    // [-14.92, -8.00], 11.57 m/s and climbs 1.433 m/s: the model sustains inverted
+    // flight with the stop held. It was -7.22 deg and 1.012 m/s, and the alpha now
+    // dips 1.17 deg past the -13.751 deg negative stall at the bottom of the
+    // phugoid — the stop is more push than a steady hold needs, which is exactly
+    // why the owner holds «bastante» and not everything.
     const speed = 14.91;
     const stabilized = holdInverted({
       elevator: 0,
@@ -493,74 +513,97 @@ describe('inverted flight of the stock low-rate Ranger', () => {
       entry: invertedState(speed, equilibriumAlpha(AIRCRAFT, speed, -1, 1), 1),
       start: cruise(),
     });
-    expect(stabilized.meanAlphaDegrees).toBeCloseTo(-7.22, 2);
-    expect(stabilized.minAlphaDegrees).toBeCloseTo(-7.36, 2);
-    expect(stabilized.maxAlphaDegrees).toBeCloseTo(-6.53, 2);
-    expect(stabilized.meanSpeed).toBeCloseTo(14.58, 2);
-    expect(stabilized.meanClimb).toBeCloseTo(1.012, 2);
-    expect(stabilized.altitudeChange).toBeCloseTo(60.75, 1);
+    expect(stabilized.meanAlphaDegrees).toBeCloseTo(-10.905, 2);
+    expect(stabilized.minAlphaDegrees).toBeCloseTo(-14.92, 2);
+    expect(stabilized.maxAlphaDegrees).toBeCloseTo(-8, 2);
+    expect(stabilized.meanSpeed).toBeCloseTo(11.565, 2);
+    expect(stabilized.meanClimb).toBeCloseTo(1.433, 2);
+    expect(stabilized.altitudeChange).toBeCloseTo(86, 1);
+    // Measured, not wished away: the stop takes the wing past its negative stall
+    // angle at the bottom of the phugoid.
+    expect(stabilized.minAlphaDegrees).toBeLessThan(-AIRCRAFT.lift.alphaStall * DEGREES);
   });
 
-  it('does not close an outside loop entered inverted', () => {
+  it('closes the outside loop entered inverted level flight', () => {
     const speed = 18;
-    const entry = invertedState(speed, equilibriumAlpha(AIRCRAFT, speed, -1, 1), 1);
-    const stick = pushLoop({ throttle: 1, seconds: 20, keyboard: false, entry });
-    const keyboard = pushLoop({ throttle: 1, seconds: 20, keyboard: true, entry });
+    const entryAt = () => invertedState(speed, equilibriumAlpha(AIRCRAFT, speed, -1, 1), 1);
+    const stick = pushLoop({ throttle: 1, seconds: 20, keyboard: false, entry: entryAt() });
+    const keyboard = pushLoop({ throttle: 1, seconds: 20, keyboard: true, entry: entryAt() });
     // The keyboard's ArrowUp and the stick API's -1 are the same command.
     expect(keyboard).toEqual(stick);
     // From a stabilized inverted level entry at 18 m/s, full push and full
-    // throttle: 20.3 deg of path sweep, 22.22 m of arc, top speed 18.17 m/s,
-    // alpha never below -7.7 deg. It climbs 17.78 m and settles instead of
-    // looping: the push that holds inverted level flight has nothing left over.
-    expect(stick.pathSweepDegrees).toBeCloseTo(20.3, 0);
-    expect(stick.verticalExtent).toBeCloseTo(22.22, 1);
-    expect(stick.topSpeed).toBeCloseTo(18.17, 1);
-    expect(stick.minAlphaDegrees).toBeGreaterThan(-8);
-    expect(stick.exitHeightDelta).toBeCloseTo(17.78, 1);
-    expect(stick.closedAt).toBeUndefined();
+    // throttle: the path sweeps a full turn in 8.02 s, 28.18 m of height, 21.87 m/s
+    // top speed, and it exits 5.16 m higher than it entered. It used to sweep
+    // 20.3 deg, settle 17.78 m up and never close.
+    expect(stick.closedAt).toBeCloseTo(8.016, 1);
+    expect(stick.pathSweepDegrees).toBeCloseTo(360.13, 0);
+    expect(stick.verticalExtent).toBeCloseTo(28.18, 1);
+    expect(stick.topSpeed).toBeCloseTo(21.87, 1);
+    // It hangs on the top: the apex is 2.66 m/s and the alpha reaches -19.12 deg,
+    // past the negative stall, so the loop is flown through a stalled top rather
+    // than round a circle.
+    expect(stick.apexSpeed).toBeCloseTo(2.66, 1);
+    expect(stick.minAlphaDegrees).toBeCloseTo(-19.12, 1);
+    expect(stick.exitHeightDelta).toBeCloseTo(-5.16, 1);
     expect(stick.crashedAt).toBeUndefined();
 
-    // Cruise throttle: 13.5 deg of sweep, 21.72 m of sink, top speed 18.09 m/s.
-    const lean = pushLoop({ throttle: 0.5, seconds: 20, keyboard: true, entry });
-    expect(lean.pathSweepDegrees).toBeCloseTo(13.5, 0);
-    expect(lean.topSpeed).toBeCloseTo(18.09, 1);
-    expect(lean.exitHeightDelta).toBeCloseTo(-21.72, 1);
+    // Cruise throttle: 58.4 deg of sweep, 25.85 m of height, top speed 18.14 m/s,
+    // ending 23.87 m higher. The loop needs the power.
+    const lean = pushLoop({ throttle: 0.5, seconds: 20, keyboard: true, entry: entryAt() });
+    expect(lean.pathSweepDegrees).toBeCloseTo(58.4, 0);
+    expect(lean.topSpeed).toBeCloseTo(18.14, 1);
+    expect(lean.exitHeightDelta).toBeCloseTo(23.87, 1);
     expect(lean.closedAt).toBeUndefined();
   });
 
   it('records the loop the keyboard roll-in gives', () => {
     const full = pushLoop({ throttle: 1, seconds: 20, keyboard: true });
     // Rolled in with the keyboard rather than placed inverted: the entry is a
-    // 14.3 m/s descent at 17.97 m/s, and the push recovers it into a 77.3 deg
-    // sweep, 68.12 m of arc, 24.17 m/s top speed, ending 68 m lower.
-    // Bounds, not pins: the roll-in depends on aileron effectiveness.
+    // 14.29 m/s descent at 17.97 m/s, and the push now overpowers it. The path
+    // runs 123.2 deg forward before it reverses through the back of the loop (the
+    // net sweep is -849.7 deg over the twenty seconds), 59.16 m of height and
+    // 22.90 m/s of top speed. At the textbook 0.5 the same entry swept a clean
+    // 77.3 deg and lost 68.12 m; the extra authority turns it into a stalled
+    // tumble, which is recorded rather than tuned away. Bounds, not pins: the
+    // roll-in depends on aileron effectiveness.
     expect(full.roll).toBeDefined();
-    expect(full.pathSweepDegrees).toBeGreaterThan(50);
-    expect(full.pathSweepDegrees).toBeLessThan(120);
+    expect(full.closedAt).toBeUndefined();
+    expect(full.pathSweepDegrees).toBeGreaterThan(90);
+    expect(full.pathSweepDegrees).toBeLessThan(160);
     expect(full.verticalExtent).toBeGreaterThan(40);
     expect(full.topSpeed).toBeGreaterThan(20);
-    expect(full.closedAt).toBeUndefined();
     expect(full.crashedAt).toBeUndefined();
 
-    // Cruise throttle gives the same 75.5 deg and 24.18 m/s.
+    // At cruise throttle it does close, slowly and from the same tumble: 18.28 s,
+    // 51.09 m of height, 20.93 m/s top speed. Before T4 this loop never closed at
+    // any throttle from this entry.
     const lean = pushLoop({ throttle: 0.5, seconds: 20, keyboard: true });
-    expect(lean.pathSweepDegrees).toBeGreaterThan(45);
-    expect(lean.pathSweepDegrees).toBeLessThan(120);
-    expect(lean.topSpeed).toBeGreaterThan(20);
-    expect(lean.closedAt).toBeUndefined();
+    expect(lean.closedAt).toBeCloseTo(18.284, 1);
+    expect(lean.verticalExtent).toBeCloseTo(51.09, 1);
+    expect(lean.topSpeed).toBeCloseTo(20.93, 1);
   });
 
   // OWNER TARGET (S4): «Bastante, pero se mantiene» — the push needed to hold
-  // inverted level flight should fit inside the low-rate throw at the speed the
-  // airframe cruises at. It does not: the demand is 113-114 % of the stop.
-  it.fails('OWNER TARGET S4: the push that holds inverted level flight fits the throw', () => {
-    expect(-pushDemand(TRIM_SPEED, 1)).toBeLessThanOrEqual(1);
-    expect(-pushDemand(TRIM_SPEED, 0.5)).toBeLessThanOrEqual(1);
+  // inverted level flight has to fit inside the low-rate throw at the speed the
+  // airframe cruises at, and it has to be a *partial* push, not the whole stop.
+  // It fitted at neither end before T4: the demand was 113-114 % of the stop.
+  it('OWNER TARGET S4: the push that holds inverted level flight is a partial one', () => {
+    const full = -pushDemand(TRIM_SPEED, 1);
+    const cruise = -pushDemand(TRIM_SPEED, 0.5);
+    expect(full).toBeCloseTo(0.8038, 4);
+    expect(cruise).toBeCloseTo(0.81561, 4);
+    expect(full).toBeLessThanOrEqual(1);
+    expect(cruise).toBeLessThanOrEqual(1);
+    // «Bastante»: a fifth of the throw is still in hand above it, and it is a big
+    // push to hold, so the owner's words describe this number and not a trimmed
+    // hands-off cruise.
+    expect(cruise).toBeGreaterThan(0.75);
+    expect(1 - cruise).toBeGreaterThan(0.15);
   });
 
   // OWNER TARGET (S4): «incluso puede hacer un loop invertido… Desde invertido,
-  // empujando» — the outside loop should close. It sweeps 20.3 deg.
-  it.fails('OWNER TARGET S4: the outside loop closes from inverted level flight', () => {
+  // empujando» — the outside loop closes from an inverted level entry.
+  it('OWNER TARGET S4: the outside loop closes from inverted level flight', () => {
     const speed = 18;
     const result = pushLoop({
       throttle: 1,
@@ -569,27 +612,37 @@ describe('inverted flight of the stock low-rate Ranger', () => {
       entry: invertedState(speed, equilibriumAlpha(AIRCRAFT, speed, -1, 1), 1),
     });
     expect(result.closedAt).toBeDefined();
+    expect(result.pathSweepDegrees).toBeCloseTo(360.13, 0);
+    expect(result.verticalExtent).toBeLessThan(40);
+    expect(result.crashedAt).toBeUndefined();
   });
 
-  // Diagnostic only, never shipped: what a raised elevator effectiveness would
-  // do. The airframe file is not touched by this task, and `ranger-aerobatics`
-  // already records that 0.6 regresses the landing.
-  it('records what more elevator effectiveness would change', () => {
+  // The before/after record for the fitted value. 0.70 is not a measurement of
+  // the owner's airframe: it is the smallest elevator effectiveness at which the
+  // outside loop closes with the shipped low-rate throw, fitted to three
+  // qualitative owner observations. At the textbook A11 estimate of 0.5 the two
+  // owner targets above are unreachable, and this flies both values side by side
+  // so the coefficient can be re-read against the airframe file.
+  it('records what the fitted elevator effectiveness changed from the textbook estimate', () => {
     const withEffectiveness = (value: number): Aircraft => ({
       ...AIRCRAFT,
       derivatives: { ...AIRCRAFT.derivatives, elevatorEffectiveness: value },
     });
 
-    // 0.57 is the smallest value that brings the inverted demand inside the
-    // throw (0.987 at full throttle); 0.6 gives margin (0.938).
-    expect(pushDemand(TRIM_SPEED, 1, withEffectiveness(0.57))).toBeCloseTo(-0.9871, 4);
-    expect(pushDemand(TRIM_SPEED, 1, withEffectiveness(0.6))).toBeCloseTo(-0.9378, 4);
-    expect(equilibriumAlpha(withEffectiveness(0.6), TRIM_SPEED, -1, 1) * DEGREES)
-      .toBeCloseTo(-8.58, 2);
+    // The inverted push at the trim speed: 113 % of the stop at 0.5, 80 % at 0.7.
+    expect(pushDemand(TRIM_SPEED, 1, withEffectiveness(0.5))).toBeCloseTo(-1.12532, 4);
+    expect(pushDemand(TRIM_SPEED, 1, withEffectiveness(0.7))).toBeCloseTo(-0.8038, 4);
+    expect(equilibriumAlpha(withEffectiveness(0.5), TRIM_SPEED, -1, 1) * DEGREES)
+      .toBeCloseTo(-6.8714, 3);
+    expect(equilibriumAlpha(withEffectiveness(0.7), TRIM_SPEED, -1, 1) * DEGREES)
+      .toBeCloseTo(-10.2872, 3);
 
-    // The outside loop still does not close at 0.6 (50.7 deg) or 0.65
-    // (66.5 deg) from an inverted level entry at 18 m/s, and only closes at 0.7:
-    // 8.016 s, 28.18 m of arc, 21.87 m/s top speed.
+    // The outside loop from an inverted level entry at 18 m/s, swept across the
+    // coefficient: it does not close at 0.5 (20.3 deg), 0.6 (50.7 deg), 0.65
+    // (66.5 deg) or 0.69 (84.5 deg). Bisecting the coefficient puts the closure
+    // threshold at 0.69785, and 0.70 — the value the airframe file carries —
+    // closes it in 8.016 s over 28.18 m. The airframe file keeps two decimals, so
+    // 0.70 is the smallest value it can carry that closes the loop.
     const loopAt = (value: number) => {
       const aircraft = withEffectiveness(value);
       const speed = 18;
@@ -631,12 +684,18 @@ describe('inverted flight of the stock low-rate Ranger', () => {
         extent: bottom.position.z - top.position.z,
       };
     };
+    const at05 = loopAt(0.5);
+    expect(at05.closedAt).toBeUndefined();
+    expect(at05.sweepDegrees).toBeCloseTo(20.3, 0);
     const at06 = loopAt(0.6);
     expect(at06.closedAt).toBeUndefined();
     expect(at06.sweepDegrees).toBeCloseTo(50.7, 0);
     const at065 = loopAt(0.65);
     expect(at065.closedAt).toBeUndefined();
     expect(at065.sweepDegrees).toBeCloseTo(66.5, 0);
+    const at069 = loopAt(0.69);
+    expect(at069.closedAt).toBeUndefined();
+    expect(at069.sweepDegrees).toBeCloseTo(84.5, 0);
     const at07 = loopAt(0.7);
     expect(at07.closedAt).toBeDefined();
     expect(at07.closedAt!).toBeCloseTo(8.016, 1);
@@ -646,7 +705,7 @@ describe('inverted flight of the stock low-rate Ranger', () => {
     // Trim and stall are untouched, because neither solve reads the elevator:
     // the trim point, Cm0 and the 1 g stall speed are bit-for-bit the shipped
     // ones, since the lift curve and the drag polar are not part of the change.
-    for (const value of [0.57, 0.6, 0.7]) {
+    for (const value of [0.5, 0.7]) {
       const aircraft = withEffectiveness(value);
       expect(trimPoint(aircraft).speedMs).toBe(trimPoint(AIRCRAFT).speedMs);
       expect(trimPoint(aircraft).alphaRad).toBe(trimPoint(AIRCRAFT).alphaRad);
@@ -655,8 +714,9 @@ describe('inverted flight of the stock low-rate Ranger', () => {
     }
 
     // What does move is elevator pitch authority, at every speed: the moment of
-    // a full low-rate throw is 0.2879 N m at 9 m/s shipped and 20 % / 40 % more
-    // at 0.6 / 0.7. Rotation, the flare and the landing all read that number.
+    // a full low-rate throw is 0.2879 N m at 9 m/s at the textbook 0.5 and 40 %
+    // more at the shipped 0.7. Rotation, the flare and the landing all read that
+    // number, which is where the landing's fixed-input regression came from.
     const authority = (value: number, speed: number) => {
       const aircraft = withEffectiveness(value);
       return (

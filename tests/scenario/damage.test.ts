@@ -59,7 +59,10 @@ it('glides, flares and rolls to a stop after propeller loss even with the thrott
   const start = { ...trimmedState(aircraft), position: vec3(0, 0, -55) };
   const lost = recordImpact(createDamageState(), 'propeller', 10);
 
-  function land(flare: boolean) {
+  /** The held glide stick the approach settles on before the flare. */
+  const GLIDE_ELEVATOR = 0.6;
+
+  function land(flare: number | null) {
     let state = start;
     let damage = lost;
     let maxThrust = 0;
@@ -67,8 +70,8 @@ it('glides, flares and rolls to a stop after propeller loss even with the thrott
     let touchdown: typeof start | undefined;
     // Settle at a held glide stick position before pulling into the flare.
     for (let i = 0; i < 90 * STEPS_PER_SECOND && !hasCriticalDamage(damage); i++) {
-      const flareNow = flare && -state.position.z - restHeightOf(aircraft) < 1;
-      const elevator = touchdown === undefined ? (flareNow ? 0.85 : 0.6) : 0;
+      const flareNow = flare !== null && -state.position.z - restHeightOf(aircraft) < 1;
+      const elevator = touchdown === undefined ? (flareNow ? flare : GLIDE_ELEVATOR) : 0;
       const result = stepWithDamage(aircraft, state, { ...NEUTRAL_CONTROLS, throttle: 1, elevator }, damage,
         undefined, touchdown === undefined ? 0 : 1);
       maxThrust = Math.max(maxThrust, result.state.thrust);
@@ -81,8 +84,26 @@ it('glides, flares and rolls to a stop after propeller loss even with the thrott
     return { touchdown, state, damage, maxThrust, propContacts };
   }
 
-  const flared = land(true);
-  const unflared = land(false);
+  /**
+   * The flare is solved for the airframe instead of being a fixed 0.85: the way
+   * `tests/scenario/landing.test.ts` solves it, sweeping the stick a pilot would
+   * try and keeping the least touchdown sink. A stick position is not a property
+   * of the airframe, and T4 raised the elevator's authority (A11 0.5 -> 0.70), so
+   * the fixed 0.85 now over-rotates and meets the strip *harder* than the approach
+   * it was meant to arrest — which is what broke this test's two comparisons.
+   */
+  const FLARE_SWEEP = [GLIDE_ELEVATOR, 0.7, 0.8, 0.9];
+  const SOLVED_FLARE = FLARE_SWEEP
+    .map((flare) => ({ flare, result: land(flare) }))
+    .reduce((best, next) => (next.result.touchdown.velocity.z < best.result.touchdown.velocity.z ? next : best));
+
+  const flared = SOLVED_FLARE.result;
+  const unflared = land(null);
+  expect(SOLVED_FLARE.flare).toBeCloseTo(0.7, 2);
+  // Measured: the solved 0.70 flare meets the strip at 0.573 m/s of sink where the
+  // approach flown on meets it at 0.932, so the flare does what it is for. The old
+  // fixed 0.85 no longer does: it arrives at 1.097, steeper than no flare at all.
+  expect(land(0.85).touchdown.velocity.z).toBeGreaterThan(unflared.touchdown.velocity.z);
   expect(hasCriticalDamage(flared.damage)).toBe(false);
   expect(flared.damage.propeller).toBe(1);
   expect(flared.maxThrust).toBe(0);

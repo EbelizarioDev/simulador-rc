@@ -23,7 +23,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 1023 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
+pnpm test          # 1144 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -149,15 +149,20 @@ keyboard keep flying — a key that was already held when the device went has to
 ### Compare Ranger aerobatics
 
 In still air and with room to recover, settle the Ranger in level cruise at about 50% throttle
-and 13.6 m/s. Hold `Down` and add power with `W` as the climb starts; do not dive to build speed.
-In a separate run at the same cruise entry, hold `Right` to measure the roll. Both keys already
-command the same surface travel as a fully deflected calibrated stick. A full roll from level
-cruise takes about **3 s** at 50% throttle, measured about the body's roll axis, and it descends
-noticeably if the nose is not corrected — both as the owner flies it. The loop can miss with the
-normal throttle ramp; pitch calibration is unchanged. See the
+and 13.6 m/s. Hold `Down` and add power with `T` (full throttle at once) or `W` (the normal ramp) as
+the climb starts; do not dive to build speed. In a separate run at the same cruise entry, hold
+`Right` to measure the roll. Both keys already command the same surface travel as a fully deflected
+calibrated stick. A full roll from level cruise takes about **3 s** at 50% throttle, measured about
+the body's roll axis, and it descends noticeably if the nose is not corrected — both as the owner
+flies it. The loop now closes from level cruise with either key: **4.14 s and 14.6 m tall with `T`**,
+4.19 s with the `W` ramp, against 5.78 s and 18.4 m before the elevator calibration. Inverted, hold
+`UP` (push) and the model sustains inverted level flight on about **80 % of the push** — it flies the
+outside loop from inverted level flight in 8.0 s of path — as the owner describes it. See the
 [calibration runs and trial instructions](docs/calibration/ranger-v2-1220.md#ranger-aerobatics-viewer-keyboard-diagnosis-s1s3)
-for before/after measurements, the owner's approximate 3 s reference and why the elevator trial
-was not enabled.
+for before/after measurements, the owner's approximate 3 s reference, the inverted-flight section,
+and why the elevator **effectiveness** (A11, 0.5 → 0.70) is fitted to the owner's qualitative
+answers rather than measured: it is the smallest value at which his inverted-flight observations
+hold, and no throw, thrust, trim or other aircraft was touched.
 
 ### Try the controlled takeoff lesson (M6)
 

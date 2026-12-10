@@ -80,20 +80,28 @@ describe('stock low-rate Ranger through Pilot and AppFlight', () => {
     const result = loop('KeyT');
     expect(result.firstStepThrottle).toBe(1);
     expect(result.fullAt).toBe(0);
-    expect(result.closedAt).toBeCloseTo(5.776, 2);
-    expect(result.height).toBeCloseTo(18.351, 2);
-    expect(result.apexSpeed).toBeCloseTo(3.547, 2);
+    // Shipped (0.70): 4.136 s round, 14.583 m tall, 5.981 m/s over the top. At the
+    // textbook 0.5 it took 5.776 s, 18.351 m and 3.547 m/s.
+    expect(result.closedAt).toBeCloseTo(4.136, 2);
+    expect(result.height).toBeCloseTo(14.583, 2);
+    expect(result.apexSpeed).toBeCloseTo(5.981, 2);
     expect(Math.abs(result.exitHeightDelta)).toBeLessThan(3);
     expect(result.crashed).toBe(false);
     expect(result.releasedElevator).toBe(0);
   });
 
-  it('still ramps with W and does not close the same loop within ten seconds', () => {
+  it('ramps with W and closes the same loop, later than T', () => {
     const result = loop('KeyW');
     expect(result.firstStepThrottle).toBeCloseTo(0.554, 12);
     expect(result.fullAt).toBeCloseTo(0.45, 2);
-    expect(result.closedAt).toBeUndefined();
-    expect(result.maxSweep).toBeCloseTo(78.29, 1);
+    // The ramp now closes the loop too — 4.192 s, 14.539 m, 5.811 m/s over the
+    // top — where at 0.5 it swept 78.29 deg and never closed inside ten seconds.
+    expect(result.closedAt).toBeCloseTo(4.192, 2);
+    expect(result.maxSweep).toBeCloseTo(360.285, 1);
+    expect(result.height).toBeCloseTo(14.539, 2);
+    expect(result.apexSpeed).toBeCloseTo(5.811, 2);
+    // The pump still costs what it cost: 56 ms behind the same loop with T.
+    expect((result.closedAt as number) - 4.136).toBeCloseTo(0.056, 2);
     expect(result.crashed).toBe(false);
     expect(result.releasedElevator).toBe(0);
   });

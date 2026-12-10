@@ -125,41 +125,43 @@ describe('Ranger aerobatics through the viewer pilot', () => {
     expect(airspeed(flight.state)).toBeCloseTo(airspeed(entry), 5);
   });
 
-  // The pitch-only trial is diagnostic; its landing regression keeps it out of the data.
+  // The pitch-only trial: the previous shipped textbook estimate, kept so the
+  // fitted 0.70 has a measured before against which to be read.
   const elevatorTrial: Aircraft = {
     ...AIRCRAFT,
-    derivatives: { ...AIRCRAFT.derivatives, elevatorEffectiveness: 0.6 },
+    derivatives: { ...AIRCRAFT.derivatives, elevatorEffectiveness: 0.5 },
   };
 
-  it('reproduces the shipped loop miss and closes the same loop with trial elevator authority', () => {
+  it('closes the ramped-power loop the textbook elevator authority used to miss', () => {
     const baseline = flyManeuver('loop', 'keyboard');
     expect(baseline.entryThrottle).toBeCloseTo(0.554, 8);
     expect(baseline.throttle).toBe(1);
-    expect(baseline.turnSeconds).toBeUndefined();
-    expect(baseline.maxPathDegrees).toBeCloseTo(78.29, 1);
-    expect(baseline.verticalExtent).toBeCloseTo(32.99, 1);
-    expect(baseline.topSpeed).toBeCloseTo(4.81, 1);
+    // Shipped (0.70): the loop closes in 4.19 s, 14.54 m tall, apex 5.81 m/s. At
+    // the textbook 0.5 it swept 78.29 deg, 32.99 m and 4.81 m/s and never closed,
+    // which is the miss this task opened.
+    expect(baseline.turnSeconds).toBeCloseTo(4.192, 2);
+    expect(baseline.maxPathDegrees).toBeCloseTo(360.285, 1);
+    expect(baseline.verticalExtent).toBeCloseTo(14.539, 1);
+    expect(baseline.topSpeed).toBeCloseTo(5.811, 2);
+    expect(baseline.crashed).toBe(false);
+
     const result = flyManeuver('loop', 'keyboard', elevatorTrial);
     expect(result).toEqual(flyManeuver('loop', 'stick', elevatorTrial));
     expect(result.entryThrottle).toBeCloseTo(0.554, 8);
     expect(result.throttle).toBe(1);
-    expect(result.turnSeconds).toBeGreaterThan(4);
-    expect(result.turnSeconds).toBeLessThan(5);
-    expect(result.noseSweepDegrees).toBeGreaterThan(350);
-    expect(Math.abs(result.exitHeightDelta)).toBeLessThan(2);
-    expect(result.verticalExtent).toBeGreaterThan(14);
-    expect(result.verticalExtent).toBeLessThan(18);
-    expect(result.topSpeed).toBeGreaterThan(5);
-    expect(result.topSpeed).toBeLessThan(6);
+    expect(result.turnSeconds).toBeUndefined();
+    expect(result.maxPathDegrees).toBeCloseTo(78.29, 1);
+    expect(result.verticalExtent).toBeCloseTo(32.99, 1);
+    expect(result.topSpeed).toBeCloseTo(4.81, 1);
     expect(result.crashed).toBe(false);
   });
 
   it('distinguishes faster throttle delivery from more stick authority', () => {
     const result = flyManeuver('loop', 'keyboard', AIRCRAFT, 'notches');
     expect(result.entryThrottle).toBe(1);
-    expect(result.turnSeconds).toBeCloseTo(5.776, 2);
-    expect(result.verticalExtent).toBeCloseTo(18.351, 2);
-    expect(result.topSpeed).toBeCloseTo(3.547, 2);
+    expect(result.turnSeconds).toBeCloseTo(4.136, 2);
+    expect(result.verticalExtent).toBeCloseTo(14.583, 2);
+    expect(result.topSpeed).toBeCloseTo(5.981, 2);
   });
 
   // The owner's reference: «Unos 3 segundos» for a full roll at full aileron from level,
