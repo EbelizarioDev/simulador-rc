@@ -53,7 +53,7 @@ Real radio/controller flights remain the separate manual acceptance in S3.
 
 | ID | Task | Specs | Route | Commit |
 | --- | --- | --- | --- | --- |
-| T1 | Pure channel model: normalized/clamped inputs, trim ±20 %, expo 30 %, airframe low/high DR, direct radio throttle and the stateful console virtual ratchet, with unit tests for curves, signs, boundaries and hold-on-release | S2, S5, S6, S8 | writer | — |
+| T1 | Pure channel model: normalized/clamped inputs, trim ±20 %, expo 30 %, airframe low/high DR, direct radio throttle and the stateful console virtual ratchet, with unit tests for curves, signs, boundaries and hold-on-release | S2, S5, S6, S8 | writer | `7429fbc` |
 | T2 | Recorded-report model and fixtures: raw channel records, axis assignment, inversion and endpoints, with recorded HID integration tests and no hardware dependency | S2, S4, S8 | writer | — |
 | T3 | Browser Gamepad adapters for radio and console profiles, deterministic keyboard/device arbitration and polling integrated with the existing Pilot/core contract | S2, S3, S6, S8 | writer | — |
 | T4 | Disconnect failsafe: centre sticks, close throttle, announce the event and keep the session/keyboard alive, with integration and UI tests | S3, S7 | writer | — |
@@ -101,3 +101,9 @@ not yet recorded. That does not block the pure channel model or recorded-report 
 Radio throttle is direct and clamped to 0..1. `ThrottleRatchet` holds exactly at centre, sweeps at the declared **1.0/s** (the keyboard's existing full-throttle-key speed), clamps to 0..1 and rejects invalid stick/dt without changing its held value. Stateless invalid sticks centre and invalid radio throttle closes. No deadzone, persistence, assignment, inversion, endpoints, device polling, flaps or UI entered this task.
 
 RED was behavioral: a neutral scaffold failed **25 of 36** tests on expo, DR, trim, throttle and ratchet. GREEN: **36 passed**, TypeScript clean. Parent full verification with one worker: **42 files, 829 passed / 3 skipped**, TypeScript clean and sign-off **17 passed**, all exit 0. Both aircraft are tested against their real JSON. `Risk: none` — only two new source/test files were added and no existing helper or behavior was edited.
+
+**L9** — T2 built: `src/io/reports.ts` validates a complete recorded stream before any stateful replay, then performs semantic axis assignment, piecewise endpoint normalization, one post-normalization inversion and clamping before calling T1. Stick endpoints are `low < center < high` -> -1/0/+1; a radio lever is `low < high` -> 0/1 with no invented midpoint. Invalid raw samples degrade to centre/closed rather than throw; inversion is never applied to a degraded sample. Console replay derives dt only from record timestamps and owns a fresh `ThrottleRatchet`; a rejected stream cannot move it. No expo/trim/DR, buttons, browser timestamp, polling, persistence or universal mapping entered this layer.
+
+The two versioned JSON fixtures deliberately shuffle indices, use asymmetric endpoints and include inversion. Both declare `recording: synthetic-authored` and say they are **not real hardware recordings**; validation also admits `real-device-recording` so owner evidence can replace them without a schema change. Console replay's first delta is from time zero, an explicit convention documented in the module.
+
+RED was 48 behavioral failures against a typed throwing scaffold; GREEN is **48 passed**, with T1's **36 passed** unchanged and TypeScript clean. Parent full verification: **43 files, 877 passed / 3 skipped**, TypeScript clean and sign-off **17 passed**, all exit 0. `Risk: none` — T2 added new files and left `channels.ts` and every existing execution path untouched.

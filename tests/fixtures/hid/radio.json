@@ -1,0 +1,22 @@
+{
+  "kind": "radio",
+  "recording": "synthetic-authored",
+  "notes": "SYNTHETIC AUTHORED FIXTURE — NOT A REAL HARDWARE RECORDING. Hand-written to exercise the recorded-report model: semantic axis assignment, inversion, asymmetric endpoints, clamping and a direct throttle lever. Real radio recordings can be added at owner acceptance (T7/S3) without changing this schema.",
+  "profile": {
+    "name": "synthetic four-axis radio",
+    "notes": "Raw indices are deliberately shuffled against the semantic axes, and the endpoints are asymmetric, so a mapping guessed from array order cannot pass.",
+    "axes": {
+      "aileron": { "index": 3, "invert": true, "low": 0.12, "center": 0.48, "high": 0.86 },
+      "elevator": { "index": 0, "invert": false, "low": 0.2, "center": 0.5, "high": 0.9 },
+      "rudder": { "index": 2, "invert": false, "low": 0.1, "center": 0.55, "high": 0.95 },
+      "throttle": { "index": 1, "invert": false, "low": -1, "high": 1 }
+    }
+  },
+  "frames": [
+    { "atSeconds": 0, "axes": [0.5, -1, 0.55, 0.48] },
+    { "atSeconds": 0.25, "axes": [0.65, -0.4, 0.75, 0.67] },
+    { "atSeconds": 0.5, "axes": [1.2, 0.6, 1, 0.02] },
+    { "atSeconds": 0.75, "axes": [0.5, 0, 0.55, 0.48] },
+    { "atSeconds": 1, "axes": [-0.2, -1, -0.5, 0.3] }
+  ]
+}

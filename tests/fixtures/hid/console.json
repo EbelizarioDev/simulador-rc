@@ -1,0 +1,23 @@
+{
+  "kind": "console",
+  "recording": "synthetic-authored",
+  "notes": "SYNTHETIC AUTHORED FIXTURE — NOT A REAL HARDWARE RECORDING. Hand-written to exercise the recorded-report model for a console: shuffled axis assignment, an inverted asymmetric stick, and a spring-loaded throttle stick whose injected timestamps drive the virtual ratchet through raise, hold, lower, hold and closed. Real controller recordings can be added at owner acceptance (T7/S3) without changing this schema.",
+  "profile": {
+    "name": "synthetic four-axis console controller",
+    "notes": "The throttle stick is a stick, not a lever: it has a centre endpoint where it holds, and its motion is integrated by the ratchet over the timestamp deltas.",
+    "axes": {
+      "aileron": { "index": 2, "invert": false, "low": 0.15, "center": 0.5, "high": 0.85 },
+      "elevator": { "index": 3, "invert": true, "low": 0.25, "center": 0.5, "high": 0.75 },
+      "rudder": { "index": 0, "invert": false, "low": 0.1, "center": 0.5, "high": 0.9 },
+      "throttleStick": { "index": 1, "invert": false, "low": 0.1, "center": 0.5, "high": 0.9 }
+    }
+  },
+  "frames": [
+    { "atSeconds": 0, "axes": [0.5, 0.5, 0.5, 0.5] },
+    { "atSeconds": 0.5, "axes": [0.5, 0.9, 0.675, 0.5] },
+    { "atSeconds": 1, "axes": [0.7, 0.5, 0.5, 0.5] },
+    { "atSeconds": 1.5, "axes": [0.5, 0.3, 0.325, 0.5] },
+    { "atSeconds": 2, "axes": [0.5, 0.5, 0.5, 0.25] },
+    { "atSeconds": 2.5, "axes": [0.5, 0.1, 0.5, 0.5] }
+  ]
+}
