@@ -17,7 +17,8 @@ feature document named under "Where things are".
 - Plan and milestones: `docs/plan.md`. M1–M6 are done; **M7 (the arc) is next**, then M8, M9, M10.
 - Feature documents: `odd/tasks/*.md` (one per milestone). Latest: `controlled-takeoff.md` (M6),
   `ranger-aerobatics.md` (calibration), `damage.md` (M5), `aircraft-configurations.md` (M4).
-- Branch with everything: `feat/ranger-aerobatic-calibration` (opened as one PR against `main`).
+- Branch with M1–M6 + calibration: `feat/ranger-aerobatic-calibration`, open as **PR #1** against `main` (not merged; no CI configured).
+- Current work branch: `feat/lesson-arc` (stacked on the PR branch).
 - Dev server for trials: `npm run dev` (Vite, default http://127.0.0.1:5173/).
 - Checks: `npm run typecheck`, `npm test -- --maxWorkers=2` (the replay/presentation CPU-budget tests can
   time out with many workers), `npm run sign-off`, `npm run build`.
@@ -30,6 +31,18 @@ feature document named under "Where things are".
 - Calibration: aileron effectiveness 0.57 (roll 3.0 s), elevator effectiveness 0.70 (fitted to loop and
   inverted-flight reports), `T` key = full throttle at once. Independent verification passed.
 - Owner accepted inverted flight as good "for now"; his real inverted loop differs from the simulator's.
+
+## Where M7 stands (resume here)
+- Feature document: `odd/tasks/lesson-arc.md` (S1–S4, T1–T4). Owner-approved progression (L2): 1 controlled
+  takeoff, 2 straight and level, 3 coordinated turn holding altitude, 4 approach and landing, 5 full circuit.
+- Nothing of M7 is implemented yet. T1 (generic lesson contract + arc rules in `src/lessons/lesson.ts` and
+  `src/lessons/arc.ts`, test `tests/unit/lesson-arc.test.ts`) was launched and **cancelled before writing any
+  file** because the owner restarted Shell. Relaunch it with the same brief: keep lesson 1 and its fixtures
+  unchanged, refuse any recorded pass outside the default configuration or for the PA-18, session-only state.
+- After T1: T2 graders and fixtures for lessons 2–5 (provisional thresholds), T3 viewer integration (arc in
+  the lesson menu, unlock on pass, practice mode keeps the selector with all eight configurations), T4
+  independent verification and owner trial.
+- Open: wait for or check PR #1 feedback; the stacked branch must be rebased if PR #1 changes.
 
 ## Known debt (owner said "decide later")
 - Outside loop closes with the wing stalled at the top (apex ≈ 2.7 m/s, alpha past −13.75°).
