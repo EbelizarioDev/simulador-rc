@@ -146,6 +146,14 @@ endpoint of a device is invented in this repository. A device lost mid-flight is
 the sticks centre, the throttle closes, the HUD announces which device went, and the session and the
 keyboard keep flying — a key that was already held when the device went has to be pressed again.
 
+### Try impact damage (M5)
+
+Take off, then descend near the strip with one wing low. A tip strike can pitch the nose down;
+look for a marker on the damaged zone. A damaged wing loses lift; bent gear affects steering and
+rollout. Destruction of the propeller or motor mount ends the flight. Press `R` to return to the
+strip and check that the markers and crash notice are gone. Changing aircraft also starts a clean
+flight. Impact thresholds are provisional, not measured failure loads for either model.
+
 ### Aircraft configurations (M4)
 
 The Ranger is one of **eight generated configurations**, not eight authored aircraft. Three axes each
