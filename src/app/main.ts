@@ -122,9 +122,12 @@ import {
 } from './calibration';
 import { DEFAULT_SELECTOR_STATE, SelectorPanel } from './selector';
 import { AppFlight } from './flight';
+import { configurationEntryOf } from './configuration';
+import { CONTROLLED_TAKEOFF } from '../lessons/controlled-takeoff';
+import { TakeoffLesson } from './takeoff-lesson';
 import { HudOverlay, flightStatusRow, hudRows } from './hud';
 import { Menus } from './menus';
-import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
+import { AIRCRAFT_KEY, CAMERA_KEY, KEY_ACTIONS, Pilot } from './input';
 import { FixedStepClock } from './loop';
 import { FrameSampler, PERF_KEY, perfRows } from './perf';
 
@@ -252,6 +255,7 @@ export function startViewer(host: FrameHost): void {
       instruments: menuElement('#menu-instruments'),
       aircraft: menuElement('#menu-aircraft'),
       controls: menuElement('#legend'),
+      lesson: menuElement('#menu-lesson'),
     },
     (name) => {
       if (name === 'input') {
@@ -305,11 +309,85 @@ export function startViewer(host: FrameHost): void {
     },
   );
 
+  const setWind = (on: boolean): void => {
+    pilot.windOn = on;
+    flight.setWind(on);
+  };
+  const lessonTitle = menuElement('#lesson-title');
+  const lessonLines = menuElement('#lesson-lines');
+  const lessonStart = menuElement('#lesson-start');
+  const lessonFinish = menuElement('#lesson-finish');
+  const lessonAbort = menuElement('#lesson-abort');
+  const lessonBrief = menuElement('#lesson-brief');
+  lessonTitle.textContent = CONTROLLED_TAKEOFF.title;
+  let restoreFlight: (() => void) | undefined;
+  const renderLesson = (): void => {
+    lessonLines.replaceChildren(...lesson.lines.map((text) => {
+      const line = document.createElement('div');
+      line.textContent = text;
+      return line;
+    }));
+    lessonStart.hidden = lesson.active || lesson.hasReport;
+    lessonFinish.hidden = !lesson.active;
+    lessonAbort.hidden = !lesson.active;
+    lessonBrief.hidden = !lesson.hasReport;
+  };
+  const lesson = new TakeoffLesson({
+    enter: () => {
+      const choice = selector.choice;
+      const windOn = flight.windOn;
+      const mode = viewer.cameras.mode;
+      restoreFlight = () => {
+        selector.setLocked(false);
+        setWind(windOn);
+        selector.choose(choice);
+        viewer.cameras.setMode(mode);
+      };
+      setWind(CONTROLLED_TAKEOFF.requirements.windOn);
+      // Reuse the selector's restart path for physics, controls, sound and mesh.
+      selector.choose(DEFAULT_SELECTOR_STATE);
+      viewer.cameras.setMode('pilot-station');
+      selector.setLocked(true);
+    },
+    leave: () => {
+      restoreFlight?.();
+      restoreFlight = undefined;
+    },
+    read: () => ({
+      sample: flight.telemetry.latest(),
+      context: {
+        aircraftId: selected.id,
+        configurationId: configurationEntryOf(flight.aircraft)?.configuration.id ?? '',
+        windOn: flight.windOn,
+        cameraMode: viewer.cameras.mode,
+        crashed: flight.crashed,
+      },
+    }),
+    changed: () => {
+      renderLesson();
+      menus.set('lesson', true); // Reveal an automatic crash/invalid-attempt debrief too.
+    },
+  });
+  for (const [button, action] of [
+    [lessonStart, () => lesson.start()],
+    [lessonFinish, () => lesson.finish()],
+    [lessonAbort, () => lesson.abort()],
+    [lessonBrief, () => lesson.brief()],
+  ] as const) {
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+    button.addEventListener('click', () => { button.blur(); action(); });
+  }
+  renderLesson();
+
   window.addEventListener('keydown', (event) => {
     // Before the repeat check, because a held key is still a gesture and this is
     // idempotent: the graph is built once and only a suspended context resumes.
     audio.unlock();
     if (event.repeat) {
+      return;
+    }
+    const kind = KEY_ACTIONS[event.code]?.kind;
+    if (lesson.active && (kind === 'reset' || kind === 'wind' || event.code === CAMERA_KEY || event.code === AIRCRAFT_KEY)) {
       return;
     }
     if (event.code === CAMERA_KEY) {
@@ -454,17 +532,20 @@ export function startViewer(host: FrameHost): void {
       flight.brakes = pilot.brakes;
       flight.stepOnce();
       if (flight.crashed) audio.reset();
+      lesson.observe();
     });
 
     if (pilot.takeReset()) {
-      flight.reset();
-      restartNoticeUntil = now + RESTART_NOTICE_MS;
-      pilot.centre();
-      // `R` is not a transient: the flight is back on the strip at rest, so the
-      // sound is at rest on this frame rather than spooling down over eighty ms.
-      audio.reset();
-      // And a measurement in flight is measuring a flight that no longer exists.
-      perf.cancel('reset');
+      if (!lesson.active) {
+        flight.reset();
+        restartNoticeUntil = now + RESTART_NOTICE_MS;
+        pilot.centre();
+        // `R` is not a transient: the flight is back on the strip at rest, so the
+        // sound is at rest on this frame rather than spooling down over eighty ms.
+        audio.reset();
+        // And a measurement in flight is measuring a flight that no longer exists.
+        perf.cancel('reset');
+      }
     }
     if (pilot.windOn !== flight.windOn) {
       flight.setWind(pilot.windOn);

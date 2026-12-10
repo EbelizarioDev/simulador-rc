@@ -122,6 +122,7 @@ export function unmodelledNotes(state: SelectorState): readonly string[] {
 /** The DOM half: draws the state and reports one choice at a time. */
 export class SelectorPanel {
   private state: SelectorState;
+  private locked = false;
 
   constructor(
     private readonly root: HTMLElement,
@@ -143,12 +144,20 @@ export class SelectorPanel {
     this.render();
   }
 
-  /** Choose a model, as a click would. */
-  chooseAircraft(aircraftId: string): void {
-    this.apply(withAircraft(this.state, aircraftId));
+  get choice(): SelectorState { return this.state; }
+
+  setLocked(locked: boolean): void {
+    this.locked = locked;
+    this.render();
   }
 
-  private apply(next: SelectorState): void {
+  /** Choose a model, as a click would. */
+  chooseAircraft(aircraftId: string): void {
+    this.choose(withAircraft(this.state, aircraftId));
+  }
+
+  choose(next: SelectorState): void {
+    if (this.locked) return;
     this.state = next;
     this.render();
     this.onChange(next, aircraftFor(next));
@@ -157,6 +166,7 @@ export class SelectorPanel {
   private button(label: string, pressed: boolean, title: string, pick: () => void): HTMLElement {
     const button = document.createElement('button');
     button.type = 'button';
+    button.disabled = this.locked;
     button.textContent = label;
     button.title = title;
     button.setAttribute('aria-pressed', String(pressed));
@@ -194,7 +204,7 @@ export class SelectorPanel {
     for (const entry of AIRCRAFT_REGISTRY) {
       models.append(
         this.button(entry.label, entry.id === this.state.aircraftId, entry.label, () =>
-          this.apply(withAircraft(this.state, entry.id)),
+          this.chooseAircraft(entry.id),
         ),
       );
     }
@@ -213,7 +223,7 @@ export class SelectorPanel {
               item.label,
               item.id === this.state.selection[axis.id],
               item.summary,
-              () => this.apply(withAxisItem(this.state, axis.id, item.id)),
+              () => this.choose(withAxisItem(this.state, axis.id, item.id)),
             ),
           );
         }

@@ -125,7 +125,14 @@
       #selector .selector__choices { display: flex; gap: 0.25rem; flex-wrap: wrap; }
       #selector .selector__derived { margin-top: 0.35rem; color: var(--hud-dim); }
       #selector .selector__note { margin-top: 0.25rem; color: var(--hud-dim); font-size: 0.7rem; }
-      #selector button {
+      #menu-lesson {
+        white-space: normal;
+        max-width: min(24rem, calc(100vw - 3rem));
+        font-size: 0.78rem;
+      }
+      #lesson-lines > div { margin: 0.3rem 0; }
+      #selector button:disabled { opacity: 0.5; cursor: default; }
+      #selector button, #menu-lesson button {
         font: inherit;
         padding: 0.15rem 0.55rem;
         border: 1px solid #4a6676;
@@ -542,6 +549,7 @@
         <button type="button" data-menu="aircraft" aria-pressed="false">Aircraft</button>
         <button type="button" data-menu="controls" aria-pressed="false">Controls</button>
         <button type="button" data-menu="input" aria-pressed="false">Input (I)</button>
+        <button type="button" data-menu="lesson" aria-controls="menu-lesson" aria-pressed="false">Lección</button>
       </div>
       <div id="hud" class="panel"></div>
       <div id="menu-instruments" class="panel" hidden><div id="hud-instruments"></div></div>
@@ -549,6 +557,14 @@
         <div id="hud-aircraft"></div>
         <div id="selector"></div>
       </div>
+      <section id="menu-lesson" class="panel" aria-labelledby="lesson-title" hidden>
+        <strong id="lesson-title"></strong>
+        <div id="lesson-lines" aria-live="polite"></div>
+        <button type="button" id="lesson-start">Empezar</button>
+        <button type="button" id="lesson-finish" hidden>Finalizar</button>
+        <button type="button" id="lesson-abort" hidden>Cancelar y salir</button>
+        <button type="button" id="lesson-brief" hidden>Preparar otro intento</button>
+      </section>
     </div>
     <!--
       `white-space: pre`: every source line below is a line on screen, so keep each
@@ -564,6 +580,8 @@
       <b>P</b> measures 8 s of frame time: 2 s warmup, then 6 s collected &mdash; resize, <b>M</b> or <b>R</b> cancels a run
       flaps: a ratchet, one setting per press &mdash; only on the aircraft that have them
       menus: the buttons at the top left open the instruments, the aircraft selector (model and, for the Ranger, each axis), this legend and the input calibration
+      lesson: <b>Lección</b> opens the criteria; <b>Empezar</b> sets stock Ranger, still air and pilot-station view
+      during an attempt, reset, wind, camera and aircraft changes are locked; finish or cancel to return to free flight
       aircraft: <b>M</b> steps to the next model; the flight goes back to the strip at rest
       sound: synthesized in code, starts with your first key press or click &mdash; motor, propeller, wind (silence in the glide)
       wind: heard from where the camera listens &mdash; full in chase and cockpit, quieter from the side observer

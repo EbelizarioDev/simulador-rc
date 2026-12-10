@@ -10,7 +10,7 @@
  */
 
 /** The menus, in the order the toolbar shows them. */
-export const MENU_NAMES = ['instruments', 'aircraft', 'controls', 'input'] as const;
+export const MENU_NAMES = ['instruments', 'aircraft', 'controls', 'input', 'lesson'] as const;
 export type MenuName = (typeof MENU_NAMES)[number];
 
 /** Which menus are open when the page starts: none; the owner opens what he needs. */

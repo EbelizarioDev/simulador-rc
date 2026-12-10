@@ -178,9 +178,7 @@ export class Viewer {
     this.scene.add(this.airframe.group);
 
     const cameras = new CameraRig(aspect, this.airframe.dimensions);
-    while (cameras.mode !== mode) {
-      cameras.cycle();
-    }
+    cameras.setMode(mode);
     this.cameras = cameras;
   }
 
