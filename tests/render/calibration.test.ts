@@ -1174,6 +1174,7 @@ describe('the keys the page already had keep their meaning', () => {
       'KeyG',
       'KeyR',
       'KeyS',
+      'KeyT',
       'KeyW',
     ]);
     for (const viewKey of ['KeyC', 'KeyM', 'KeyP', CALIBRATION_KEY]) {
