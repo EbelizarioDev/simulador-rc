@@ -19,7 +19,7 @@
   },
   "propeller": {
     "thresholdJ": 0.12,
-    "critical": true,
+    "critical": false,
     "degradation": { "thrustLoss": 1 },
     "assumption": "Provisional: a swept prop disc at the motor station, with no blade phase, rotational impact energy, or fragments. Calibrate against measured prop strikes."
   }

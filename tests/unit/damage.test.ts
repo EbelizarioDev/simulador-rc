@@ -32,7 +32,7 @@ describe('structural impact damage', () => {
       expect(twice).toEqual({ ...intact, [zone]: expect.closeTo(0.75, 12) });
       const broken = recordImpact(twice, zone, 5 * threshold);
       expect(broken).toEqual({ ...intact, [zone]: 1 });
-      expect(hasCriticalDamage(broken)).toBe(zone === 'propeller' || zone === 'motorMount');
+      expect(hasCriticalDamage(broken)).toBe(zone === 'motorMount');
       expect(hasCriticalDamage(damaged)).toBe(false);
       expect(createDamageState()).toEqual({ wing: 0, gear: 0, propeller: 0, motorMount: 0 });
     },
@@ -58,6 +58,21 @@ describe('structural impact damage', () => {
       expect(maxStaticThrust(degradedAircraft(aircraft, { ...intact, [zone]: 1 }))).toBe(0);
     }
     expect(degradedAircraft(aircraft, intact)).toBe(aircraft);
+  });
+
+  it('reduces actual thrust with a damaged prop and removes residual thrust and slipstream when lost', () => {
+    const intact = createDamageState();
+    const partial = recordImpact(intact, 'propeller', zones.propeller.thresholdJ * 1.5);
+    const lost = recordImpact(partial, 'propeller', 10);
+    const start = initialState({ position: vec3(0, 0, -20), velocity: vec3(8, 0, 0), thrust: maxStaticThrust(aircraft) });
+    const open = { ...NEUTRAL_CONTROLS, throttle: 1, elevator: 0.2 };
+    const healthy = stepWithDamage(aircraft, start, open, intact);
+    const worn = stepWithDamage(aircraft, start, open, partial);
+    expect(worn.state.thrust).toBeGreaterThan(0);
+    expect(worn.state.thrust).toBeLessThan(healthy.state.thrust);
+    expect(stepWithDamage(aircraft, start, open, lost).state).toEqual(
+      step(aircraft, { ...start, thrust: 0 }, { ...open, throttle: 0 }),
+    );
   });
 
   it('preserves the old step result when airborne or rolling without an impact', () => {

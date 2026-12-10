@@ -483,8 +483,8 @@ export function startViewer(host: FrameHost): void {
       flight.damage,
     );
 
-    // The sound follows the same state: the lever the core was handed and the
-    // air-relative speed above. The adapter clamps a stalled frame itself.
+    // With the propeller gone only the wind remains. Otherwise use the pilot's
+    // lever and the air-relative speed above. The adapter clamps a stalled frame itself.
     //
     // Its loudness follows the listener too, and the listener is the point the
     // render above has just attributed to this view — so the distance is read
@@ -492,12 +492,12 @@ export function startViewer(host: FrameHost): void {
     // flight: it is a measurement of where the picture is seen from.
     const listenerDistance = viewer.cameras.listenerDistanceTo(flight.state);
     if (!flight.crashed) {
-      audio.update(flight.controls.throttle, readings.airspeed, listenerDistance, elapsed);
+      audio.update(flight.propellerLost ? 0 : flight.controls.throttle, readings.airspeed, listenerDistance, elapsed);
     }
 
     if (now - lastHud >= HUD_PERIOD_MS) {
       lastHud = now;
-      const status = flightStatusRow(flight.crashed, now < restartNoticeUntil);
+      const status = flightStatusRow(flight.crashed, now < restartNoticeUntil, flight.propellerLost);
       hud.update([
         ...(status === undefined ? [] : [status]),
         // The pilot's disconnect announcement (S7) is a row like any other: the

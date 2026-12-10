@@ -75,7 +75,7 @@ import {
 } from 'three';
 
 import { flapDeflectionRad, flownDeflectionRad, type Aircraft } from '../core/aircraft';
-import type { DamageState, DamageZone } from '../core/damage';
+import { hasLostPropeller, type DamageState, type DamageZone } from '../core/damage';
 import { steerAngle } from '../core/ground';
 import { vec3 } from '../core/frames';
 import type { ControlInputs } from '../core/forces';
@@ -1241,6 +1241,7 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
     steer,
     propeller,
     setDamage(damage) {
+      propeller.visible = propellerDisc.visible = damage === undefined || !hasLostPropeller(damage);
       if (markers === undefined) {
         if (damage === undefined || !markerZones.some((zone) => damage[zone] > 0)) return;
         markers = buildMarkers();
@@ -1296,9 +1297,11 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
       // The propeller turns at the airframe's own design rpm, so a throttle
       // change is the only thing that changes it — no invented idle, no blur. The
       // rate is the shared derivation the sound is built from, not a second copy.
-      const revolutionsPerSecond = propellerRevolutionsPerSecond(aircraft, controls.throttle);
-      propellerAngle -= 2 * Math.PI * revolutionsPerSecond * dt;
-      propeller.rotation.x = propellerAngle;
+      if (propeller.visible) {
+        const revolutionsPerSecond = propellerRevolutionsPerSecond(aircraft, controls.throttle);
+        propellerAngle -= 2 * Math.PI * revolutionsPerSecond * dt;
+        propeller.rotation.x = propellerAngle;
+      }
 
       // A tyre on the ground turns at the ground speed over its own radius: the tail wheel is
       // smaller than the mains, so it turns faster for the same roll.

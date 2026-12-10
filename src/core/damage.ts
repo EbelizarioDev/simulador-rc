@@ -51,6 +51,10 @@ export function hasCriticalDamage(damage: DamageState): boolean {
   });
 }
 
+export function hasLostPropeller(damage: DamageState): boolean {
+  return damage.propeller >= 1;
+}
+
 function powerFraction(damage: DamageState): number {
   return (1 - damage.propeller * zones.propeller.degradation.thrustLoss) *
     (1 - damage.motorMount * zones.motorMount.degradation.thrustLoss);
@@ -95,6 +99,26 @@ export function degradedAircraft(aircraft: Aircraft, damage: DamageState): Aircr
     byDamage.set(damage, result);
   }
   return result;
+}
+
+// The pitch-moment calibration uses powered trim. For a dead-stick step keep
+// the airframe's nominal thrust data for that calibration, not for propulsion.
+const deadStickAirframes = new WeakMap<Aircraft, Aircraft>();
+
+function deadStickAirframe(aircraft: Aircraft, effective: Aircraft): Aircraft {
+  let result = deadStickAirframes.get(effective);
+  if (result === undefined) {
+    result = Object.freeze({ ...effective, thrust: aircraft.thrust });
+    deadStickAirframes.set(effective, result);
+  }
+  return result;
+}
+
+function capThrust(aircraft: Aircraft, damage: DamageState, state: FlightState): FlightState {
+  const fraction = powerFraction(damage);
+  if (fraction === 1) return state;
+  const thrust = fraction === 0 ? 0 : Math.min(state.thrust, maxStaticThrust(aircraft) * fraction);
+  return thrust === state.thrust ? state : { ...state, thrust };
 }
 
 const UP = vec3(0, 0, -1);
@@ -203,8 +227,14 @@ export function stepWithDamage(
     throw new RangeError('damage threshold scale must be positive and finite');
   }
   const effective = degradedAircraft(aircraft, damage);
-  const thrust = powerFraction(damage) < 1 ? Math.min(state.thrust, maxStaticThrust(effective)) : state.thrust;
-  const next = step(effective, thrust === state.thrust ? state : { ...state, thrust }, controls, atmosphere, brakes);
+  const deadStick = powerFraction(damage) === 0;
+  const next = step(
+    deadStick ? deadStickAirframe(aircraft, effective) : effective,
+    capThrust(aircraft, damage, state),
+    deadStick ? { ...controls, throttle: 0 } : controls,
+    atmosphere,
+    brakes,
+  );
   const motor = thrustAxisOffset(aircraft);
   const reach = Math.max(aircraft.geometry.wingspan / 2 + meanChord(aircraft), magnitude(motor) + aircraft.prop.diameter / 2);
   // contactOffsets exports a NaN sentinel for the wheel that this layout does not have.
@@ -225,6 +255,7 @@ export function stepWithDamage(
 
   let depth = 0;
   for (const { zone, offset } of structuralStations(aircraft, next, motor)) {
+    if (zone === 'propeller' && hasLostPropeller(damage)) continue;
     const point = pointAt(next, offset);
     if (point.z < GROUND_PLANE_Z) continue;
     depth = Math.max(depth, point.z - GROUND_PLANE_Z);
@@ -246,6 +277,6 @@ export function stepWithDamage(
     };
   }
   if (depth > 0) motion = { ...motion, position: add(motion.position, scale(UP, depth)) };
-  if (hasCriticalDamage(accumulated) && motion.thrust !== 0) motion = { ...motion, thrust: 0 };
-  return { state: motion, damage: accumulated, impacts };
+  // A newly damaged prop cannot carry its pre-impact thrust into the next tick.
+  return { state: capThrust(aircraft, accumulated, motion), damage: accumulated, impacts };
 }

@@ -30,7 +30,7 @@
 
 import { STILL_AIR, gustyAir, type Atmosphere } from '../core/atmosphere';
 import type { Aircraft } from '../core/aircraft';
-import { createDamageState, degradedAircraft, hasCriticalDamage, stepWithDamage, type ImpactEvent } from '../core/damage';
+import { createDamageState, degradedAircraft, hasCriticalDamage, hasLostPropeller, stepWithDamage, type ImpactEvent } from '../core/damage';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
 import { RIGHT, quatFromAxisAngle, vec3, type Vec3 } from '../core/frames';
 import { restHeight, restingPitchRad } from '../core/ground';
@@ -122,6 +122,8 @@ export class AppFlight {
   get impacts(): readonly ImpactEvent[] { return this.stepImpacts; }
 
   get crashed(): boolean { return hasCriticalDamage(this.zoneDamage); }
+
+  get propellerLost(): boolean { return hasLostPropeller(this.zoneDamage); }
 
   get telemetry(): Pick<TelemetryRecorder, 'frames' | 'latest' | 'size'> { return this.recorder; }
 

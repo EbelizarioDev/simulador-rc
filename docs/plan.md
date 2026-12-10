@@ -107,8 +107,9 @@ The eight combinations are generated, not authored. The default configuration
 
 Four zones — propeller, motor mount, wing, gear. Each zone declares: impact energy
 threshold, which parameters it degrades, and whether it is critical. Damage is emergent
-from impact point and energy, never scripted. Critical damage (propeller or mount
-destroyed) ends the flight. Damage never persists across flights.
+from impact point and energy, never scripted. Propeller damage reduces thrust; a destroyed
+propeller produces none and no longer collides, but the pilot can glide and land with sufficient
+airspeed. Only destruction of the motor mount ends the flight. Damage never persists across flights.
 
 ### 3.4 Telemetry frame (`sim/telemetry`)
 
@@ -187,7 +188,9 @@ Acceptance: each axis measurably changes flight (documented per-axis test in
 **M5 · Damage.** Impact detection by zone and energy, parameter degradation, critical
 damage ending the flight, minimal visual markers. Acceptance: the wing-strike chain
 (wing contact → pitch change → motor into ground → propeller destroyed) emerges from the
-physics with no scripting; zero damage is carried between flights.
+physics with no scripting. A lost propeller is hidden and reported in the HUD without a crash
+notice unless the motor mount is also destroyed. A pilot can glide, flare, and land without
+power. A new flight restores the propeller and carries no damage forward.
 
 ### F3 — Teaching
 

@@ -14,3 +14,7 @@ T3 (S1, S2) Trial documented in d77e2c8. Automated checks passed; owner confirme
 L1: Continúa entonces en lo que sigue
 L2: Updated the renderer wiring assertion to require the damage argument alongside the existing state, elapsed-time clamp and controls. Typecheck, full suite (1106 passed, 3 skipped), sign-off (17 passed), and production build succeeded. Independent verifier could not start under the background-subagent policy. At that point the live WebGL appearance had not been checked.
 L3: Owner confirmed marker visibility in the browser: «Si te refieres a las esferas de color que aparecen cuando algo se golpea, si, se pueden ver».
+
+## Emergency glide amendment
+S3. «planee dependiendo de su velocidad horizontal para poder aterrizar de regreso en algún lado como emergencia». Confirmed: partial prop damage reduces thrust; destroyed prop means no thrust but continued controlled flight. Destroyed mount remains critical.
+T4 (S3) Implement and verify recoverable prop strikes, including visible state and updated M5 contract.

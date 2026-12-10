@@ -150,9 +150,12 @@ keyboard keep flying — a key that was already held when the device went has to
 
 Take off, then descend near the strip with one wing low. A tip strike can pitch the nose down;
 look for a marker on the damaged zone. A damaged wing loses lift; bent gear affects steering and
-rollout. Destruction of the propeller or motor mount ends the flight. Press `R` to return to the
-strip and check that the markers and crash notice are gone. Changing aircraft also starts a clean
-flight. Impact thresholds are provisional, not measured failure loads for either model.
+rollout. Propeller damage reduces thrust. If the propeller is destroyed, the blades disappear,
+the HUD says “Propeller lost — glide and land,” and opening the throttle produces no thrust.
+Keep enough airspeed to glide to a landing; the flight ends only if the motor mount is destroyed.
+Press `R` to return to the strip with the propeller restored and no damage or crash notice.
+Changing aircraft also starts a clean flight. Impact thresholds are provisional, not measured
+failure loads for either model.
 
 ### Aircraft configurations (M4)
 

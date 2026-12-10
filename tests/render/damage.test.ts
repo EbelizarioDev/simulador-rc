@@ -15,11 +15,11 @@ const bankedDescent = initialState({
   velocity: vec3(13, 0, 6),
 });
 
-it('carries wing damage into the physical propeller strike, then stops and restarts cleanly', () => {
+it('carries wing damage into the physical propeller strike, then keeps stepping and restarts cleanly', () => {
   const flight = new AppFlight();
   flight.state = bankedDescent;
   const trace = [];
-  for (let step = 0; step < 250 && !flight.crashed; step++) {
+  for (let step = 0; step < 250 && !flight.crashed && flight.damage.propeller < 1; step++) {
     const before = flight.state;
     flight.stepOnce();
     if (flight.impacts.length > 0) {
@@ -35,7 +35,8 @@ it('carries wing damage into the physical propeller strike, then stops and resta
   expect(flight.damage.wing).toBeGreaterThanOrEqual(first.damage.wing);
   expect(flight.impacts.some(({ zone }) => zone === 'propeller')).toBe(true);
   expect(flight.damage.propeller).toBe(1);
-  expect(flight.crashed).toBe(true);
+  expect(flight.propellerLost).toBe(true);
+  expect(flight.crashed).toBe(false);
   expect(flight.state.thrust).toBe(0);
   const final = flight.state;
   const recording = flight.telemetry.frames();
@@ -45,17 +46,39 @@ it('carries wing damage into the physical propeller strike, then stops and resta
   expect(flight.telemetry.latest()?.damage).toEqual({ modelled: true, zones: flight.damage });
   flight.controls = { ...NEUTRAL_CONTROLS, throttle: 1 };
   flight.stepOnce();
-  expect(flight.state).toBe(final);
-  expect(flight.telemetry.frames()).toEqual(recording);
+  expect(flight.state.time).toBeGreaterThan(final.time);
+  expect(flight.state.thrust).toBe(0);
+  expect(flight.impacts.some(({ zone }) => zone === 'propeller')).toBe(false);
   flight.reset();
   expect(flight.damage).toEqual(createDamageState());
   expect(flight.impacts).toEqual([]);
+  expect(flight.propellerLost).toBe(false);
   expect(flight.crashed).toBe(false);
   expect(flight.state).toEqual(stripState(AIRCRAFT));
   expect(flight.telemetry.size()).toBe(1);
   expect(flight.telemetry.latest()?.contacts).toEqual([]);
   flight.stepOnce();
   expect(flight.state.time).toBeGreaterThan(0);
+});
+
+it('still stops the flight on a destroyed motor mount', () => {
+  const flight = new AppFlight();
+  flight.state = initialState({
+    position: vec3(0, 0, -0.53),
+    attitude: quatFromAxisAngle(vec3(0, 1, 0), -Math.PI / 2),
+    velocity: vec3(0, 0, 5),
+    thrust: 2,
+  });
+  flight.stepOnce();
+  expect(flight.damage.motorMount).toBe(1);
+  expect(flight.damage.propeller).toBe(0);
+  expect(flight.crashed).toBe(true);
+  expect(flight.state.thrust).toBe(0);
+  const stopped = flight.state;
+  const recording = flight.telemetry.frames();
+  flight.stepOnce();
+  expect(flight.state).toBe(stopped);
+  expect(flight.telemetry.frames()).toEqual(recording);
 });
 
 it('preserves ordinary wind and control behavior away from contact', () => {
@@ -76,8 +99,9 @@ it('uses the selected material threshold and discards the previous flight on sel
   if (balsa === undefined) throw new Error('missing balsa configuration');
   const flight = new AppFlight();
   flight.state = bankedDescent;
-  for (let step = 0; step < 250 && !flight.crashed; step++) flight.stepOnce();
-  expect(flight.crashed).toBe(true);
+  for (let step = 0; step < 250 && !flight.crashed && flight.damage.propeller < 1; step++) flight.stepOnce();
+  expect(flight.damage.propeller).toBe(1);
+  expect(flight.crashed).toBe(false);
   flight.selectAircraft(balsa.aircraft);
   expect(flight.damage).toEqual(createDamageState());
   expect(flight.impacts).toEqual([]);
@@ -108,7 +132,15 @@ it('shows only damaged zones and clears the markers when the flight restarts', (
         expect(model.group.getObjectByName(`damage-${candidate}`)?.visible).toBe(candidate === zone);
       }
     }
+    model.setDamage(recordImpact(intact, 'propeller', 0.18));
+    expect(model.propeller.visible).toBe(true);
+    model.setDamage(recordImpact(intact, 'propeller', 10));
+    model.update(bankedDescent, 0.04, { ...NEUTRAL_CONTROLS, throttle: 1 });
+    expect(model.propeller.visible).toBe(false);
+    expect(model.group.getObjectByName('propellerDisc')?.visible).toBe(false);
     model.setDamage(intact);
+    expect(model.propeller.visible).toBe(true);
+    expect(model.group.getObjectByName('propellerDisc')?.visible).toBe(true);
     for (const zone of zones) expect(model.group.getObjectByName(`damage-${zone}`)?.visible).toBe(false);
   } finally {
     disposeAirframe(model);
@@ -117,6 +149,8 @@ it('shows only damaged zones and clears the markers when the flight restarts', (
 
 it('shows one crash or restart notice, and nothing during an ordinary flight', () => {
   expect(flightStatusRow(false, false)).toBeUndefined();
+  expect(flightStatusRow(false, false, true)).toEqual({ label: 'Flight', value: 'Propeller lost — glide and land' });
+  expect(flightStatusRow(true, false, true)).toEqual({ label: 'Flight', value: 'Crashed — press R to restart' });
   expect(flightStatusRow(true, false)).toEqual({ label: 'Flight', value: 'Crashed — press R to restart' });
   expect(flightStatusRow(false, true)).toEqual({ label: 'Flight', value: 'Restarted on the strip' });
 });
