@@ -203,9 +203,14 @@ unlocked from the start with the other seven configurations. Acceptance: the arc
 walked start to finish; a lesson cannot be passed in a non-default configuration.
 
 **M8 · Diagnosis.** Rule-based causal explanations from the 5 s buffer: stall, excessive
-sink rate, crosswind, aft CG, damage-induced loss of thrust, insufficient airspeed on
-approach. Acceptance: every rule cites only recorded quantities, and each rule has one
-passing fixture and one failing fixture.
+sink rate, crosswind, damage-induced loss of thrust, insufficient airspeed on approach.
+Acceptance: every rule cites only recorded quantities, and each rule has one passing
+fixture and one failing fixture.
+
+*Amended at M8 (owner decision, `docs/wayfinder/m8-diagnosis.md`):* **aft CG is dropped**.
+The model fixes the CG and no configuration axis moves it, so no recorded quantity could
+back that rule (ADR-0003). It returns only with a milestone that lets the CG move. The
+frame gained the wind vector so the crosswind rule can cite it.
 
 ### F4 — Product
 
