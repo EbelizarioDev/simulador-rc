@@ -131,6 +131,10 @@
         font-size: 0.78rem;
       }
       #lesson-lines > div { margin: 0.3rem 0; }
+      #lesson-list { display: flex; flex-direction: column; align-items: stretch; gap: 0.2rem; margin: 0.4rem 0; }
+      #lesson-list button { text-align: left; }
+      #lesson-list button:disabled { opacity: 0.5; cursor: default; }
+      #lesson-list button[aria-pressed="true"] { background: #2f6f8f; border-color: #7fc4e4; font-weight: 700; }
       #selector button:disabled { opacity: 0.5; cursor: default; }
       #selector button, #menu-lesson button {
         font: inherit;
@@ -141,7 +145,7 @@
         color: var(--hud-fg);
         cursor: pointer;
       }
-      #selector button:hover { background: rgba(255, 255, 255, 0.1); }
+      #selector button:hover, #lesson-list button:not(:disabled):hover { background: rgba(255, 255, 255, 0.1); }
       #selector button[aria-pressed="true"] { background: #2f6f8f; border-color: #7fc4e4; font-weight: 700; }
 
       #legend[hidden] {
@@ -558,6 +562,7 @@
         <div id="selector"></div>
       </div>
       <section id="menu-lesson" class="panel" aria-labelledby="lesson-title" hidden>
+        <div id="lesson-list" role="group" aria-label="Lecciones"></div>
         <strong id="lesson-title"></strong>
         <div id="lesson-lines" aria-live="polite"></div>
         <button type="button" id="lesson-start">Empezar</button>
@@ -580,8 +585,11 @@
       <b>P</b> measures 8 s of frame time: 2 s warmup, then 6 s collected &mdash; resize, <b>M</b> or <b>R</b> cancels a run
       flaps: a ratchet, one setting per press &mdash; only on the aircraft that have them
       menus: the buttons at the top left open the instruments, the aircraft selector (model and, for the Ranger, each axis), this legend and the input calibration
-      lesson: <b>Lección</b> opens the criteria; <b>Empezar</b> sets stock Ranger, still air and pilot-station view
-      during an attempt, reset, wind, camera and aircraft changes are locked; finish or cancel to return to free flight
+      lesson: <b>Lección</b> lists the five lessons in order (🔒 locked until the one before is passed; passes last for this page session only) and <b>Práctica libre</b>, open from the start
+      <b>Empezar</b> sets the stock Ranger (the default configuration), still air and the pilot-station view; lessons 1 and 5 start on the runway, 2&ndash;4 in the air
+      the criteria show before the flight and the debrief with measured evidence per phase after it; lessons 4 and 5 end by themselves once the aircraft has stopped after landing
+      during an attempt, reset, wind, camera and aircraft changes are locked (brakes, throttle and sticks are not); finish or cancel to return to free flight
+      practice: the other seven configurations are flown from the Aircraft menu; a lesson is never passed outside the default one
       aircraft: <b>M</b> steps to the next model; the flight goes back to the strip at rest
       sound: synthesized in code, starts with your first key press or click &mdash; motor, propeller, wind (silence in the glide)
       wind: heard from where the camera listens &mdash; full in chase and cockpit, quieter from the side observer

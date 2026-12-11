@@ -7,6 +7,7 @@
  * the caller's data; recording a pass is the arc's job (`arc.ts`).
  */
 import type { TelemetryFrame } from '../sim/telemetry';
+import type { StartPlacement } from './measures';
 
 /** One recorded sample. A grader may read only the fields it needs (it accepts a narrower pick). */
 export type LessonSample = TelemetryFrame;
@@ -34,6 +35,14 @@ export interface LessonDefinition {
   readonly requirements: LessonRequirements;
   /** How criteria combine; lesson 1 declares "all" in its JSON, which widens to string. */
   readonly passCondition: string;
+  /** The recorded timeline may not skip more than this between samples (also what the viewer watches live). */
+  readonly sampling: { readonly maxGapSeconds: number };
+  /** Where the attempt starts in the air; absent for the lessons that start on the strip (1 and 5). */
+  readonly start?: StartPlacement;
+  /** Ground contact constants of the landing lessons (4 and 5). */
+  readonly measurement?: { readonly restHeightM: number; readonly contactHeightM: number };
+  /** The criteria shown before flight and the thresholds the grader reads, keyed by phase. */
+  readonly criteria: Readonly<Record<string, unknown>>;
 }
 
 export type LessonInvalidReason = 'telemetry' | 'conditions' | 'crashed';

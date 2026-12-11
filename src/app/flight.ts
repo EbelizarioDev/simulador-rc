@@ -32,10 +32,11 @@ import { STILL_AIR, gustyAir, type Atmosphere } from '../core/atmosphere';
 import type { Aircraft } from '../core/aircraft';
 import { createDamageState, degradedAircraft, hasCriticalDamage, hasLostPropeller, stepWithDamage, type ImpactEvent } from '../core/damage';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
-import { RIGHT, quatFromAxisAngle, vec3, type Vec3 } from '../core/frames';
+import { DOWN, RIGHT, quatFromAxisAngle, vec3, type Vec3 } from '../core/frames';
 import { restHeight, restingPitchRad } from '../core/ground';
 import { initialState, type FlightState } from '../core/simulation';
 import { defaultAircraft } from '../data/aircraft/registry';
+import type { StartPlacement } from '../lessons/measures';
 import { createTelemetryRecorder, type TelemetryRecorder } from '../sim/telemetry';
 import { configurationEntryOf } from './configuration';
 import { readingsFrom, type Readings } from './readings';
@@ -153,7 +154,26 @@ export class AppFlight {
 
   /** Back to the strip, at rest, sticks centred: what `R` does. */
   reset(): void {
-    this.state = stripState(this.aircraft);
+    this.begin(stripState(this.aircraft));
+  }
+
+  /**
+   * Start in the air at the placement a lesson declares: level, on its heading, at its speed over the
+   * ground (still air), sticks centred, no damage — and a **fresh telemetry recording** that begins
+   * there, so the attempt's first recorded frame is the placement at t = 0, never the strip.
+   */
+  startAt(start: StartPlacement): void {
+    const heading = start.headingDeg * Math.PI / 180;
+    this.begin(initialState({
+      position: vec3(start.northM, start.eastM, -start.heightM),
+      velocity: vec3(start.airspeedMs * Math.cos(heading), start.airspeedMs * Math.sin(heading), 0),
+      attitude: quatFromAxisAngle(DOWN, heading),
+    }));
+  }
+
+  /** The state a flight begins from: sticks centred, brakes off, no damage, a new recording. */
+  private begin(state: FlightState): void {
+    this.state = state;
     this.controls = NEUTRAL_CONTROLS;
     this.brakes = 0;
     this.zoneDamage = createDamageState();

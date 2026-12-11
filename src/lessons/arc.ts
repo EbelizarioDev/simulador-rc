@@ -9,7 +9,8 @@
  *   storage belongs to M9, and a new page session starts a new arc.
  *
  * Practice mode is not part of the ordering: it is unlocked from the start with all
- * eight configurations (S1). This module only states that; the viewer wires it (T3).
+ * eight configurations (S1). This module only states that; the viewer wires it in `src/app/lesson-session.ts`
+ * and `src/app/lesson-menu.ts` (M7 T3).
  */
 import { CONFIGURATIONS, DEFAULT_CONFIGURATION_ID } from '../data/config';
 import { RANGER_ID } from '../data/aircraft/registry';

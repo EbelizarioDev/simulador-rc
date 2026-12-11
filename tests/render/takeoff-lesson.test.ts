@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { Vector3 } from 'three';
-import { TakeoffLesson } from '../../src/app/takeoff-lesson';
+import { LessonSession } from '../../src/app/lesson-session';
 import { AppFlight } from '../../src/app/flight';
 import { defaultAircraft } from '../../src/data/aircraft/registry';
+import type { LessonSample } from '../../src/lessons/lesson';
 import { CameraRig, CAMERA_MODES } from '../../src/render/cameras';
 import { buildAirframe, disposeAirframe } from '../../src/render/airframe';
 import { nedToThree } from '../../src/render/frame';
@@ -16,7 +17,8 @@ function setup() {
   let sample = passing.samples[0];
   const enter = vi.fn(() => { sample = passing.samples[0]; context = { ...passing.context }; });
   const leave = vi.fn();
-  const lesson = new TakeoffLesson({ enter, leave, read: () => ({ context, sample }), changed: vi.fn() });
+  // The recorded fixture keeps only the fields lesson 1 grades; frames are cast, never rewritten.
+  const lesson = new LessonSession({ enter, leave, read: () => ({ context, sample: sample as unknown as LessonSample }), changed: vi.fn() });
   const feed = (frames: typeof passing.samples) => {
     for (const next of frames) {
       sample = next;
@@ -64,7 +66,7 @@ describe('controlled takeoff in the viewer', () => {
 
   it('keeps the runway evidence after the live telemetry recorder has overwritten it', () => {
     const flight = new AppFlight(true);
-    const lesson = new TakeoffLesson({
+    const lesson = new LessonSession({
       enter: () => { flight.setWind(false); flight.reset(); },
       leave: () => flight.setWind(true),
       read: () => ({

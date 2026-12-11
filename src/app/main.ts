@@ -122,12 +122,12 @@ import {
 } from './calibration';
 import { DEFAULT_SELECTOR_STATE, SelectorPanel } from './selector';
 import { AppFlight } from './flight';
-import { configurationEntryOf } from './configuration';
-import { CONTROLLED_TAKEOFF } from '../lessons/controlled-takeoff';
-import { TakeoffLesson } from './takeoff-lesson';
+import { lessonFlightHost } from './lesson-flight';
+import { LessonList } from './lesson-menu';
+import { LessonSession, lockedDuringAttempt } from './lesson-session';
 import { HudOverlay, flightStatusRow, hudRows } from './hud';
 import { Menus } from './menus';
-import { AIRCRAFT_KEY, CAMERA_KEY, KEY_ACTIONS, Pilot } from './input';
+import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
 import { FrameSampler, PERF_KEY, perfRows } from './perf';
 
@@ -319,55 +319,33 @@ export function startViewer(host: FrameHost): void {
   const lessonFinish = menuElement('#lesson-finish');
   const lessonAbort = menuElement('#lesson-abort');
   const lessonBrief = menuElement('#lesson-brief');
-  lessonTitle.textContent = CONTROLLED_TAKEOFF.title;
-  let restoreFlight: (() => void) | undefined;
   const renderLesson = (): void => {
+    lessonTitle.textContent = lesson.selectedLesson?.title ?? 'Práctica libre';
     lessonLines.replaceChildren(...lesson.lines.map((text) => {
       const line = document.createElement('div');
       line.textContent = text;
       return line;
     }));
-    lessonStart.hidden = lesson.active || lesson.hasReport;
+    lessonStart.hidden = lesson.active || lesson.hasReport || lesson.selectedLesson === undefined;
     lessonFinish.hidden = !lesson.active;
     lessonAbort.hidden = !lesson.active;
     lessonBrief.hidden = !lesson.hasReport;
+    lessonList.render();
   };
-  const lesson = new TakeoffLesson({
-    enter: () => {
-      const choice = selector.choice;
-      const windOn = flight.windOn;
-      const mode = viewer.cameras.mode;
-      restoreFlight = () => {
-        selector.setLocked(false);
-        setWind(windOn);
-        selector.choose(choice);
-        viewer.cameras.setMode(mode);
-      };
-      setWind(CONTROLLED_TAKEOFF.requirements.windOn);
-      // Reuse the selector's restart path for physics, controls, sound and mesh.
-      selector.choose(DEFAULT_SELECTOR_STATE);
-      viewer.cameras.setMode('pilot-station');
-      selector.setLocked(true);
-    },
-    leave: () => {
-      restoreFlight?.();
-      restoreFlight = undefined;
-    },
-    read: () => ({
-      sample: flight.telemetry.latest(),
-      context: {
-        aircraftId: selected.id,
-        configurationId: configurationEntryOf(flight.aircraft)?.configuration.id ?? '',
-        windOn: flight.windOn,
-        cameraMode: viewer.cameras.mode,
-        crashed: flight.crashed,
-      },
-    }),
+  // The arc and its session-only pass state live in `lesson` (a `LessonArc` inside); the flight
+  // wiring enters every lesson in the default configuration (S2) and gives practice back after it.
+  const lesson: LessonSession = new LessonSession(lessonFlightHost({
+    flight,
+    selector,
+    aircraftId: () => selected.id,
+    setWind,
+    cameras: () => viewer.cameras,
     changed: () => {
       renderLesson();
       menus.set('lesson', true); // Reveal an automatic crash/invalid-attempt debrief too.
     },
-  });
+  }));
+  const lessonList = new LessonList(menuElement('#lesson-list'), lesson);
   for (const [button, action] of [
     [lessonStart, () => lesson.start()],
     [lessonFinish, () => lesson.finish()],
@@ -386,8 +364,7 @@ export function startViewer(host: FrameHost): void {
     if (event.repeat) {
       return;
     }
-    const kind = KEY_ACTIONS[event.code]?.kind;
-    if (lesson.active && (kind === 'reset' || kind === 'wind' || event.code === CAMERA_KEY || event.code === AIRCRAFT_KEY)) {
+    if (lesson.active && lockedDuringAttempt(event.code)) {
       return;
     }
     if (event.code === CAMERA_KEY) {

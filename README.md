@@ -3,8 +3,9 @@
 A flight simulator for RC pilots, built from the physics up. What exists today is the
 **headless flight core** — a deterministic 6DOF model of one real airframe that can explain a
 crash instead of hiding it — and the first slice of milestone M2: a 3D viewer in the browser that
-flies that same model with no second physics path anywhere (see [Fly it](#fly-it)). There is no
-lesson arc and no airframe editor yet; what M3 adds is the input layer — a radio and a console
+flies that same model with no second physics path anywhere (see [Fly it](#fly-it)). The five-lesson
+training arc is in the viewer too (see [Try the lesson arc](#try-the-lesson-arc-m7)); there is no airframe
+editor yet; what M3 adds is the input layer — a radio and a console
 controller, calibrated by the owner on the page itself. The owner judges the model by flying it, so
 both ways of flying it exist and they fly the same model.
 
@@ -164,13 +165,30 @@ and why the elevator **effectiveness** (A11, 0.5 → 0.70) is fitted to the owne
 answers rather than measured: it is the smallest value at which his inverted-flight observations
 hold, and no throw, thrust, trim or other aircraft was touched.
 
-### Try the controlled takeoff lesson (M6)
+### Try the lesson arc (M7)
 
-Open **Lección** to see the provisional pass criteria. **Empezar** places the default Ranger
-on the runway in still air, viewed from the pilot station. Track the runway, lift off and establish
-a climb, then press **Finalizar** to compare the recorded ground run and climb with their targets.
-A submitted pass counts for this page session only. **Cancelar y salir** abandons the attempt
-without a pass. After either action, free flight resumes on the runway with your previous settings.
+Open **Lección** (top left). The menu lists the five lessons in order and **Práctica libre**:
+
+1. Despegue controlado · 2. Vuelo recto y nivelado · 3. Viraje coordinado con altura constante ·
+4. Aproximación y aterrizaje · 5. Circuito completo: despegue, circuito y aterrizaje.
+
+Only lesson 1 is open at the start; each next lesson shows 🔒 *(bloqueada)* until you pass the one before
+it, and the pass lasts for this page session only (nothing is stored). **Práctica libre** is open from the
+start and is the ordinary free flight: the **Aircraft menu** keeps the selector with all eight Ranger
+configurations (and the Cub), and nothing is graded there.
+
+Pick a lesson to read its provisional pass criteria before flying, then press **Empezar**. Every lesson is
+flown with the **default Ranger** (foam / electric / tricycle), in still air, from the pilot-station view:
+starting an attempt switches the selector to that configuration for you, and a pass is never recorded in any
+other one (the attempt is declared invalid if the conditions change). Lessons 1 and 5 start on the runway;
+lessons 2–4 start in the air at the placement their criteria describe (heading north, over the threshold,
+or on final 80 m out), and you open the throttle yourself (`W`/`T`). The brakes (`B`) work in every lesson.
+
+Press **Finalizar** when you have flown the exercise and the debrief compares each phase with its target using
+the measured numbers (e.g. runway run vs. climb for lesson 1; approach, touchdown and rollout for 4 and 5).
+Landing lessons (4 and 5) end by themselves once the aircraft has stopped after touching down, because the
+rollout is part of the grade. **Cancelar y salir** abandons an attempt without a pass. After either action,
+free flight resumes on the runway with your previous settings.
 
 ### Try impact damage (M5)
 

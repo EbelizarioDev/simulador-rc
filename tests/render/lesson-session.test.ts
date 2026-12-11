@@ -1,0 +1,376 @@
+/**
+ * The lesson arc in the viewer (M7 T3, S1–S3): the session that walks the five lessons, the
+ * wiring that enters one, and the airborne start. Flights are the recorded fixtures (the same
+ * grading path as the viewer's: telemetry samples through the arc) or the real `AppFlight`.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AppFlight } from '../../src/app/flight';
+import { lessonFlightHost } from '../../src/app/lesson-flight';
+import { LessonSession, PRACTICE_ID, lockedDuringAttempt, type LessonSessionHost } from '../../src/app/lesson-session';
+import { DEFAULT_SELECTOR_STATE, SelectorPanel, aircraftFor, withAxisItem } from '../../src/app/selector';
+import { configurationEntryOf } from '../../src/app/configuration';
+import { PA18_ID, RANGER_ID } from '../../src/data/aircraft/registry';
+import { CONFIGURATIONS, DEFAULT_CONFIGURATION_ID } from '../../src/data/config';
+import { LESSON_REGISTRY, LessonArc, PRACTICE_MODE } from '../../src/lessons/arc';
+import { STRAIGHT_AND_LEVEL } from '../../src/lessons/straight-and-level';
+import { APPROACH_AND_LANDING } from '../../src/lessons/approach-and-landing';
+import type { Lesson, LessonAttemptContext, LessonSample } from '../../src/lessons/lesson';
+import controlledPassing from '../fixtures/lessons/controlled-takeoff-passing.json';
+import controlledFailing from '../fixtures/lessons/controlled-takeoff-failing.json';
+import straightPassing from '../fixtures/lessons/straight-and-level-passing.json';
+import straightFailing from '../fixtures/lessons/straight-and-level-failing.json';
+import turnPassing from '../fixtures/lessons/coordinated-turn-passing.json';
+import turnFailing from '../fixtures/lessons/coordinated-turn-failing.json';
+import landingPassing from '../fixtures/lessons/approach-and-landing-passing.json';
+import landingFailing from '../fixtures/lessons/approach-and-landing-failing.json';
+import circuitPassing from '../fixtures/lessons/full-circuit-passing.json';
+import circuitFailing from '../fixtures/lessons/full-circuit-failing.json';
+
+interface Fixture { samples: unknown; context: LessonAttemptContext }
+const arcFlights: readonly { id: string; passing: Fixture; failing: Fixture }[] = [
+  { id: 'controlled-takeoff', passing: controlledPassing, failing: controlledFailing },
+  { id: 'straight-and-level', passing: straightPassing, failing: straightFailing },
+  { id: 'coordinated-turn', passing: turnPassing, failing: turnFailing },
+  { id: 'approach-and-landing', passing: landingPassing, failing: landingFailing },
+  { id: 'full-circuit', passing: circuitPassing, failing: circuitFailing },
+];
+const framesOf = (fixture: Fixture) => fixture.samples as readonly LessonSample[];
+
+/** A viewer whose flight is a recorded fixture: `enter` loads the first frame, `play` feeds the rest. */
+function recordedViewer(arc = new LessonArc()) {
+  let sample: LessonSample | undefined;
+  let context: LessonAttemptContext = controlledPassing.context;
+  let fixture: Fixture = controlledPassing;
+  const entered: string[] = [];
+  const left = vi.fn();
+  const host: LessonSessionHost = {
+    enter: (lesson: Lesson) => { entered.push(lesson.id); sample = framesOf(fixture)[0]; context = { ...fixture.context }; },
+    leave: left,
+    read: () => ({ sample, context }),
+    changed: vi.fn(),
+  };
+  const session = new LessonSession(host, arc);
+  return {
+    session, entered, left,
+    /** Pick the flight the pilot is about to fly, then start the attempt. */
+    startWith: (next: Fixture) => { fixture = next; session.start(); },
+    /** Feed the recorded frames one by one, as the fixed step does (each seen twice, like a repeated latest frame). */
+    play: (frames = framesOf(fixture).slice(1)) => {
+      for (const next of frames) {
+        if (!session.active) return;
+        sample = next;
+        session.observe();
+        session.observe();
+      }
+    },
+    change: (next: Partial<LessonAttemptContext>) => { context = { ...context, ...next }; },
+  };
+}
+
+const status = (session: LessonSession) => session.arc.lessons.map(({ order, title, status: state }) => `${order} ${title} ${state}`);
+
+describe('the lesson menu lists the arc (S3) and its locks (S1)', () => {
+  it('lists the five lessons in the owner-approved order, only the first one open, practice open from the start', () => {
+    const { session } = recordedViewer();
+    expect(status(session)).toEqual([
+      '1 Despegue controlado unlocked',
+      '2 Vuelo recto y nivelado locked',
+      '3 Viraje coordinado con altura constante locked',
+      '4 Aproximación y aterrizaje locked',
+      '5 Circuito completo: despegue, circuito y aterrizaje locked',
+    ]);
+    expect(session.arc.lessons.map(({ id }) => id)).toEqual(arcFlights.map(({ id }) => id));
+    expect(PRACTICE_MODE.unlocked).toBe(true);
+    expect(PRACTICE_MODE.configurationIds).toHaveLength(8);
+    expect(session.select(PRACTICE_ID)).toBe(true);
+  });
+
+  it('refuses to open or start a locked lesson', () => {
+    const { session, entered } = recordedViewer();
+    expect(session.select('straight-and-level')).toBe(false);
+    expect(session.selectedId).toBe('controlled-takeoff');
+    expect(session.lines[0]).toBe('Empezar en la pista, mantener la dirección durante la carrera y establecer un ascenso. El informe separará la carrera del ascenso.');
+    expect(entered).toEqual([]);
+  });
+
+  it('practice is open at the start, offers no attempt and says the eight configurations stay in the Aircraft menu', () => {
+    const { session, entered } = recordedViewer();
+    session.select(PRACTICE_ID);
+    expect(session.selectedId).toBe(PRACTICE_ID);
+    expect(session.lines.join(' ')).toContain('Práctica libre');
+    expect(session.lines.join(' ')).toContain('ocho configuraciones');
+    session.start();
+    expect(session.active).toBe(false);
+    expect(entered).toEqual([]);
+  });
+
+  it('shows the criteria of the selected lesson before flight, from its definition', () => {
+    const { session } = recordedViewer(passedUpTo(1));
+    session.select('straight-and-level');
+    expect(session.lines).toContain('Altura: Desviación máxima respecto a la altura inicial ≤ 5 m.');
+    expect(session.lines.at(-1)).toBe('Sesión: sin aprobado.');
+  });
+});
+
+function passedUpTo(count: number): LessonArc {
+  const arc = new LessonArc();
+  for (const { id, passing } of arcFlights.slice(0, count)) {
+    expect(arc.submit(id, framesOf(passing), passing.context).recorded).toBe(true);
+  }
+  return arc;
+}
+
+describe('walking the arc 1 → 5 in the viewer', () => {
+  it('passes each lesson with its recorded passing flight and unlocks the next one', () => {
+    const { session, entered, left, startWith, play } = recordedViewer();
+    arcFlights.forEach(({ id, passing }, index) => {
+      expect(session.select(id)).toBe(true);
+      startWith(passing);
+      expect(session.active).toBe(true);
+      play();
+      if (session.active) session.finish(); // lessons 4 and 5 end by themselves, once the aircraft has stopped
+      expect(session.lines[0]).toBe('Aprobado.');
+      expect(session.sessionPassed).toBe(true);
+      expect(session.arc.isPassed(id)).toBe(true);
+      const next = arcFlights[index + 1];
+      if (next !== undefined) expect(session.arc.isUnlocked(next.id)).toBe(true);
+      session.brief();
+    });
+    expect(entered).toEqual(arcFlights.map(({ id }) => id));
+    expect(left).toHaveBeenCalledTimes(5);
+    expect(session.arc.completed).toBe(true);
+    expect(status(session).every((line) => line.endsWith(' passed'))).toBe(true);
+  });
+
+  it.each(arcFlights.map(({ id }, index) => [index, id] as const))('a failing flight of lesson %i (%s) is graded and unlocks nothing', (index, id) => {
+    const { session, startWith, play } = recordedViewer(passedUpTo(index));
+    session.select(id);
+    startWith(arcFlights[index]!.failing);
+    play();
+    if (session.active) session.finish();
+    expect(session.lines[0]).toBe('No aprobado.');
+    expect(session.sessionPassed).toBe(false);
+    expect(session.arc.isPassed(id)).toBe(false);
+    const next = arcFlights[index + 1];
+    if (next !== undefined) expect(session.arc.isUnlocked(next.id)).toBe(false);
+  });
+
+  it('shows a debrief with measured evidence for each phase of the lesson just flown', () => {
+    const { session, startWith, play } = recordedViewer(passedUpTo(2));
+    session.select('coordinated-turn');
+    startWith(turnPassing);
+    play();
+    session.finish();
+    expect(session.lines).toEqual([
+      'Aprobado.',
+      'Viraje: cumplido · salida en posición: sí · sentido: izquierda · cambio de rumbo 102,13° · inclinación máx. 28,65° · inclinación final 0,00° · velocidad del aire mín. 12,73 m/s.',
+      'Altura: cumplido · desviación máx. 1,17 m.',
+      'Coordinación: cumplido · derrape máx. 1,16° · tiempo inclinado 4,70 s.',
+      'Sesión: aprobado.',
+    ]);
+  });
+});
+
+describe('a landing attempt ends only when the aircraft stops', () => {
+  const rollout = APPROACH_AND_LANDING.criteria.rollout;
+  const frames = framesOf(landingPassing);
+  const touchdownIndex = frames.findIndex(({ time }) => time === 8.8);
+
+  it('stays open through touchdown and the roll, then closes by itself with the rollout graded', () => {
+    const { session, startWith, play } = recordedViewer(passedUpTo(3));
+    session.select('approach-and-landing');
+    startWith(landingPassing);
+    play(frames.slice(1, touchdownIndex + 1)); // down at last
+    expect(session.active).toBe(true);
+    const moving = frames.slice(touchdownIndex + 1).findIndex(({ velocity }) => Math.hypot(velocity.x, velocity.y) <= rollout.maxFinalSpeedMs);
+    expect(moving).toBeGreaterThan(2); // a real roll before the stop
+    play(frames.slice(touchdownIndex + 1, touchdownIndex + moving + 1));
+    expect(session.active).toBe(true);
+    play(frames.slice(touchdownIndex + moving + 1, touchdownIndex + moving + 2));
+    expect(session.active).toBe(false);
+    expect(session.lines[0]).toBe('Aprobado.');
+    expect(session.lines.some((line) => line.startsWith('Recorrido: cumplido'))).toBe(true);
+  });
+
+  it('does not end a lesson that is not a landing', () => {
+    const { session, startWith, play } = recordedViewer();
+    startWith(controlledPassing);
+    play();
+    expect(session.active).toBe(true);
+  });
+
+  it('a hard bouncing landing is graded once it has stopped and does not unlock lesson 5', () => {
+    const { session, startWith, play } = recordedViewer(passedUpTo(3));
+    session.select('approach-and-landing');
+    startWith(landingFailing);
+    play();
+    expect(session.active).toBe(false);
+    expect(session.lines[0]).toBe('No aprobado.');
+    expect(session.arc.isUnlocked('full-circuit')).toBe(false);
+  });
+});
+
+describe('lessons refuse a non-default configuration (S2)', () => {
+  const other = CONFIGURATIONS.find(({ id }) => id !== DEFAULT_CONFIGURATION_ID)!;
+
+  it.each([
+    ['another configuration of the Ranger', { configurationId: other.id }],
+    ['the Cub', { aircraftId: PA18_ID }],
+  ])('a pass flown with %s is not recorded and unlocks nothing', (_name, change) => {
+    const { session, left, startWith, change: set, play } = recordedViewer();
+    startWith(controlledPassing);
+    play(framesOf(controlledPassing).slice(1, 30));
+    set(change);
+    session.observe();
+    expect(session.active).toBe(false);
+    expect(session.lines[0]).toBe('Intento invalidado: cambiaron las condiciones.');
+    expect(session.lines.at(-1)).toBe('Sesión: sin aprobado.');
+    expect(session.sessionPassed).toBe(false);
+    expect(session.arc.isUnlocked('straight-and-level')).toBe(false);
+    expect(left).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses the pass even if the configuration changed only at the end of a perfect flight', () => {
+    const { session, startWith, change, play } = recordedViewer();
+    startWith(controlledPassing);
+    play();
+    change({ configurationId: other.id });
+    session.finish();
+    expect(session.lines[0]).toBe('Intento invalidado: cambiaron las condiciones.');
+    expect(session.arc.isPassed('controlled-takeoff')).toBe(false);
+  });
+
+  it('flies the same recording in the default configuration and records it', () => {
+    const { session, startWith, play } = recordedViewer();
+    startWith(controlledPassing);
+    play();
+    session.finish();
+    expect(session.arc.isPassed('controlled-takeoff')).toBe(true);
+  });
+});
+
+describe('what stays available during an attempt', () => {
+  it('keeps the brakes, throttle and sticks, and locks only reset, wind, camera and aircraft change', () => {
+    expect(['KeyB', 'KeyW', 'KeyT', 'ArrowUp', 'KeyF'].map(lockedDuringAttempt)).toEqual([false, false, false, false, false]);
+    expect(['KeyR', 'KeyG', 'KeyC', 'KeyM'].map(lockedDuringAttempt)).toEqual([true, true, true, true]);
+  });
+});
+
+class FakeElement {
+  children: FakeElement[] = [];
+  textContent = '';
+  className = '';
+  title = '';
+  type = '';
+  disabled = false;
+  append(...nodes: FakeElement[]) { this.children.push(...nodes); }
+  replaceChildren(...nodes: FakeElement[]) { this.children = nodes; }
+  addEventListener() {}
+  setAttribute() {}
+  blur() {}
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+/** The viewer's own wiring: the real flight and selector, a camera stand-in, the session over them. */
+function viewerOnRealFlight() {
+  vi.stubGlobal('document', { createElement: () => new FakeElement() });
+  const flight = new AppFlight(false);
+  let aircraftId: string = RANGER_ID;
+  const camera = { mode: 'chase' as string, setMode(mode: string) { camera.mode = mode; } };
+  const selector: SelectorPanel = new SelectorPanel(new FakeElement() as unknown as HTMLElement, DEFAULT_SELECTOR_STATE, (state, aircraft) => {
+    aircraftId = state.aircraftId;
+    flight.selectAircraft(aircraft);
+  });
+  const host = lessonFlightHost({
+    flight, selector, aircraftId: () => aircraftId, setWind: (on) => flight.setWind(on),
+    cameras: () => camera as never, changed: () => {},
+  });
+  return { flight, selector, camera, host };
+}
+
+/** A session over the real wiring, with the lessons before the one under test already passed. */
+function sessionOnRealFlight(passed: number) {
+  const viewer = viewerOnRealFlight();
+  return { ...viewer, session: new LessonSession(viewer.host, passedUpTo(passed)) };
+}
+
+describe('entering a lesson from practice', () => {
+  const nitroBalsa = withAxisItem(withAxisItem(DEFAULT_SELECTOR_STATE, 'power', 'nitro'), 'structure', 'balsa');
+
+  it.each(arcFlights.map(({ id }) => id))('%s: always starts in the default Ranger configuration, still air, pilot-station view', (id) => {
+    const { flight, selector, camera, session } = sessionOnRealFlight(4);
+    selector.choose(nitroBalsa);
+    flight.setWind(true);
+    expect(configurationEntryOf(flight.aircraft)?.configuration.id).not.toBe(DEFAULT_CONFIGURATION_ID);
+    session.select(id);
+    session.start();
+    expect(session.active).toBe(true);
+    expect(selector.choice).toEqual(DEFAULT_SELECTOR_STATE);
+    expect(flight.aircraft).toBe(aircraftFor(DEFAULT_SELECTOR_STATE));
+    expect(flight.windOn).toBe(false);
+    expect(camera.mode).toBe(arcFlights.find((flightOfLesson) => flightOfLesson.id === id)!.passing.context.cameraMode);
+    expect(camera.mode).toBe('pilot-station');
+    selector.choose(nitroBalsa); // locked: the selector does nothing while an attempt runs
+    expect(selector.choice).toEqual(DEFAULT_SELECTOR_STATE);
+    session.abort();
+    expect(session.active).toBe(false);
+    // Back to practice: the choice, the wind and the view the pilot had come back.
+    expect(selector.choice).toEqual(nitroBalsa);
+    expect(flight.windOn).toBe(true);
+    expect(camera.mode).toBe('chase');
+  });
+});
+
+describe('the airborne start of lessons 2–4', () => {
+  it('places the aircraft at the definition start and restarts the telemetry recording there', () => {
+    const flight = new AppFlight(false);
+    flight.controls = { throttle: 1, elevator: 0, aileron: 0, rudder: 0 };
+    for (let step = 0; step < 250; step += 1) flight.stepOnce(); // a second on the strip first
+    expect(flight.telemetry.frames().length).toBeGreaterThan(50);
+    flight.startAt(STRAIGHT_AND_LEVEL.start);
+    expect(flight.telemetry.size()).toBe(1);
+    const first = flight.telemetry.latest()!;
+    expect(first.time).toBe(0);
+    expect(first.position).toEqual({ x: 0, y: 0, z: -40 });
+    expect(first.airspeed).toBeCloseTo(13.5, 3);
+    expect(flight.crashed).toBe(false);
+    expect(flight.brakes).toBe(0);
+    flight.stepOnce();
+    expect(flight.state.time).toBeCloseTo(0.004, 6);
+  });
+
+  it('puts the nose on the declared heading', () => {
+    const flight = new AppFlight(false);
+    flight.startAt({ ...APPROACH_AND_LANDING.start, headingDeg: 90 });
+    const first = flight.telemetry.latest()!;
+    expect(first.velocity.x).toBeCloseTo(0, 6);
+    expect(first.velocity.y).toBeCloseTo(APPROACH_AND_LANDING.start.airspeedMs, 6);
+  });
+
+  it('lesson 2 flown on the real flight: grading starts at the placement, t = 0, and a cancelled attempt shows its evidence', () => {
+    const { flight, session } = sessionOnRealFlight(1);
+    session.select('straight-and-level');
+    session.start();
+    expect(flight.state.position.z).toBe(-40);
+    for (let step = 0; step < 1250; step += 1) { // 5 s
+      flight.controls = { throttle: 0.5, elevator: 0, aileron: 0, rudder: 0 };
+      flight.stepOnce();
+      session.observe();
+    }
+    session.abort();
+    expect(session.lines[0]).toBe('Intento cancelado.');
+    expect(session.lines[1]).toMatch(/^Tramo: no cumplido · salida en posición: sí · duración [45],\d\d s\.$/);
+    expect(session.sessionPassed).toBe(false);
+    // Lesson 1's start is the strip, not the air.
+    session.select('controlled-takeoff');
+    session.start();
+    expect(flight.state.position.z).toBeCloseTo(-0.133, 2);
+    session.abort();
+  });
+
+  it('declares an airborne start for lessons 2–4 only; lessons 1 and 5 keep the runway start', () => {
+    expect(LESSON_REGISTRY.map((entry) => ('definition' in entry ? entry.definition.start !== undefined : null)))
+      .toEqual([false, true, true, true, false]);
+  });
+});
