@@ -1,0 +1,49 @@
+{
+  "id": "coordinated-turn",
+  "title": "Viraje coordinado con altura constante",
+  "goal": "Virar al menos 90° hacia un lado sin perder ni ganar altura y sin derrapar. El informe separará el viraje, la altura y la coordinación.",
+  "briefing": "Empiezas en el aire sobre la cabecera, rumbo norte, a 40 m de altura y a velocidad de crucero, con el Ranger de serie, sin viento y desde el puesto de piloto. Inclina, tira un poco de profundidad para sostener la altura, sal del viraje y nivela las alas. Umbrales provisionales.",
+  "provisional": true,
+  "requirements": {
+    "aircraftId": "ranger-v2-1220",
+    "configurationId": "foam-electric-tricycle",
+    "windOn": false,
+    "cameraMode": "pilot-station"
+  },
+  "passCondition": "all",
+  "diagnosisRuleIds": [],
+  "sampling": { "maxGapSeconds": 0.11 },
+  "start": {
+    "northM": 0,
+    "eastM": 0,
+    "heightM": 40,
+    "airspeedMs": 13.5,
+    "headingDeg": 0,
+    "tolerance": { "positionM": 5, "heightM": 2, "airspeedMs": 1.5, "headingDeg": 5 }
+  },
+  "criteria": {
+    "turn": {
+      "id": "turn",
+      "label": "Viraje",
+      "summary": "Cambio de rumbo ≥ 90° hacia un mismo lado, inclinación máxima entre 15° y 45°, alas niveladas al final (≤ 10°) y velocidad del aire ≥ 9,5 m/s.",
+      "minHeadingChangeDeg": 90,
+      "minPeakBankDeg": 15,
+      "maxPeakBankDeg": 45,
+      "maxFinalBankDeg": 10,
+      "minAirspeedMs": 9.5
+    },
+    "altitude": {
+      "id": "altitude-hold",
+      "label": "Altura",
+      "summary": "Desviación máxima respecto a la altura inicial ≤ 5 m.",
+      "maxDeviationM": 5
+    },
+    "coordination": {
+      "id": "coordination",
+      "label": "Coordinación",
+      "summary": "Con inclinación ≥ 15°, derrape máximo ≤ 8°.",
+      "minBankDeg": 15,
+      "maxSideslipDeg": 8
+    }
+  }
+}

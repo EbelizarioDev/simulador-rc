@@ -13,10 +13,14 @@
  */
 import { CONFIGURATIONS, DEFAULT_CONFIGURATION_ID } from '../data/config';
 import { RANGER_ID } from '../data/aircraft/registry';
+import { APPROACH_AND_LANDING_LESSON } from './approach-and-landing';
 import { CONTROLLED_TAKEOFF_LESSON } from './controlled-takeoff';
+import { COORDINATED_TURN_LESSON } from './coordinated-turn';
+import { FULL_CIRCUIT_LESSON } from './full-circuit';
+import { STRAIGHT_AND_LEVEL_LESSON } from './straight-and-level';
 import type { Lesson, LessonAttemptContext, LessonReport, LessonSample } from './lesson';
 
-/** A lesson that is named in the arc but has no grader yet. It holds its place in the order. */
+/** An entry that holds its place in the order but has no grader (the registry has none left; a custom arc may). */
 export interface DeclaredLesson {
   readonly id: string;
   readonly title: string;
@@ -25,13 +29,13 @@ export interface DeclaredLesson {
 /** An arc entry is a gradeable lesson or a declared one; only gradeable ones can be passed. */
 export type ArcEntry = Lesson | DeclaredLesson;
 
-/** The arc in the owner-approved order (S3). Lessons 2–5 are declared until their graders exist (T2). */
+/** The arc in the owner-approved order (S3): all five lessons have a grader. */
 export const LESSON_REGISTRY: readonly ArcEntry[] = Object.freeze([
   CONTROLLED_TAKEOFF_LESSON,
-  Object.freeze({ id: 'straight-and-level', title: 'Vuelo recto y nivelado' }),
-  Object.freeze({ id: 'coordinated-turn', title: 'Viraje coordinado con altura constante' }),
-  Object.freeze({ id: 'approach-and-landing', title: 'Aproximación y aterrizaje' }),
-  Object.freeze({ id: 'full-circuit', title: 'Circuito completo: despegue, circuito y aterrizaje' }),
+  STRAIGHT_AND_LEVEL_LESSON,
+  COORDINATED_TURN_LESSON,
+  APPROACH_AND_LANDING_LESSON,
+  FULL_CIRCUIT_LESSON,
 ]);
 
 /** What a lesson attempt must be flown with for a pass to count (S2). */

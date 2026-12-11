@@ -1,0 +1,51 @@
+{
+  "id": "straight-and-level",
+  "title": "Vuelo recto y nivelado",
+  "goal": "Mantener el rumbo, la altura y la velocidad durante un tramo recto. El informe medirá cada una por separado.",
+  "briefing": "Empiezas en el aire sobre la cabecera, rumbo norte, a 40 m de altura y a velocidad de crucero, con el Ranger de serie, sin viento y desde el puesto de piloto. Ajusta la potencia de crucero y corrige con suavidad. Umbrales provisionales.",
+  "provisional": true,
+  "requirements": {
+    "aircraftId": "ranger-v2-1220",
+    "configurationId": "foam-electric-tricycle",
+    "windOn": false,
+    "cameraMode": "pilot-station"
+  },
+  "passCondition": "all",
+  "diagnosisRuleIds": [],
+  "sampling": { "maxGapSeconds": 0.11 },
+  "start": {
+    "northM": 0,
+    "eastM": 0,
+    "heightM": 40,
+    "airspeedMs": 13.5,
+    "headingDeg": 0,
+    "tolerance": { "positionM": 5, "heightM": 2, "airspeedMs": 1.5, "headingDeg": 5 }
+  },
+  "criteria": {
+    "leg": {
+      "id": "level-leg",
+      "label": "Tramo",
+      "summary": "Salir de la posición de partida y volar al menos 30 s.",
+      "minDurationSeconds": 30
+    },
+    "heading": {
+      "id": "heading-hold",
+      "label": "Rumbo",
+      "summary": "Desviación máxima respecto al rumbo inicial ≤ 10°.",
+      "maxDeviationDeg": 10
+    },
+    "altitude": {
+      "id": "altitude-hold",
+      "label": "Altura",
+      "summary": "Desviación máxima respecto a la altura inicial ≤ 5 m.",
+      "maxDeviationM": 5
+    },
+    "airspeed": {
+      "id": "airspeed-band",
+      "label": "Velocidad",
+      "summary": "Velocidad del aire entre 9,5 y 17 m/s en todo el tramo.",
+      "minMs": 9.5,
+      "maxMs": 17
+    }
+  }
+}
