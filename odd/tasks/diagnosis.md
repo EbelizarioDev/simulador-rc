@@ -11,7 +11,8 @@ S6. Fixtures are recorded by script with the current model (like the M7 lesson f
 
 ## Tasks
 T1 S4: Wind vector in the telemetry frame + contract test; existing recorded fixtures stay valid. Inline; done (see L3).
-T2 S1-S3, S6: Diagnosis engine, five rules, one passing and one failing fixture per rule, cited-quantities contract test. Inline; commit pending.
+T2a S1-S3: Diagnosis engine (`src/diagnosis/`), five rules over full telemetry frames, each rule declares the frame fields it cites, a contract test proves a rule reads only what it cites and that every cited field exists in a real frame. Inline; done (see L5).
+T2b S2, S6: Fixture recorder `scripts/record-diagnosis-fixtures.ts` storing FULL frames (the lesson fixtures keep only six fields and stay unchanged), one passing and one failing recorded flight per rule, fixture tests. Inline; commit pending.
 T3 S5: Debrief and HUD integration, lessons wired through diagnosisRuleIds. Inline; commit pending.
 T4 S1-S6: Amend docs/plan.md M8 line, README section, independent verification. Parent; commit pending.
 
@@ -19,3 +20,5 @@ T4 S1-S6: Amend docs/plan.md M8 line, README section, independent verification. 
 L1: Hay que seguir donde nos quedamos (resumed at M8; Wayfinder map walked first, as the owner asked to be reminded).
 L2: Owner decisions Q1-Q13 recorded in docs/wayfinder/m8-diagnosis.md; owner confirmed the shared understanding with "Dale". Delivery follows the owner's earlier preference: one PR to main when M8 closes (push and PR remain his decision).
 L3: T1 done. RED observed (2 telemetry tests failed), GREEN: `wind` (NED, from `atmosphere.windAt(state.time)`) added to TelemetryFrame. Lesson fixtures store only a subset of the frame, so they are unchanged. typecheck clean, 1290 passed / 3 skipped.
+L4: Explorer map (T2). Corrections to S3: rule 2 detects the first touchdown by height (as `findTouchdown` does), NOT by `contacts` (a gentle touch may record no impact, and the event leaves the 5 s buffer), so rule 2 cites velocity and position only. Rule 3's crosswind uses `constantWind` through a bespoke stepWithDamage loop because AppFlight offers only 2.5 m/s gusty wind. Stall uses `alphaStall` as agreed (readings.stalled uses the lift-ceiling angle; deliberate difference). `diagnosisRuleIds` must be added to the LessonDefinition type (T3).
+L5: T2a done. RED observed (modules missing), GREEN 15 tests in tests/unit/diagnosis.test.ts, tsc clean. Lesson-shared limits (sink 1.2, approach 8.7 m/s, offset 4 m, 5 s window) are READ from the lesson 4 definition in src/diagnosis/thresholds.ts so lesson and diagnosis cannot diverge. The citation contract wraps frames in a Proxy and asserts each rule reads only its declared `cites` plus `time`. Unknown rule ids throw.
