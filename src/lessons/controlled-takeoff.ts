@@ -1,5 +1,6 @@
 import type { TelemetryFrame } from '../sim/telemetry';
 import definition from '../data/lessons/controlled-takeoff.json' with { type: 'json' };
+import type { Lesson, LessonAttemptContext } from './lesson';
 
 export const CONTROLLED_TAKEOFF = Object.freeze({
   ...definition,
@@ -16,13 +17,7 @@ export const CONTROLLED_TAKEOFF = Object.freeze({
 export type TakeoffSample = Pick<TelemetryFrame, 'time' | 'position' | 'velocity'>;
 
 /** Caller must hold these conditions throughout the attempt, not just at grading time. */
-export interface TakeoffAttemptContext {
-  readonly aircraftId: string;
-  readonly configurationId: string;
-  readonly windOn: boolean;
-  readonly cameraMode: string;
-  readonly crashed: boolean;
-}
+export type TakeoffAttemptContext = LessonAttemptContext;
 
 export interface RunwayVerdict {
   readonly passed: boolean;
@@ -134,3 +129,11 @@ export function gradeControlledTakeoff(
   const climb = establishedClimb(samples, start, runway.liftOffTimeSeconds);
   return { passed: invalidReason === null && runway.passed && climb.passed, invalidReason, runway, climb };
 }
+
+/** Lesson 1 through the generic contract (`lesson.ts`); grading is exactly `gradeControlledTakeoff`. */
+export const CONTROLLED_TAKEOFF_LESSON: Lesson<ControlledTakeoffReport> = Object.freeze({
+  id: CONTROLLED_TAKEOFF.id,
+  title: CONTROLLED_TAKEOFF.title,
+  definition: CONTROLLED_TAKEOFF,
+  grade: gradeControlledTakeoff,
+});

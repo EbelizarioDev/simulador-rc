@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest';
+import { CONFIGURATIONS, DEFAULT_CONFIGURATION_ID } from '../../src/data/config';
+import { PA18_ID, RANGER_ID } from '../../src/data/aircraft/registry';
+import { CONTROLLED_TAKEOFF, CONTROLLED_TAKEOFF_LESSON, gradeControlledTakeoff } from '../../src/lessons/controlled-takeoff';
+import { LESSON_REGISTRY, LessonArc, PRACTICE_MODE, type ArcEntry } from '../../src/lessons/arc';
+import type { LessonAttemptContext, LessonReport } from '../../src/lessons/lesson';
+import type { TelemetryFrame } from '../../src/sim/telemetry';
+import passing from '../fixtures/lessons/controlled-takeoff-passing.json';
+import failing from '../fixtures/lessons/controlled-takeoff-failing.json';
+
+// The recorded fixtures keep only the fields lesson 1 grades; frames are cast, never rewritten.
+const frames = (samples: unknown) => samples as readonly TelemetryFrame[];
+const passingSamples = frames(passing.samples);
+const failingSamples = frames(failing.samples);
+
+const defaultContext: LessonAttemptContext = passing.context;
+const ids = ['controlled-takeoff', 'straight-and-level', 'coordinated-turn', 'approach-and-landing', 'full-circuit'];
+
+/** A scripted lesson: passes exactly when the sample list is non-empty and the context is valid. */
+function scripted(id: string, title: string): ArcEntry {
+  return {
+    id, title,
+    grade: (samples, context): LessonReport => ({
+      passed: samples.length > 0 && context.crashed === false,
+      invalidReason: context.crashed ? 'crashed' : null,
+    }),
+  };
+}
+const fakeRegistry = (): readonly ArcEntry[] => ids.map((id) => scripted(id, id));
+const flight = passingSamples; // Any non-empty telemetry; the scripted graders only look at its length.
+const status = (arc: LessonArc) => arc.lessons.map(({ id, status }) => `${id}:${status}`);
+
+describe('Lesson contract and lesson 1', () => {
+  it('exposes Despegue controlado through the generic contract with its grading unchanged', () => {
+    expect(CONTROLLED_TAKEOFF_LESSON).toMatchObject({
+      id: 'controlled-takeoff', title: 'Despegue controlado',
+      definition: CONTROLLED_TAKEOFF,
+    });
+    expect(CONTROLLED_TAKEOFF_LESSON.definition.requirements).toEqual({
+      aircraftId: RANGER_ID, configurationId: DEFAULT_CONFIGURATION_ID, windOn: false, cameraMode: 'pilot-station',
+    });
+    for (const [samples, context] of [[passingSamples, passing.context], [failingSamples, failing.context]] as const) {
+      expect(CONTROLLED_TAKEOFF_LESSON.grade(samples, context)).toEqual(gradeControlledTakeoff(samples, context));
+    }
+    expect(CONTROLLED_TAKEOFF_LESSON.grade(passingSamples, passing.context)).toMatchObject({ passed: true, invalidReason: null });
+    expect(CONTROLLED_TAKEOFF_LESSON.grade(failingSamples, failing.context)).toMatchObject({ passed: false, invalidReason: null });
+  });
+});
+
+describe('Ordered registry (S1, S3)', () => {
+  it('lists the five lessons in the owner-approved order with their titles', () => {
+    expect(LESSON_REGISTRY.map((entry) => entry.id)).toEqual(ids);
+    expect(LESSON_REGISTRY.map((entry) => entry.title)).toEqual([
+      'Despegue controlado',
+      'Vuelo recto y nivelado',
+      'Viraje coordinado con altura constante',
+      'Aproximación y aterrizaje',
+      'Circuito completo: despegue, circuito y aterrizaje',
+    ]);
+    expect(LESSON_REGISTRY[0]).toBe(CONTROLLED_TAKEOFF_LESSON);
+  });
+
+  it('presents a fresh arc with only lesson 1 open and nobody passed', () => {
+    const arc = new LessonArc();
+    expect(arc.lessons.map(({ id, order, title }) => ({ id, order, title }))).toEqual(
+      LESSON_REGISTRY.map(({ id, title }, index) => ({ id, order: index + 1, title })),
+    );
+    expect(status(arc)).toEqual([
+      'controlled-takeoff:unlocked', 'straight-and-level:locked', 'coordinated-turn:locked',
+      'approach-and-landing:locked', 'full-circuit:locked',
+    ]);
+    expect(arc.lessons.map(({ graded }) => graded)).toEqual([true, false, false, false, false]);
+    expect(arc.nextLessonId).toBe('controlled-takeoff');
+    expect(arc.completed).toBe(false);
+  });
+});
+
+describe('Practice mode (S1)', () => {
+  it('is unlocked from the start with all eight configurations, independent of any pass', () => {
+    const arc = new LessonArc();
+    expect(arc.practice).toBe(PRACTICE_MODE);
+    expect(PRACTICE_MODE.unlocked).toBe(true);
+    expect(PRACTICE_MODE.configurationIds).toEqual(CONFIGURATIONS.map(({ id }) => id));
+    expect(PRACTICE_MODE.configurationIds).toHaveLength(8);
+    expect(PRACTICE_MODE.configurationIds).toContain(DEFAULT_CONFIGURATION_ID);
+    expect(status(arc)[0]).toBe('controlled-takeoff:unlocked');
+    expect(arc.practice.unlocked).toBe(true);
+  });
+});
+
+describe('Lesson 1 through the arc', () => {
+  it('records the recorded passing fixture and unlocks lesson 2, leaving later lessons locked', () => {
+    const arc = new LessonArc();
+    const outcome = arc.submit('controlled-takeoff', passingSamples, defaultContext);
+    expect(outcome).toMatchObject({ recorded: true, reason: 'passed', report: { passed: true, invalidReason: null } });
+    expect(arc.isPassed('controlled-takeoff')).toBe(true);
+    expect(status(arc)).toEqual([
+      'controlled-takeoff:passed', 'straight-and-level:unlocked', 'coordinated-turn:locked',
+      'approach-and-landing:locked', 'full-circuit:locked',
+    ]);
+    expect(arc.nextLessonId).toBe('straight-and-level');
+  });
+
+  it('does not record the recorded failing fixture, with the report returned and state unchanged', () => {
+    const arc = new LessonArc();
+    const outcome = arc.submit('controlled-takeoff', failingSamples, failing.context);
+    expect(outcome).toMatchObject({ recorded: false, reason: 'not-passed', report: { passed: false } });
+    expect(arc.isPassed('controlled-takeoff')).toBe(false);
+    expect(status(arc)[0]).toBe('controlled-takeoff:unlocked');
+    expect(status(arc)[1]).toBe('straight-and-level:locked');
+  });
+
+  it('does not record a crashed attempt even when the telemetry would pass', () => {
+    const arc = new LessonArc();
+    const outcome = arc.submit('controlled-takeoff', passingSamples, { ...defaultContext, crashed: true });
+    expect(outcome).toMatchObject({ recorded: false, reason: 'not-passed', report: { passed: false, invalidReason: 'crashed' } });
+    expect(arc.isPassed('controlled-takeoff')).toBe(false);
+  });
+});
+
+describe('Locking (S2)', () => {
+  it('refuses lesson N+1 until lesson N is passed, leaving every pass unchanged', () => {
+    const arc = new LessonArc(fakeRegistry());
+    for (const id of ids.slice(1)) {
+      expect(arc.isUnlocked(id)).toBe(false);
+      expect(arc.submit(id, flight, defaultContext)).toEqual({ recorded: false, reason: 'locked', report: null });
+    }
+    expect(status(arc)).toEqual(['controlled-takeoff:unlocked', ...ids.slice(1).map((id) => `${id}:locked`)]);
+    expect(arc.nextLessonId).toBe('controlled-takeoff');
+  });
+
+  it('cannot skip: passing lesson 2 does not open lesson 4, and failing lesson 2 keeps lesson 3 shut', () => {
+    const arc = new LessonArc(fakeRegistry());
+    expect(arc.submit('controlled-takeoff', flight, defaultContext).recorded).toBe(true);
+    expect(arc.submit('straight-and-level', [], defaultContext)).toMatchObject({ recorded: false, reason: 'not-passed' });
+    expect(arc.isUnlocked('coordinated-turn')).toBe(false);
+    expect(arc.submit('coordinated-turn', flight, defaultContext)).toMatchObject({ recorded: false, reason: 'locked' });
+    expect(arc.submit('straight-and-level', flight, defaultContext).recorded).toBe(true);
+    expect(arc.isUnlocked('coordinated-turn')).toBe(true);
+    expect(arc.isUnlocked('approach-and-landing')).toBe(false);
+    expect(arc.submit('approach-and-landing', flight, defaultContext)).toMatchObject({ recorded: false, reason: 'locked' });
+    expect(arc.isPassed('approach-and-landing')).toBe(false);
+  });
+
+  it('can be walked from lesson 1 to lesson 5', () => {
+    const arc = new LessonArc(fakeRegistry());
+    for (const id of ids) {
+      expect(arc.nextLessonId).toBe(id);
+      expect(arc.completed).toBe(false);
+      expect(arc.submit(id, flight, defaultContext)).toMatchObject({ recorded: true, reason: 'passed' });
+    }
+    expect(status(arc)).toEqual(ids.map((id) => `${id}:passed`));
+    expect(arc.nextLessonId).toBeNull();
+    expect(arc.completed).toBe(true);
+  });
+
+  it('keeps passed lessons open for re-flying without losing the pass on a later failure', () => {
+    const arc = new LessonArc(fakeRegistry());
+    arc.submit('controlled-takeoff', flight, defaultContext);
+    expect(arc.submit('controlled-takeoff', [], defaultContext)).toMatchObject({ recorded: false, reason: 'not-passed' });
+    expect(arc.isPassed('controlled-takeoff')).toBe(true);
+    expect(arc.isUnlocked('straight-and-level')).toBe(true);
+    expect(arc.submit('controlled-takeoff', flight, defaultContext)).toMatchObject({ recorded: true, reason: 'passed' });
+    expect(status(arc).slice(0, 2)).toEqual(['controlled-takeoff:passed', 'straight-and-level:unlocked']);
+  });
+
+  it('answers unknown lesson ids without changing anything', () => {
+    const arc = new LessonArc(fakeRegistry());
+    expect(arc.submit('nope', flight, defaultContext)).toEqual({ recorded: false, reason: 'unknown-lesson', report: null });
+    expect(arc.isUnlocked('nope')).toBe(false);
+    expect(arc.isPassed('nope')).toBe(false);
+    expect(status(arc)[0]).toBe('controlled-takeoff:unlocked');
+  });
+
+  it('refuses ungraded entries: a declared lesson cannot be passed before it has a grader', () => {
+    const arc = new LessonArc(LESSON_REGISTRY);
+    expect(arc.submit('controlled-takeoff', passingSamples, defaultContext).recorded).toBe(true);
+    expect(arc.submit('straight-and-level', flight, defaultContext)).toEqual({ recorded: false, reason: 'ungraded', report: null });
+    expect(arc.isPassed('straight-and-level')).toBe(false);
+    expect(arc.isUnlocked('coordinated-turn')).toBe(false);
+  });
+});
+
+describe('Default configuration requirement (S2)', () => {
+  const refusals: ReadonlyArray<[string, Partial<LessonAttemptContext>]> = [
+    ...CONFIGURATIONS.filter(({ id }) => id !== DEFAULT_CONFIGURATION_ID)
+      .map(({ id }): [string, Partial<LessonAttemptContext>] => [`configuration ${id}`, { configurationId: id }]),
+    ['the PA-18', { aircraftId: PA18_ID }],
+    ['the PA-18 with the default configuration id', { aircraftId: PA18_ID, configurationId: DEFAULT_CONFIGURATION_ID }],
+  ];
+
+  it('covers every non-default configuration and the PA-18', () => {
+    expect(refusals).toHaveLength(7 + 2);
+  });
+
+  it.each(refusals)('refuses a passing lesson 1 flown with %s and records nothing', (_name, override) => {
+    const arc = new LessonArc();
+    const outcome = arc.submit('controlled-takeoff', passingSamples, { ...defaultContext, ...override });
+    expect(outcome).toEqual({ recorded: false, reason: 'non-default-configuration', report: null });
+    expect(arc.isPassed('controlled-takeoff')).toBe(false);
+    expect(status(arc)).toEqual([
+      'controlled-takeoff:unlocked', 'straight-and-level:locked', 'coordinated-turn:locked',
+      'approach-and-landing:locked', 'full-circuit:locked',
+    ]);
+  });
+
+  it.each(refusals)('refuses any later lesson flown with %s, even a scripted one that would pass', (_name, override) => {
+    const arc = new LessonArc(fakeRegistry());
+    arc.submit('controlled-takeoff', flight, defaultContext);
+    const outcome = arc.submit('straight-and-level', flight, { ...defaultContext, ...override });
+    expect(outcome).toEqual({ recorded: false, reason: 'non-default-configuration', report: null });
+    expect(arc.isPassed('straight-and-level')).toBe(false);
+    expect(arc.isUnlocked('coordinated-turn')).toBe(false);
+    expect(arc.isPassed('controlled-takeoff')).toBe(true);
+  });
+
+  it('does not erase an existing pass when a later non-default flight is refused', () => {
+    const arc = new LessonArc(fakeRegistry());
+    arc.submit('controlled-takeoff', flight, defaultContext);
+    arc.submit('controlled-takeoff', flight, { ...defaultContext, aircraftId: PA18_ID });
+    expect(arc.isPassed('controlled-takeoff')).toBe(true);
+  });
+
+  it('reports the lock before the configuration when both apply, and still records nothing', () => {
+    const arc = new LessonArc(fakeRegistry());
+    expect(arc.submit('straight-and-level', flight, { ...defaultContext, aircraftId: PA18_ID }))
+      .toEqual({ recorded: false, reason: 'locked', report: null });
+  });
+});
+
+describe('Session-only pass state', () => {
+  it('belongs to each arc instance: a new arc starts with no passes and shares nothing', () => {
+    const first = new LessonArc();
+    first.submit('controlled-takeoff', passingSamples, defaultContext);
+    const second = new LessonArc();
+    expect(first.isPassed('controlled-takeoff')).toBe(true);
+    expect(second.isPassed('controlled-takeoff')).toBe(false);
+    expect(status(second)[1]).toBe('straight-and-level:locked');
+  });
+
+  it('keeps no persistent storage (durable storage belongs to M9)', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const file of ['arc.ts', 'lesson.ts']) {
+      const source = readFileSync(new URL(`../../src/lessons/${file}`, import.meta.url), 'utf8');
+      expect(source).not.toMatch(/localStorage|sessionStorage|indexedDB|document\.cookie|node:fs/);
+    }
+  });
+
+  it('keeps the report of a refused attempt from mutating the caller telemetry', () => {
+    const before = JSON.stringify(passing.samples);
+    new LessonArc().submit('controlled-takeoff', passingSamples, defaultContext);
+    expect(JSON.stringify(passing.samples)).toBe(before);
+  });
+});
