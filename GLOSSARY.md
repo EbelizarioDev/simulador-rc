@@ -28,6 +28,14 @@ _Avoid_: curso, campaña
 Unidad del arco de entrenamiento, con una condición de aprobado medible.
 _Avoid_: nivel, tutorial, misión
 
+**Elección de dispositivo**:
+Pantalla que abre la página en cada carga y pregunta con qué se va a volar: teclado, mando o radio. Teclado deja volar de inmediato; mando y radio abren la calibración con esa clase ya elegida. No guarda nada.
+_Avoid_: onboarding, bienvenida, asistente, tutorial
+
+**Prueba de novato**:
+Prueba de aceptación de M10: alguien que nunca vio el proyecto debe volar en menos de 60 segundos sin leer nada (`docs/newcomer-trial.md`).
+_Avoid_: test de usuario, demo
+
 **Porrazo**:
 Choque del modelo contra el terreno o un obstáculo.
 _Avoid_: crash, accidente, siniestro

@@ -1160,6 +1160,37 @@ describe('the page wires the panel once, and nothing else moves', () => {
   });
 });
 
+describe('the panel opened by its own key is unchanged by the device choice', () => {
+  it('still opens from one argument, seeded from the device the page flies', () => {
+    // `I` and the toolbar button both call `toggle`, which calls `open(pads)` — one
+    // argument, no class. The device choice (M10, T2) is a second way in (`openWith`),
+    // and this is the proof that it did not become the first: with nothing registered
+    // the class is still the default radio, and with a console registered it is still
+    // the console's own, not anything the caller said.
+    const fresh = new CalibrationScreen(makeHost().host);
+    fresh.open([pad([0, 0, 0, 0])]);
+    expect(fresh.view().kind).toBe('radio');
+    expect(fresh.view().step).toBe('device');
+
+    const console_ = consoleSession();
+    expect(console_.screen.apply()).toBe(true);
+    const registered = console_.world.current();
+    expect(registered?.kind).toBe('console');
+
+    const again = new CalibrationScreen(makeHost(registered).host);
+    again.open([pad([0, 0, 0, 0], { id: CONSOLE_PAD })]);
+    expect(again.view().kind).toBe('console');
+    expect(again.view().padId).toBe(CONSOLE_PAD);
+    // The draft is the same registration's numbers, not a class's defaults.
+    expect(channelOf(again.view(), 'throttle').profileKey).toBe('throttleStick');
+    expect(channelOf(again.view(), 'aileron').index).toBe(STICK_AXES.aileron);
+
+    // The key's own path is still one argument in, and the class is still the panel's
+    // first step rather than a step the caller skipped.
+    expect(code(CALIBRATION)).toMatch(/toggle\([^)]*\)[\s\S]{0,400}this\.screen\.open\(pads\)/);
+  });
+});
+
 describe('the keys the page already had keep their meaning', () => {
   it('has every flight key and none of the view keys', () => {
     expect(Object.keys(KEY_ACTIONS).sort()).toEqual([

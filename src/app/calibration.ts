@@ -59,6 +59,17 @@
  * page's own (`C` camera, `M` aircraft, `P` frame time, `G` wind, `R` reset,
  * `F` flaps, `B` brakes, `W`/`S`/arrows/`A`/`D`). `I` is deliberately **not** in
  * `KEY_ACTIONS`: the pilot never sees it, exactly like `P`.
+ *
+ * ## The device choice is a second door, not a second panel
+ *
+ * The page opens on one question — keyboard, pad or radio (M10, T2; S3/S4) — and its
+ * two device answers arrive here with the class already chosen (`open`'s
+ * `preselected`, driven by `toggle`'s sibling `openWith`). That is the whole of the
+ * interaction between the two screens: the class the owner just picked is the class
+ * the panel starts on, and everything else — the device it seeds from, the step it
+ * starts on, `Escape`, `Cancel`, the validator, the registration it may replace — is
+ * unchanged. Opening it with `I` therefore behaves exactly as it always has, which
+ * `tests/render/calibration.test.ts` pins beside the device choice's own tests.
  */
 
 import type { Aircraft } from '../core/aircraft';
@@ -437,8 +448,18 @@ export class CalibrationScreen {
    * Open the guide on the device in front of the owner, seeded from the
    * registration the page already flies. `pads` is the same snapshot list the
    * flight was polled with, so the panel never asks the browser anything new.
+   *
+   * `preselected` is the device class the **device choice** (M10, T2) hands in: the
+   * owner has just said which of the two he has, so the panel opens with that class
+   * already chosen instead of asking again. It changes nothing else — the step is
+   * still the first one, the device is still the one that is plugged in, and the
+   * draft is still only ever the registration the page already flies. With no
+   * argument (the `I` key) this behaves exactly as it always has.
    */
-  open(pads: readonly (GamepadLike | null)[] | null | undefined): void {
+  open(
+    pads: readonly (GamepadLike | null)[] | null | undefined,
+    preselected?: DeviceClass,
+  ): void {
     const current = this.host.current();
     this.prior = current;
     this.applied = false;
@@ -461,6 +482,11 @@ export class CalibrationScreen {
       // One device's endpoints and indices are not another's.
       this.kind = 'radio';
       this.draft = emptyDraft();
+    }
+    if (preselected !== undefined) {
+      // The same transition the class buttons make, so a radio's throttle lever can
+      // never inherit a console's centre detent.
+      this.switchKind(preselected);
     }
     this.seen = livePad(this.pads, this.padId) !== undefined;
     this.lost = false;
@@ -525,11 +551,22 @@ export class CalibrationScreen {
     if (kind === this.kind) {
       return;
     }
+    this.switchKind(kind);
+    this.refresh();
+  }
+
+  /**
+   * The class change itself, without the repaint: the one transition `setKind` and
+   * a preselected `open` both make, so a class can never be changed two ways.
+   */
+  private switchKind(kind: DeviceClass): void {
+    if (kind === this.kind) {
+      return;
+    }
     if (kind === 'radio') {
       this.draft = { ...this.draft, throttle: { ...this.draft.throttle, center: undefined } };
     }
     this.kind = kind;
-    this.refresh();
   }
 
   /** Assign a channel to a raw axis index, or clear it (`undefined`). */
@@ -1098,6 +1135,18 @@ export class CalibrationOverlay {
     this.render();
     // Focus moves into the panel, so the keyboard walks the guide instead of the
     // page; the window's own handler still flies whatever the owner presses next.
+    this.root.focus();
+  }
+
+  /**
+   * Open the panel on one device class (M10, T2): the same panel, from the device
+   * choice the page opens on, with the class the owner just picked already chosen.
+   * `Escape`, `Cancel`, the steps and the registration path are `toggle`'s own — the
+   * only difference between the two ways in is the argument.
+   */
+  openWith(kind: DeviceClass, pads: readonly (GamepadLike | null)[] | null | undefined): void {
+    this.screen.open(pads, kind);
+    this.render();
     this.root.focus();
   }
 
