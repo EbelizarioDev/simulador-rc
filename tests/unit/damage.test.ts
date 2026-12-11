@@ -12,7 +12,7 @@ import { NEUTRAL_CONTROLS } from '../../src/core/forces';
 import { quatFromAxisAngle, rotateBodyToWorld, vec3 } from '../../src/core/frames';
 import { restHeight } from '../../src/core/ground';
 import { initialState, step } from '../../src/core/simulation';
-import { defaultAircraft } from '../../src/data/aircraft/registry';
+import { aircraftById, defaultAircraft } from '../../src/data/aircraft/registry';
 import zones from '../../src/data/damage/zones.json';
 
 const { aircraft } = defaultAircraft();
@@ -190,6 +190,21 @@ describe('a tail strike', () => {
     });
     const result = stepWithDamage(aircraft, state, NEUTRAL_CONTROLS, createDamageState());
     expect(result.damage.tail).toBe(0);
+  });
+
+  it('scores nothing on a tail-first arrival when the airframe declares no hard point (the PA-18)', () => {
+    // "Solo el Ranger": the Cub has no tail hard point, so a tail-first arrival scores no zone at
+    // all; the solver invents no contact and the model no damage (independent verification, L15).
+    const { aircraft: cub } = aircraftById('pa18-super-cub-1700');
+    const attitude = quatFromAxisAngle(vec3(0, 1, 0), (20 * Math.PI) / 180);
+    const state = initialState({
+      position: vec3(0, 0, -(rotateBodyToWorld(attitude, vec3(-0.6, 0, 0.02)).z + 0.0005)),
+      attitude,
+      velocity: vec3(0, 0, 4),
+    });
+    const result = stepWithDamage(cub, state, NEUTRAL_CONTROLS, createDamageState());
+    expect(result.impacts).toEqual([]);
+    expect(result.damage).toEqual(createDamageState());
   });
 
   it('scores a hard tail strike on the tail and only on the tail', () => {
