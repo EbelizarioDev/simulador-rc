@@ -126,6 +126,12 @@ export interface TelemetryFrame {
   readonly attitude: Quat;
   /** Body angular rates p, q, r in rad/s. */
   readonly rates: Vec3;
+  /**
+   * Velocity of the air mass in the world frame (NED) at the state's own instant,
+   * m/s. Recorded so a diagnosis can cite the wind (ADR-0003) instead of inferring
+   * it from the difference between ground speed and airspeed.
+   */
+  readonly wind: Vec3;
   /** Speed through the air mass, m/s. Never the ground speed. */
   readonly airspeed: number;
   /** Angle of attack, radians, positive with the nose above the flight path. */
@@ -223,10 +229,8 @@ function sampleFrame(
 ): TelemetryFrame {
   // Airspeed is relative to the air mass at the state's own instant; the air is
   // a function of simulated time, so a replay meets the same gust here.
-  const airspeedBody = rotateWorldToBody(
-    state.attitude,
-    sub(state.velocity, atmosphere.windAt(state.time)),
-  );
+  const wind = atmosphere.windAt(state.time);
+  const airspeedBody = rotateWorldToBody(state.attitude, sub(state.velocity, wind));
   const channels = appliedChannels(controls);
   const nonGravityBody = add(
     aerodynamicForce(aircraft, airspeedBody, atmosphere.density),
@@ -239,6 +243,7 @@ function sampleFrame(
     velocity: state.velocity,
     attitude: state.attitude,
     rates: state.rates,
+    wind,
     airspeed: magnitude(airspeedBody),
     angleOfAttack: angleOfAttack(airspeedBody),
     sideslip: sideslipAngle(airspeedBody),
