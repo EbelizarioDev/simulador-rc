@@ -47,9 +47,7 @@
       }
 
       #hud {
-        top: 0.75rem;
-        left: 0.75rem;
-        min-width: 26rem;
+        min-width: 18rem;
       }
 
       #hud .label {
@@ -59,6 +57,99 @@
       #hud .flag {
         color: var(--hud-flag);
         font-weight: 700;
+      }
+
+
+      /* The left column: toolbar, the always-on rows, then the open menus. */
+      #stack {
+        position: fixed;
+        z-index: 2;
+        top: 0.75rem;
+        left: 0.75rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        align-items: flex-start;
+        max-height: calc(100vh - 1.5rem);
+        overflow: auto;
+      }
+      #stack .panel {
+        position: static;
+        pointer-events: auto;
+      }
+      #stack [hidden] {
+        display: none;
+      }
+      #toolbar {
+        display: flex;
+        gap: 0.3rem;
+      }
+      #toolbar button {
+        font: inherit;
+        font-size: 0.75rem;
+        padding: 0.25rem 0.6rem;
+        border: 1px solid #4a6676;
+        border-radius: 0.3rem;
+        background: var(--hud-bg);
+        color: var(--hud-fg);
+        cursor: pointer;
+      }
+      #toolbar button:hover {
+        background: rgba(255, 255, 255, 0.15);
+      }
+      #toolbar button[aria-pressed="true"] {
+        background: #2f6f8f;
+        border-color: #7fc4e4;
+        font-weight: 700;
+      }
+      #menu-aircraft {
+        white-space: normal;
+        font-size: 0.78rem;
+      }
+      #hud-aircraft {
+        white-space: pre;
+        margin-bottom: 0.5rem;
+      }
+      #hud-aircraft .label,
+      #hud-instruments .label {
+        color: var(--hud-dim);
+      }
+      #hud-aircraft .flag,
+      #hud-instruments .flag {
+        color: var(--hud-flag);
+        font-weight: 700;
+      }
+      #selector .selector__title { font-weight: 700; margin-bottom: 0.3rem; }
+      #selector .selector__row { display: flex; align-items: center; gap: 0.5rem; margin: 0.2rem 0; }
+      #selector .selector__label { color: var(--hud-dim); min-width: 4.8rem; }
+      #selector .selector__choices { display: flex; gap: 0.25rem; flex-wrap: wrap; }
+      #selector .selector__derived { margin-top: 0.35rem; color: var(--hud-dim); }
+      #selector .selector__note { margin-top: 0.25rem; color: var(--hud-dim); font-size: 0.7rem; }
+      #menu-lesson {
+        white-space: normal;
+        max-width: min(24rem, calc(100vw - 3rem));
+        font-size: 0.78rem;
+      }
+      #lesson-lines > div { margin: 0.3rem 0; }
+      #lesson-list { display: flex; flex-direction: column; align-items: stretch; gap: 0.2rem; margin: 0.4rem 0; }
+      #lesson-list button { text-align: left; }
+      #lesson-list button:disabled { opacity: 0.5; cursor: default; }
+      #lesson-list button[aria-pressed="true"] { background: #2f6f8f; border-color: #7fc4e4; font-weight: 700; }
+      #selector button:disabled { opacity: 0.5; cursor: default; }
+      #selector button, #menu-lesson button {
+        font: inherit;
+        padding: 0.15rem 0.55rem;
+        border: 1px solid #4a6676;
+        border-radius: 0.25rem;
+        background: transparent;
+        color: var(--hud-fg);
+        cursor: pointer;
+      }
+      #selector button:hover, #lesson-list button:not(:disabled):hover { background: rgba(255, 255, 255, 0.1); }
+      #selector button[aria-pressed="true"] { background: #2f6f8f; border-color: #7fc4e4; font-weight: 700; }
+
+      #legend[hidden] {
+        display: none;
       }
 
       #legend {
@@ -456,12 +547,35 @@
   </head>
   <body>
     <canvas id="view"></canvas>
-    <div id="hud" class="panel"></div>
+    <div id="stack">
+      <div id="toolbar" role="toolbar" aria-label="Menus">
+        <button type="button" data-menu="instruments" aria-pressed="false">Instruments</button>
+        <button type="button" data-menu="aircraft" aria-pressed="false">Aircraft</button>
+        <button type="button" data-menu="controls" aria-pressed="false">Controls</button>
+        <button type="button" data-menu="input" aria-pressed="false">Input (I)</button>
+        <button type="button" data-menu="lesson" aria-controls="menu-lesson" aria-pressed="false">Lección</button>
+      </div>
+      <div id="hud" class="panel"></div>
+      <div id="menu-instruments" class="panel" hidden><div id="hud-instruments"></div></div>
+      <div id="menu-aircraft" class="panel" hidden>
+        <div id="hud-aircraft"></div>
+        <div id="selector"></div>
+      </div>
+      <section id="menu-lesson" class="panel" aria-labelledby="lesson-title" hidden>
+        <div id="lesson-list" role="group" aria-label="Lecciones"></div>
+        <strong id="lesson-title"></strong>
+        <div id="lesson-lines" aria-live="polite"></div>
+        <button type="button" id="lesson-start">Empezar</button>
+        <button type="button" id="lesson-finish" hidden>Finalizar</button>
+        <button type="button" id="lesson-abort" hidden>Cancelar y salir</button>
+        <button type="button" id="lesson-brief" hidden>Preparar otro intento</button>
+      </section>
+    </div>
     <!--
       `white-space: pre`: every source line below is a line on screen, so keep each
       one whole. The sticks spring back on their own; the throttle is a lever.
     -->
-    <div id="legend" class="panel">
+    <div id="legend" class="panel" hidden>
       <b>W/S</b> throttle &nbsp; <b>&uarr;</b> nose down / <b>&darr;</b> nose up &nbsp; <b>&larr;/&rarr;</b> aileron
       <b>A/D</b> rudder / nose wheel &nbsp; <b>F</b> flaps &nbsp; <b>B</b> brakes on/off (ramps) &nbsp; <b>G</b> wind on/off
       <b>R</b> reset &nbsp; <b>M</b> aircraft
@@ -470,13 +584,20 @@
       panel: <b>I</b> or <b>Esc</b> closes it &mdash; <b>Esc</b> puts the previous device back
       <b>P</b> measures 8 s of frame time: 2 s warmup, then 6 s collected &mdash; resize, <b>M</b> or <b>R</b> cancels a run
       flaps: a ratchet, one setting per press &mdash; only on the aircraft that have them
-      aircraft: <b>M</b> picks the next model; the flight goes back to the strip at rest
+      menus: the buttons at the top left open the instruments, the aircraft selector (model and, for the Ranger, each axis), this legend and the input calibration
+      lesson: <b>Lección</b> lists the five lessons in order (🔒 locked until the one before is passed; passes last for this page session only) and <b>Práctica libre</b>, open from the start
+      <b>Empezar</b> sets the stock Ranger (the default configuration), still air and the pilot-station view; lessons 1 and 5 start on the runway, 2&ndash;4 in the air
+      the criteria show before the flight and the debrief with measured evidence per phase after it; lessons 4 and 5 end by themselves once the aircraft has stopped after landing
+      during an attempt, reset, wind, camera and aircraft changes are locked (brakes, throttle and sticks are not); finish or cancel to return to free flight
+      practice: the other seven configurations are flown from the Aircraft menu; a lesson is never passed outside the default one
+      aircraft: <b>M</b> steps to the next model; the flight goes back to the strip at rest
       sound: synthesized in code, starts with your first key press or click &mdash; motor, propeller, wind (silence in the glide)
       wind: heard from where the camera listens &mdash; full in chase and cockpit, quieter from the side observer
       mesh: each aircraft draws its own shapes &mdash; the Ranger V2 1220's and the PA-18 Super Cub 1700's
       device: a calibrated radio or controller flies beside the keys
       lost device: sticks centre, throttle closes, the HUD announces it, the keyboard keeps flying
       sticks: full deflection while held, centre on release &nbsp; throttle: one notch, ramps while held, stays put
+      <b>T</b> full throttle instantly &nbsp; with a device, releasing the last throttle key hands control back to its lever
     </div>
     <pre id="error"></pre>
     <!--
@@ -524,7 +645,7 @@
           <li>Then move a stick: the raw numbers below start changing.</li>
         </ol>
         <p class="calibration__hint">No controller nearby? The keyboard flies at any time:
-          <kbd>W</kbd>/<kbd>S</kbd> throttle, arrows elevator and aileron, <kbd>A</kbd>/<kbd>D</kbd> rudder.</p>
+          <kbd>W</kbd>/<kbd>S</kbd> throttle, <kbd>T</kbd> full throttle, arrows elevator and aileron, <kbd>A</kbd>/<kbd>D</kbd> rudder.</p>
       </section>
 
       <section class="calibration__panel" data-cal-panel="assign" aria-label="Find each channel" hidden>

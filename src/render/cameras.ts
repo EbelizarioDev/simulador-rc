@@ -36,9 +36,9 @@ import type { FlightState } from '../core/simulation';
 import type { AirframeDimensions } from './geometry';
 import { attitudeToThree, nedToThree } from './frame';
 
-/** The four views, in the order `C` cycles them. */
-export type CameraMode = 'chase' | 'cockpit' | 'side' | 'free';
+export type CameraMode = 'chase' | 'cockpit' | 'side' | 'free' | 'pilot-station';
 
+/** The four free-flight views, in the order `C` cycles them. */
 export const CAMERA_MODES: readonly CameraMode[] = ['chase', 'cockpit', 'side', 'free'];
 
 /** The next view after `mode`: the whole of the cycle's behaviour. */
@@ -61,6 +61,9 @@ export const CHASE_LAG_SECONDS = 0.12;
 
 /** The fixed side view: mid-strip, eight metres east of the centreline. */
 export const SIDE_VIEW_POSITION: readonly [number, number, number] = [20, 1.2, 8];
+
+/** Standing eye height, just behind the central marked pilot station. */
+const PILOT_STATION_POSITION = [10, 1.65, -11] as const;
 
 /** Vertical field of view, degrees. Wide enough to keep the strip in frame. */
 export const CAMERA_FIELD_OF_VIEW_DEGREES = 55;
@@ -258,7 +261,7 @@ const EYE_ROTATION = new Quaternion().setFromAxisAngle(
 export class CameraRig {
   readonly camera: PerspectiveCamera;
 
-  private index = 0;
+  private currentMode: CameraMode = 'chase';
 
   /** False until the first placement, so a mode switch does not fly in. */
   private placed = false;
@@ -297,13 +300,17 @@ export class CameraRig {
   }
 
   get mode(): CameraMode {
-    return CAMERA_MODES[this.index] as CameraMode;
+    return this.currentMode;
   }
 
-  /** The next view in the cycle, with the placement re-snapped. */
-  cycle(): CameraMode {
-    this.index = (this.index + 1) % CAMERA_MODES.length;
+  setMode(mode: CameraMode): void {
+    this.currentMode = mode;
     this.placed = false;
+  }
+
+  /** The next ordinary view in the cycle, with the placement re-snapped. */
+  cycle(): CameraMode {
+    this.setMode(nextCameraMode(this.mode));
     return this.mode;
   }
 
@@ -377,8 +384,8 @@ export class CameraRig {
   update(state: FlightState, dt: number): void {
     if (this.mode === 'cockpit') {
       this.placeCockpit(state);
-    } else if (this.mode === 'side') {
-      this.placeSide(state);
+    } else if (this.mode === 'side' || this.mode === 'pilot-station') {
+      this.placeObserver(state, this.mode === 'side' ? SIDE_VIEW_POSITION : PILOT_STATION_POSITION);
     } else if (this.mode === 'free') {
       this.placeFree(state);
     } else {
@@ -426,8 +433,8 @@ export class CameraRig {
     this.placed = true;
   }
 
-  private placeSide(state: FlightState): void {
-    this.camera.position.set(...SIDE_VIEW_POSITION);
+  private placeObserver(state: FlightState, position: readonly [number, number, number]): void {
+    this.camera.position.set(...position);
     this.camera.lookAt(nedToThree(state.position));
     this.station.copy(this.camera.position);
     this.placed = true;

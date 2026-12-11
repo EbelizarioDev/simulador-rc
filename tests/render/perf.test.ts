@@ -128,7 +128,10 @@ describe('the frame feeds the sampler and the HUD shows it', () => {
     expect(resize).toMatch(/viewer\.resize\(window\.innerWidth, window\.innerHeight\)/);
 
     const keyboard = listenerSource('keydown', "addEventListener('keyup'");
-    const aircraft = keyboard.slice(keyboard.indexOf('AIRCRAFT_KEY'));
+    const aircraft = MAIN.slice(
+      MAIN.indexOf('new SelectorPanel('),
+      MAIN.indexOf("addEventListener('keyup'"),
+    );
     expect(aircraft, 'an aircraft change does not cancel the run').toMatch(
       /perf\.cancel\('aircraft'\)/,
     );
@@ -170,7 +173,7 @@ describe('the viewer and the physics are untouched by the measurement', () => {
       'canvas, flight.aircraft, () => flight.atmosphere',
     );
     expect(MAIN).toMatch(
-      /viewer\.render\(\s*flight\.state,\s*Math\.min\(Math\.max\(elapsed, 0\), MAX_FRAME_SECONDS\),\s*flight\.controls,?\s*\)/,
+      /viewer\.render\(\s*flight\.state,\s*Math\.min\(Math\.max\(elapsed, 0\), MAX_FRAME_SECONDS\),\s*flight\.controls,\s*flight\.damage,?\s*\)/,
     );
     // No new door into the renderer: the buffer size comes from the canvas the page owns.
     expect(MAIN).not.toMatch(/viewer\.renderer|viewer\.canvas|viewer\.gl\b/);
@@ -181,10 +184,12 @@ describe('the viewer and the physics are untouched by the measurement', () => {
     // The gesture that unlocks the sound is still the first thing the listener does.
     expect(keyboard.indexOf('audio.unlock()')).toBeLessThan(keyboard.indexOf('event.repeat'));
     expect(keyboard).toMatch(/event\.code === CAMERA_KEY[\s\S]*viewer\.cycleCamera\(\)/);
-    expect(keyboard).toMatch(/viewer\.setAircraft\(selected\.aircraft\)/);
-    expect(keyboard).toMatch(/audio\.setAircraft\(selected\.aircraft\)/);
-    expect(keyboard).toMatch(/pilot\.useAircraft\(selected\.aircraft\)/);
-    expect(keyboard).toMatch(/pilot\.centre\(\)/);
+    // An aircraft change is one seam, shared by the selector panel and the `M` key.
+    const seam = MAIN.slice(MAIN.indexOf('new SelectorPanel('), MAIN.indexOf("addEventListener('keyup'"));
+    expect(seam).toMatch(/viewer\.setAircraft\(aircraft\)/);
+    expect(seam).toMatch(/audio\.setAircraft\(aircraft\)/);
+    expect(seam).toMatch(/pilot\.useAircraft\(aircraft\)/);
+    expect(seam).toMatch(/pilot\.centre\(\)/);
 
     const keyup = MAIN.slice(MAIN.indexOf("addEventListener('keyup'"));
     expect(keyup).toMatch(/pilot\.release\(event\.code\)/);

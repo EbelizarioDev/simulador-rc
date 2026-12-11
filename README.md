@@ -3,8 +3,9 @@
 A flight simulator for RC pilots, built from the physics up. What exists today is the
 **headless flight core** — a deterministic 6DOF model of one real airframe that can explain a
 crash instead of hiding it — and the first slice of milestone M2: a 3D viewer in the browser that
-flies that same model with no second physics path anywhere (see [Fly it](#fly-it)). There is no
-lesson arc and no airframe editor yet; what M3 adds is the input layer — a radio and a console
+flies that same model with no second physics path anywhere (see [Fly it](#fly-it)). The five-lesson
+training arc is in the viewer too (see [Try the lesson arc](#try-the-lesson-arc-m7)); there is no airframe
+editor yet; what M3 adds is the input layer — a radio and a console
 controller, calibrated by the owner on the page itself. The owner judges the model by flying it, so
 both ways of flying it exist and they fly the same model.
 
@@ -23,7 +24,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 1023 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
+pnpm test          # 1144 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -39,6 +40,11 @@ knows what time it is.
 Two ways to fly the same aircraft, and the same 250 Hz core step behind both.
 
 ### The 3D viewer (M2, slice 1)
+
+The page opens clean: airspeed and altitude, plus a toolbar. **Instruments** opens the rest of the
+readings, **Aircraft** the model and configuration selector, **Controls** the key legend, and **Input**
+the calibration panel (the same one `I` opens). Warnings (a stall, a lost device) and the frame test
+stay on screen whatever is closed.
 
 ```
 npm run dev        # then open http://localhost:5173
@@ -140,6 +146,80 @@ that is guessed: only a pad `I` has calibrated is read at all, because no axis i
 endpoint of a device is invented in this repository. A device lost mid-flight is the failsafe (S7):
 the sticks centre, the throttle closes, the HUD announces which device went, and the session and the
 keyboard keep flying — a key that was already held when the device went has to be pressed again.
+
+### Compare Ranger aerobatics
+
+In still air and with room to recover, settle the Ranger in level cruise at about 50% throttle
+and 13.6 m/s. Hold `Down` and add power with `T` (full throttle at once) or `W` (the normal ramp) as
+the climb starts; do not dive to build speed. In a separate run at the same cruise entry, hold
+`Right` to measure the roll. Both keys already command the same surface travel as a fully deflected
+calibrated stick. A full roll from level cruise takes about **3 s** at 50% throttle, measured about
+the body's roll axis, and it descends noticeably if the nose is not corrected — both as the owner
+flies it. The loop now closes from level cruise with either key: **4.14 s and 14.6 m tall with `T`**,
+4.19 s with the `W` ramp, against 5.78 s and 18.4 m before the elevator calibration. Inverted, hold
+`UP` (push) and the model sustains inverted level flight on about **80 % of the push** — it flies the
+outside loop from inverted level flight in 8.0 s of path — as the owner describes it. See the
+[calibration runs and trial instructions](docs/calibration/ranger-v2-1220.md#ranger-aerobatics-viewer-keyboard-diagnosis-s1s3)
+for before/after measurements, the owner's approximate 3 s reference, the inverted-flight section,
+and why the elevator **effectiveness** (A11, 0.5 → 0.70) is fitted to the owner's qualitative
+answers rather than measured: it is the smallest value at which his inverted-flight observations
+hold, and no throw, thrust, trim or other aircraft was touched.
+
+### Try the lesson arc (M7)
+
+Open **Lección** (top left). The menu lists the five lessons in order and **Práctica libre**:
+
+1. Despegue controlado · 2. Vuelo recto y nivelado · 3. Viraje coordinado con altura constante ·
+4. Aproximación y aterrizaje · 5. Circuito completo: despegue, circuito y aterrizaje.
+
+Only lesson 1 is open at the start; each next lesson shows 🔒 *(bloqueada)* until you pass the one before
+it, and the pass lasts for this page session only (nothing is stored). **Práctica libre** is open from the
+start and is the ordinary free flight: the **Aircraft menu** keeps the selector with all eight Ranger
+configurations (and the Cub), and nothing is graded there.
+
+Pick a lesson to read its provisional pass criteria before flying, then press **Empezar**. Every lesson is
+flown with the **default Ranger** (foam / electric / tricycle), in still air, from the pilot-station view:
+starting an attempt switches the selector to that configuration for you, and a pass is never recorded in any
+other one (the attempt is declared invalid if the conditions change). Lessons 1 and 5 start on the runway;
+lessons 2–4 start in the air at the placement their criteria describe (heading north, over the threshold,
+or on final 80 m out), and you open the throttle yourself (`W`/`T`). The brakes (`B`) work in every lesson.
+
+Press **Finalizar** when you have flown the exercise and the debrief compares each phase with its target using
+the measured numbers (e.g. runway run vs. climb for lesson 1; approach, touchdown and rollout for 4 and 5).
+Landing lessons (4 and 5) end by themselves once the aircraft has stopped after touching down, because the
+rollout is part of the grade. **Cancelar y salir** abandons an attempt without a pass. After either action,
+free flight resumes on the runway with your previous settings.
+
+### Try impact damage (M5)
+
+Take off, then descend near the strip with one wing low. A tip strike can pitch the nose down;
+look for a marker on the damaged zone. A damaged wing loses lift; bent gear affects steering and
+rollout. Propeller damage reduces thrust. If the propeller is destroyed, the blades disappear,
+the HUD says “Propeller lost — glide and land,” and opening the throttle produces no thrust.
+Keep enough airspeed to glide to a landing; the flight ends only if the motor mount is destroyed.
+Press `R` to return to the strip with the propeller restored and no damage or crash notice.
+Changing aircraft also starts a clean flight. Impact thresholds are provisional, not measured
+failure loads for either model.
+
+### Aircraft configurations (M4)
+
+The Ranger is one of **eight generated configurations**, not eight authored aircraft. Three axes each
+contribute deltas to the base trainer (`src/data/config/{structure,power,gear}.json`), and
+`src/data/config/index.ts` crosses them and validates every result with the core's own loader.
+
+| Axis | Items | What moves |
+| --- | --- | --- |
+| Structure | foam (default) / balsa | balsa is lighter with lower drag and a lower damage threshold (a proxy for M5) |
+| Power | electric (default) / nitro | nitro answers the throttle slowly: thrust response 0.25 s instead of 0.02 s (provisional) |
+| Gear | tricycle (default) / conventional | conventional is a taildragger: other contact points, ground handling and rest attitude |
+
+The default, **foam / electric / tricycle**, is a named constant and is the base trainer bit for bit,
+because lessons are graded in it. The **Aircraft menu** (toolbar button, top left) picks the model — Ranger or Cub — and, for the
+Ranger, one item per axis, so any of the eight combinations is a few clicks. Each change puts the
+aircraft back on the strip at rest, and the Cub shows no axes because it has no variants. The HUD rows `Config` and `Derived` show the selection and the values
+computed from its geometry at load (wing loading, stall speed): only the structure axis changes them,
+the other two change how it flies. Fuel burn, the CG drift of a nitro tank and balsa stiffness have no
+seam in the rigid-body core and are recorded as `unmodelled` in the data files, not faked.
 
 ### Calibrate a radio or controller (S4)
 

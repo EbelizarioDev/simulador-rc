@@ -1,0 +1,59 @@
+{
+  "id": "approach-and-landing",
+  "title": "Aproximación y aterrizaje",
+  "goal": "Descender por una final alineada con la pista, redondear y tocar suave dentro de la zona de toma, y rodar hasta parar sin salir de la pista. El informe separará aproximación, toma de contacto y recorrido.",
+  "briefing": "Empiezas en final, 80 m antes de la cabecera, rumbo norte, a 12 m de altura y 11 m/s, con el Ranger de serie, sin viento y desde el puesto de piloto. Reduce potencia, sostén la velocidad, redondea cerca del suelo y frena al rodar. Umbrales provisionales.",
+  "provisional": true,
+  "requirements": {
+    "aircraftId": "ranger-v2-1220",
+    "configurationId": "foam-electric-tricycle",
+    "windOn": false,
+    "cameraMode": "pilot-station"
+  },
+  "passCondition": "all",
+  "diagnosisRuleIds": [],
+  "sampling": { "maxGapSeconds": 0.11 },
+  "start": {
+    "northM": -80,
+    "eastM": 0,
+    "heightM": 12,
+    "airspeedMs": 11,
+    "headingDeg": 0,
+    "tolerance": { "positionM": 5, "heightM": 2, "airspeedMs": 1.5, "headingDeg": 5 }
+  },
+  "measurement": {
+    "restHeightM": 0.133,
+    "contactHeightM": 0.05,
+    "sinkWindowSeconds": 0.3
+  },
+  "criteria": {
+    "approach": {
+      "id": "stable-approach",
+      "label": "Aproximación",
+      "summary": "En los últimos 5 s antes de tocar: velocidad del aire entre 8,7 y 15 m/s y desvío máximo del eje de pista ≤ 4 m.",
+      "windowSeconds": 5,
+      "minAirspeedMs": 8.7,
+      "maxAirspeedMs": 15,
+      "maxOffsetM": 4
+    },
+    "touchdown": {
+      "id": "touchdown",
+      "label": "Toma de contacto",
+      "summary": "Tocar entre 0 y 90 m de la cabecera, con descenso ≤ 1,2 m/s y cabeceo entre −3° y 12°.",
+      "zoneNearXM": 0,
+      "zoneFarXM": 90,
+      "maxSinkRateMs": 1.2,
+      "minPitchDeg": -3,
+      "maxPitchDeg": 12
+    },
+    "rollout": {
+      "id": "rollout",
+      "label": "Recorrido",
+      "summary": "Sin rebotar más de 0,5 m, desvío máximo ≤ 4 m, dentro de los primeros 150 m de pista y parado (≤ 1,5 m/s) al terminar.",
+      "maxBounceHeightM": 0.5,
+      "maxOffsetM": 4,
+      "farXM": 150,
+      "maxFinalSpeedMs": 1.5
+    }
+  }
+}

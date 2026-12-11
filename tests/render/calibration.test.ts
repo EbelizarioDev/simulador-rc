@@ -1111,7 +1111,7 @@ describe('the page wires the panel once, and nothing else moves', () => {
     // One pilot variable, rebuilt through the one seam, and the page still hands the
     // core exactly one set of controls.
     expect(MAIN).toMatch(/let pilot = new Pilot\(selected\.aircraft, GAMEPAD_PROFILES\)/);
-    expect(MAIN).toMatch(/pilot = adoptedPilot\(pilot, selected\.aircraft, next\)/);
+    expect(MAIN).toMatch(/pilot = adoptedPilot\(pilot, flight\.aircraft, next\)/);
     expect(MAIN).toMatch(/registration = next;/);
     expect(MAIN.match(/flight\.controls = /g) ?? []).toHaveLength(1);
     expect(MAIN).toMatch(/flight\.controls = pilot\.controls\(\);/);
@@ -1174,6 +1174,7 @@ describe('the keys the page already had keep their meaning', () => {
       'KeyG',
       'KeyR',
       'KeyS',
+      'KeyT',
       'KeyW',
     ]);
     for (const viewKey of ['KeyC', 'KeyM', 'KeyP', CALIBRATION_KEY]) {

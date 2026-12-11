@@ -38,6 +38,7 @@ import {
 
 import { STILL_AIR, type Atmosphere } from '../core/atmosphere';
 import type { Aircraft } from '../core/aircraft';
+import { hasCriticalDamage, type DamageState } from '../core/damage';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
 import type { FlightState } from '../core/simulation';
 import { buildAirframe, disposeAirframe, type AirframeModel } from './airframe';
@@ -177,9 +178,7 @@ export class Viewer {
     this.scene.add(this.airframe.group);
 
     const cameras = new CameraRig(aspect, this.airframe.dimensions);
-    while (cameras.mode !== mode) {
-      cameras.cycle();
-    }
+    cameras.setMode(mode);
     this.cameras = cameras;
   }
 
@@ -203,6 +202,7 @@ export class Viewer {
     state: FlightState,
     dt: number,
     throttleOrControls: number | ControlInputs,
+    damage?: DamageState,
   ): void {
     let controls: ControlInputs;
     if (typeof throttleOrControls === 'number') {
@@ -216,7 +216,8 @@ export class Viewer {
     } else {
       controls = throttleOrControls;
     }
-    this.airframe.update(state, dt, controls);
+    this.airframe.setDamage(damage);
+    this.airframe.update(state, damage !== undefined && hasCriticalDamage(damage) ? 0 : dt, controls);
     this.cameras.update(state, dt);
 
     this.windElapsed += dt;

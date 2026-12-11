@@ -1,0 +1,26 @@
+{
+  "wing": {
+    "thresholdJ": 0.18,
+    "critical": false,
+    "degradation": { "liftLoss": 0.4, "extraCd0": 0.025 },
+    "assumption": "Provisional: rigid tips at three quarters of the mean chord behind the leading edge; load threshold and symmetric lift loss approximate local tip damage until measured."
+  },
+  "gear": {
+    "thresholdJ": 1.25,
+    "critical": false,
+    "degradation": { "extraRollingResistance": 0.1, "steeringLoss": 0.75 },
+    "assumption": "Provisional: hard landings bend the gear; no wheel detachment or suspension. Calibrate with hard-drop and rollout trials."
+  },
+  "motorMount": {
+    "thresholdJ": 0.6,
+    "critical": true,
+    "degradation": { "thrustLoss": 1 },
+    "assumption": "Provisional: model nose/cowling contact at the spinner tip, projecting ahead of the motor station by a fraction of the prop radius. Calibrate with nose-drop trials."
+  },
+  "propeller": {
+    "thresholdJ": 0.12,
+    "critical": false,
+    "degradation": { "thrustLoss": 1 },
+    "assumption": "Provisional: a swept prop disc at the motor station, with no blade phase, rotational impact energy, or fragments. Calibrate against measured prop strikes."
+  }
+}

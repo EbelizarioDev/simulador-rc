@@ -361,13 +361,25 @@ describe('the propeller slipstream over the tail', () => {
       STILL,
       controls({ elevator: 1 }),
     );
-    // Measured: 0.5999 N m with the motor at full power against 0.2370 without it,
-    // 2.53 times the pitch authority the takeoff was missing. Against the nose
-    // wheel's own threshold at this speed (0.810 N m) that is still short, which is
-    // why the airframe rotates at about 10 m/s and not at the stall.
-    expect(powered.y).toBeCloseTo(0.5999, 4);
-    expect(unpowered.y).toBeCloseTo(0.237, 4);
-    expect(powered.y / unpowered.y).toBeCloseTo(2.53, 2);
+    // Measured: 0.8208 N m with the motor at full power against 0.3128 without it,
+    // 2.62 times the pitch authority the takeoff was missing. Both figures are
+    // `Cm_δe`'s share and `Cm_δe` derives from A11's elevator effectiveness, so
+    // T4's fit (0.5 -> 0.70) moved them by 37 % and 32 % from the 0.5999 and
+    // 0.2370 they were; the ratio moved with them, 2.53 -> 2.62, because the
+    // slipstream multiplies the elevator term and not `Cm0`.
+    //
+    // The nose wheel is what it has to clear: it carries 1.72 N at the 0.12 m arm
+    // ahead of the CG, so its nose-down moment is 0.206 N m, and the powered figure
+    // now clears it four times over where it cleared it three. The strip measures
+    // the consequence — the nose wheel leaves at 8.50 m/s with the stick on the
+    // stop and the airframe is off at 9.76 m/s on the pilot's half stick, against
+    // 8.53 and 10.91 m/s at the textbook effectiveness
+    // (`tests/scenario/takeoff.test.ts`). The 0.810 N m this comment used to quote
+    // as the nose-wheel threshold is superseded: the measured rotation comes from
+    // the strip scenario, not from a moment quoted here.
+    expect(powered.y).toBeCloseTo(0.8208, 4);
+    expect(unpowered.y).toBeCloseTo(0.3128, 4);
+    expect(powered.y / unpowered.y).toBeCloseTo(2.62, 2);
   });
 
   it('stiffens the tail and leaves the wing share alone', () => {

@@ -79,7 +79,7 @@ const TOO_FAST = glide(0.2);
  * because a glide is only as good as the speed the pilot holds: hands off at the
  * trim attitude the Ranger glides **7.97 : 1 at 12.70 m/s**, which is a *worse*
  * glide than the airframe has, and measuring only that would libel the model. At
- * its own best-glide speed — **9.36 : 1 at 9.07 m/s**, 0.96 m/s of sink — it does
+ * its own best-glide speed — **9.31 : 1 at 9.23 m/s**, 0.99 m/s of sink — it does
  * the job.
  *
  * Both hands-off numbers moved when the powerplant's moments did (T13), and the
@@ -96,6 +96,13 @@ const TOO_FAST = glide(0.2);
  * shrank is the *gap* between hands off and best glide, from a third to a sixth.
  * With the throttle closed the propeller's terms are exactly zero: what moved is
  * the trim the airframe was calibrated to, not a term that leaks into the glide.
+ *
+ * T4 moved the best glide without touching the polar: it fitted A11's elevator
+ * effectiveness (0.5 -> 0.70) for the owner's inverted-flight observations, so the
+ * stick position that holds best glide came down from **0.6 to 0.4** of travel, and
+ * with it the ratio went 9.36 -> **9.31 : 1** at 9.07 -> **9.23 m/s**. The wing is
+ * doing the same work at a different elevator angle: this is the solved position
+ * moving, not the drag polar, and the hands-off 7.97 : 1 did not move at all.
  */
 describe('glide with the motor off', () => {
   it('reaches the best glide ratio in the target band, at the target speed', () => {
@@ -108,7 +115,7 @@ describe('glide with the motor off', () => {
   });
 
   it('glides about a sixth further with the stick held at best glide than with it centred', () => {
-    // Measured 7.97 : 1 hands off and 9.36 : 1 held: the ratio is 1.17 and not the
+    // Measured 7.97 : 1 hands off and 9.31 : 1 held: the ratio is 1.17 and not the
     // 1.26 it was, because `Cm0` moved the hands-off trim closer to best glide.
     expect(TRIM_ATTITUDE.glideRatio).toBeGreaterThan(7.9);
     expect(TRIM_ATTITUDE.glideRatio).toBeLessThan(8.1);
@@ -118,6 +125,10 @@ describe('glide with the motor off', () => {
 
   it('glides worse when the speed is wrong in either direction', () => {
     expect(TOO_FAST.airspeedMs).toBeGreaterThan(BEST.airspeedMs);
+    // The too-fast position is 0.2 of travel and the solved best glide is 0.4, and
+    // T4 narrowed the margin between them to 9.3065 against 9.3129 : 1 — 0.07 %,
+    // because the polar is flat between those two stick positions on this airframe.
+    // The ordering is still the model's answer and it is asserted, not assumed.
     expect(TOO_FAST.glideRatio).toBeLessThan(BEST.glideRatio);
     expect(TOO_SLOW.airspeedMs).toBeLessThan(BEST.airspeedMs);
     expect(TOO_SLOW.glideRatio).toBeLessThan(BEST.glideRatio);

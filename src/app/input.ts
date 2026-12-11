@@ -1,8 +1,8 @@
 /**
  * The keyboard: `KeyboardEvent.code` in, pilot positions out.
  *
- * The keys are the terminal demo's, key for key, and the throttle lever, the brake
- * toggle and the two switches do exactly what they do there. What differs is *how
+ * The shared keys come from the terminal demo. Apart from a browser-only full
+ * throttle shortcut, the levers and switches work as they do there. What differs is *how
  * a key moves a surface*, and it differs deliberately, because a browser has
  * something a terminal does not: a key-release event.
  *
@@ -19,7 +19,8 @@
  *   one notch on the press, then a ramp at `REPEAT_PER_SECOND` notches per second
  *   while the key is held — the travel per second the terminal's auto-repeat gives
  *   — driven by the caller's fixed step, not by a timer of its own. Release and the
- *   lever stays where it is. The brake toggle keeps its ramp too.
+ *   lever stays where it is. `T` advances the same lever straight to full once per
+ *   press; it does not ramp. The brake toggle keeps its ramp too.
  * - The **flap lever** is a ratchet, not a ramp: `F` steps it from clean to the
  *   next setting the airframe declares, and past its longest setting back to
  *   clean. The stops are read off the airframe (`flapStops`), never typed here, so
@@ -53,12 +54,12 @@
  * - **A stick key owns its channel only while it is held.** Otherwise the device's
  *   own (shaped) stick is that channel's position. With no device the keyboard is
  *   the whole story, exactly as before.
- * - **`W`/`S` own the throttle only while one is held.** Otherwise the active
+ * - **`W`/`S`/`T` own the throttle only while one is held.** Otherwise the active
  *   device's lever is the throttle; with no device the keyboard's own latch is.
  *   The device's state keeps running underneath — a console's ratchet keeps
  *   integrating the stick it is being given — so releasing the key hands the lever
  *   back to where the device has moved it to, not to where it was.
- * - **A throttle key starts from where the lever already is**, so taking over from a
+ * - **A throttle notch starts from where the lever already is**, so taking over from a
  *   device is a notch on top of the device's position rather than a jump to zero.
  *
  * The device's four channels never replace the pilot's `ControlInputs`: the flap
@@ -158,6 +159,7 @@ export type StickAxis = (typeof STICK_AXES)[number];
 /** One thing a key asked the pilot to do. */
 export type KeyAction =
   | { readonly kind: 'throttle'; readonly delta: number }
+  | { readonly kind: 'full-throttle' }
   | { readonly kind: 'stick'; readonly axis: StickAxis; readonly position: number }
   | { readonly kind: 'flap' }
   | { readonly kind: 'brakes' }
@@ -165,16 +167,16 @@ export type KeyAction =
   | { readonly kind: 'reset' };
 
 /**
- * `KeyboardEvent.code` to action: the terminal demo's keys. The stick keys carry a
- * **position** — full travel, `±1` — because a keyboard stick springs to centre;
- * the throttle keys carry a **delta**, because the lever keeps the terminal's
- * notches. `ArrowUp` is the elevator stick forward, so it is `-1` and the nose goes
+ * `KeyboardEvent.code` to action. The stick keys carry a **position** — full travel,
+ * `±1` — because a keyboard stick springs to centre; `W`/`S` carry a **delta** to
+ * keep the terminal's notches. `ArrowUp` is the elevator stick forward, so it is `-1` and the nose goes
  * down; `ArrowRight` rolls right and `D` is the right pedal, the core's own signs.
  * `F` carries no position at all, because one press is one ratchet stop.
  */
 export const KEY_ACTIONS: Readonly<Record<string, KeyAction>> = {
   KeyW: { kind: 'throttle', delta: THROTTLE_NOTCH },
   KeyS: { kind: 'throttle', delta: -THROTTLE_NOTCH },
+  KeyT: { kind: 'full-throttle' },
   KeyA: { kind: 'stick', axis: 'rudder', position: -1 },
   KeyD: { kind: 'stick', axis: 'rudder', position: 1 },
   KeyF: { kind: 'flap' },
@@ -283,7 +285,7 @@ export class Pilot {
   /** The flap key held down, if any: a repeat of it is the same press. */
   private flapKeyHeld: string | undefined;
 
-  /** The throttle keys held down. The lever ramps while one of them is. */
+  /** The throttle keys held down. Only W/S ramp the lever. */
   private readonly throttleKeys = new Set<string>();
 
   /** The stick keys held down, oldest first: the newest one for a channel wins. */
@@ -339,7 +341,7 @@ export class Pilot {
     this.releaseGamepads();
   }
 
-  /** A key went down: a stick to full travel, the throttle lever one notch on. */
+  /** A key went down: a stick to full travel, or a lever or switch action. */
   press(code: string): void {
     const action = KEY_ACTIONS[code];
     if (action === undefined) {
@@ -352,7 +354,11 @@ export class Pilot {
         }
         this.settleStick(action.axis);
         return;
+      case 'full-throttle':
       case 'throttle':
+        if (action.kind === 'full-throttle' && this.throttleKeys.has(code)) {
+          return;
+        }
         // The keyboard takes the lever from wherever it already is: a notch on top of
         // the position it had, not a jump back to the keyboard's own last value.
         if (this.throttleKeys.size === 0) {
@@ -491,6 +497,10 @@ export class Pilot {
   /** Apply a lever, flap, brake or switch action. The stick keys own their channels. */
   apply(action: Exclude<KeyAction, { kind: 'stick' }>): void {
     switch (action.kind) {
+      case 'full-throttle':
+        // Full lever travel saturates from any existing position.
+        this.apply({ kind: 'throttle', delta: 1 });
+        return;
       case 'throttle':
         this.keyboardThrottle = lever(this.keyboardThrottle + action.delta);
         this.settleThrottle();

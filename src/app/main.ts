@@ -110,7 +110,7 @@
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
-import { defaultAircraft, nextAircraft, type AircraftEntry } from '../data/aircraft/registry';
+import { aircraftById, defaultAircraft, nextAircraft, type AircraftEntry } from '../data/aircraft/registry';
 import { readGamepads, type GamepadRegistration, type GamepadSource } from '../io/gamepad';
 import { Viewer } from '../render/viewer';
 import { AudioRig, browserAudioContext } from './audio';
@@ -120,8 +120,13 @@ import {
   CalibrationScreen,
   adoptedPilot,
 } from './calibration';
+import { DEFAULT_SELECTOR_STATE, SelectorPanel } from './selector';
 import { AppFlight } from './flight';
-import { HudOverlay, hudRows } from './hud';
+import { lessonFlightHost } from './lesson-flight';
+import { LessonList } from './lesson-menu';
+import { LessonSession, lockedDuringAttempt } from './lesson-session';
+import { HudOverlay, flightStatusRow, hudRows } from './hud';
+import { Menus } from './menus';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
 import { FrameSampler, PERF_KEY, perfRows } from './perf';
@@ -130,6 +135,7 @@ import { FrameSampler, PERF_KEY, perfRows } from './perf';
 export const HUD_RATE_HZ = 25;
 
 const HUD_PERIOD_MS = 1000 / HUD_RATE_HZ;
+const RESTART_NOTICE_MS = 2000;
 
 /** The most real time one frame may hand the model, seconds. */
 const MAX_FRAME_SECONDS = 0.25;
@@ -199,7 +205,17 @@ export function startViewer(host: FrameHost): void {
   // is a value in this closure, replaced by the next one and forgotten with the page.
   let registration: GamepadRegistration | undefined;
   let pilot = new Pilot(selected.aircraft, GAMEPAD_PROFILES);
-  const hud = new HudOverlay(hudElement);
+  const menuElement = (id: string): HTMLElement => {
+    const found = document.querySelector<HTMLElement>(id);
+    if (found === null) {
+      throw new Error(`index.html is missing ${id}`);
+    }
+    return found;
+  };
+  const hud = new HudOverlay(hudElement, {
+    instruments: menuElement('#hud-instruments'),
+    aircraft: menuElement('#hud-aircraft'),
+  });
   const perf = new FrameSampler();
 
   // The calibration guide, and the one seam it owns into the flight: `adopt` puts a
@@ -209,7 +225,7 @@ export function startViewer(host: FrameHost): void {
     current: () => registration,
     adopt: (next) => {
       registration = next;
-      pilot = adoptedPilot(pilot, selected.aircraft, next);
+      pilot = adoptedPilot(pilot, flight.aircraft, next);
     },
   });
 
@@ -222,13 +238,31 @@ export function startViewer(host: FrameHost): void {
       'No WebGL context.\n\n' +
         'The 3D viewer needs WebGL, which this browser or this machine did not give\n' +
         'it. The flight model itself does not: `npm run demo` flies the same aircraft\n' +
-        'with the same physics in a terminal.\n\n' +
+        'without impact damage in a terminal.\n\n' +
         String(error),
     );
     return;
   }
 
   const panel = new CalibrationOverlay(calibrationElement, calibration);
+
+  // The toolbar: the instruments, the aircraft selector and the key legend each sit
+  // behind a button. The input menu is the calibration panel, which `I` and `Esc`
+  // also open and close, so its button follows `calibration.isOpen` on every tick.
+  const menus = new Menus(
+    menuElement('#toolbar'),
+    {
+      instruments: menuElement('#menu-instruments'),
+      aircraft: menuElement('#menu-aircraft'),
+      controls: menuElement('#legend'),
+      lesson: menuElement('#menu-lesson'),
+    },
+    (name) => {
+      if (name === 'input') {
+        panel.toggle(readGamepads(host.gamepads));
+      }
+    },
+  );
 
   const resize = (): void => {
     viewer.resize(window.innerWidth, window.innerHeight);
@@ -248,6 +282,81 @@ export function startViewer(host: FrameHost): void {
     audio.unlock();
   });
 
+  // One seam for every airframe change, whether the owner clicked the selector or
+  // pressed `M`: the flight (back on the strip, at rest, with the new airframe), the
+  // keyboard (the flap stops are the new airframe's), the model (rebuilt from the new
+  // dimensions) and the sound (the new airframe's own rpm and blade count, from
+  // silence) are all told, and a measurement in flight is dropped — it would be
+  // measuring the other model's frames and labelled with the one that just left.
+  // A completed result is left alone: it keeps the label of what it measured.
+  const selectorElement = document.querySelector<HTMLElement>('#selector');
+  if (selectorElement === null) {
+    throw new Error('index.html is missing #selector');
+  }
+  let restartNoticeUntil = 0;
+  const selector: SelectorPanel = new SelectorPanel(
+    selectorElement,
+    DEFAULT_SELECTOR_STATE,
+    (state, aircraft) => {
+      selected = aircraftById(state.aircraftId);
+      flight.selectAircraft(aircraft);
+      restartNoticeUntil = 0;
+      pilot.useAircraft(aircraft);
+      pilot.centre();
+      viewer.setAircraft(aircraft);
+      audio.setAircraft(aircraft);
+      perf.cancel('aircraft');
+    },
+  );
+
+  const setWind = (on: boolean): void => {
+    pilot.windOn = on;
+    flight.setWind(on);
+  };
+  const lessonTitle = menuElement('#lesson-title');
+  const lessonLines = menuElement('#lesson-lines');
+  const lessonStart = menuElement('#lesson-start');
+  const lessonFinish = menuElement('#lesson-finish');
+  const lessonAbort = menuElement('#lesson-abort');
+  const lessonBrief = menuElement('#lesson-brief');
+  const renderLesson = (): void => {
+    lessonTitle.textContent = lesson.selectedLesson?.title ?? 'Práctica libre';
+    lessonLines.replaceChildren(...lesson.lines.map((text) => {
+      const line = document.createElement('div');
+      line.textContent = text;
+      return line;
+    }));
+    lessonStart.hidden = lesson.active || lesson.hasReport || lesson.selectedLesson === undefined;
+    lessonFinish.hidden = !lesson.active;
+    lessonAbort.hidden = !lesson.active;
+    lessonBrief.hidden = !lesson.hasReport;
+    lessonList.render();
+  };
+  // The arc and its session-only pass state live in `lesson` (a `LessonArc` inside); the flight
+  // wiring enters every lesson in the default configuration (S2) and gives practice back after it.
+  const lesson: LessonSession = new LessonSession(lessonFlightHost({
+    flight,
+    selector,
+    aircraftId: () => selected.id,
+    setWind,
+    cameras: () => viewer.cameras,
+    changed: () => {
+      renderLesson();
+      menus.set('lesson', true); // Reveal an automatic crash/invalid-attempt debrief too.
+    },
+  }));
+  const lessonList = new LessonList(menuElement('#lesson-list'), lesson);
+  for (const [button, action] of [
+    [lessonStart, () => lesson.start()],
+    [lessonFinish, () => lesson.finish()],
+    [lessonAbort, () => lesson.abort()],
+    [lessonBrief, () => lesson.brief()],
+  ] as const) {
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+    button.addEventListener('click', () => { button.blur(); action(); });
+  }
+  renderLesson();
+
   window.addEventListener('keydown', (event) => {
     // Before the repeat check, because a held key is still a gesture and this is
     // idempotent: the graph is built once and only a suspended context resumes.
@@ -255,27 +364,17 @@ export function startViewer(host: FrameHost): void {
     if (event.repeat) {
       return;
     }
+    if (lesson.active && lockedDuringAttempt(event.code)) {
+      return;
+    }
     if (event.code === CAMERA_KEY) {
       viewer.cycleCamera();
       return;
     }
     if (event.code === AIRCRAFT_KEY) {
-      // The next aircraft in the registry, and every part of the program told
-      // about it: the flight (back on the strip, at rest, with the new airframe),
-      // the keyboard (the flap stops are the new airframe's), and the model
-      // (rebuilt from the new dimensions, the old one disposed).
-      selected = nextAircraft(selected);
-      flight.selectAircraft(selected.aircraft);
-      pilot.useAircraft(selected.aircraft);
-      pilot.centre();
-      viewer.setAircraft(selected.aircraft);
-      // The new airframe's own rpm and blade count, from silence: the previous
-      // model's frequency is not left humming under the new one.
-      audio.setAircraft(selected.aircraft);
-      // A run in flight would be measuring the other model's frames, and its
-      // label would name the aircraft that just left the screen. A completed
-      // result is left alone: it keeps the label of the aircraft it measured.
-      perf.cancel('aircraft');
+      // The next model in the registry, chosen through the selector panel so the
+      // panel, the flight and the HUD can never disagree about what is flown.
+      selector.chooseAircraft(nextAircraft(selected).id);
       return;
     }
     if (event.code === PERF_KEY) {
@@ -404,20 +503,26 @@ export function startViewer(host: FrameHost): void {
     pilot.pollGamepads(readGamepads(host.gamepads));
 
     clock.advance(elapsed, () => {
+      if (flight.crashed) return;
       pilot.tick(FIXED_STEP_SECONDS);
       flight.controls = pilot.controls();
       flight.brakes = pilot.brakes;
       flight.stepOnce();
+      if (flight.crashed) audio.reset();
+      lesson.observe();
     });
 
     if (pilot.takeReset()) {
-      flight.reset();
-      pilot.centre();
-      // `R` is not a transient: the flight is back on the strip at rest, so the
-      // sound is at rest on this frame rather than spooling down over eighty ms.
-      audio.reset();
-      // And a measurement in flight is measuring a flight that no longer exists.
-      perf.cancel('reset');
+      if (!lesson.active) {
+        flight.reset();
+        restartNoticeUntil = now + RESTART_NOTICE_MS;
+        pilot.centre();
+        // `R` is not a transient: the flight is back on the strip at rest, so the
+        // sound is at rest on this frame rather than spooling down over eighty ms.
+        audio.reset();
+        // And a measurement in flight is measuring a flight that no longer exists.
+        perf.cancel('reset');
+      }
     }
     if (pilot.windOn !== flight.windOn) {
       flight.setWind(pilot.windOn);
@@ -433,26 +538,26 @@ export function startViewer(host: FrameHost): void {
       flight.state,
       Math.min(Math.max(elapsed, 0), MAX_FRAME_SECONDS),
       flight.controls,
+      flight.damage,
     );
 
-    // The sound follows the same state: the lever the core was handed and the
-    // air-relative speed above. The adapter clamps a stalled frame itself.
+    // With the propeller gone only the wind remains. Otherwise use the pilot's
+    // lever and the air-relative speed above. The adapter clamps a stalled frame itself.
     //
     // Its loudness follows the listener too, and the listener is the point the
     // render above has just attributed to this view — so the distance is read
     // *after* it, and read once into a named number. It changes no input of the
     // flight: it is a measurement of where the picture is seen from.
     const listenerDistance = viewer.cameras.listenerDistanceTo(flight.state);
-    audio.update(
-      flight.controls.throttle,
-      readings.airspeed,
-      listenerDistance,
-      elapsed,
-    );
+    if (!flight.crashed) {
+      audio.update(flight.propellerLost ? 0 : flight.controls.throttle, readings.airspeed, listenerDistance, elapsed);
+    }
 
     if (now - lastHud >= HUD_PERIOD_MS) {
       lastHud = now;
+      const status = flightStatusRow(flight.crashed, now < restartNoticeUntil, flight.propellerLost);
       hud.update([
+        ...(status === undefined ? [] : [status]),
         // The pilot's disconnect announcement (S7) is a row like any other: the
         // failsafe has already centred the sticks and closed the lever by the time
         // this frame's readings were taken, and the notice stays until `R` or `M`
@@ -468,6 +573,7 @@ export function startViewer(host: FrameHost): void {
       // host is not asked for pads when there is no panel to show them. It reads the
       // same callback the flight polls, and it can only ever change its own rows — the
       // HUD, the physics and the failsafe above are untouched by it.
+      menus.set('input', calibration.isOpen);
       if (calibration.isOpen) {
         calibration.observe(readGamepads(host.gamepads));
         panel.render();

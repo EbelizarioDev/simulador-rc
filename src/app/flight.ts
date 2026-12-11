@@ -3,11 +3,11 @@
  * instrument readings.
  *
  * This file holds **no physics**. Every motion the pilot sees comes from
- * `step()` at the core's fixed 1/250 s step (see `loop.ts` for the accumulator),
+ * `stepWithDamage()` at the core's fixed 1/250 s step (see `loop.ts` for the accumulator),
  * and every number the HUD shows is read back out of the state the core returned.
  * The viewer draws that state; it never integrates anything, so there is exactly
- * one trajectory in the program and the 3D view and the terminal demo fly the same
- * aircraft.
+ * one trajectory in the viewer; the terminal demo uses the same aircraft without
+ * opting into impact damage.
  *
  * It is a sibling of `tools/demo/flight.ts` and not a reuse of it: both read the
  * same airframe data — through `src/data/aircraft/registry.ts` now — but the demo's
@@ -30,11 +30,15 @@
 
 import { STILL_AIR, gustyAir, type Atmosphere } from '../core/atmosphere';
 import type { Aircraft } from '../core/aircraft';
+import { createDamageState, degradedAircraft, hasCriticalDamage, hasLostPropeller, stepWithDamage, type ImpactEvent } from '../core/damage';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
-import { RIGHT, quatFromAxisAngle, vec3, type Vec3 } from '../core/frames';
+import { DOWN, RIGHT, quatFromAxisAngle, vec3, type Vec3 } from '../core/frames';
 import { restHeight, restingPitchRad } from '../core/ground';
-import { initialState, step, type FlightState } from '../core/simulation';
+import { initialState, type FlightState } from '../core/simulation';
 import { defaultAircraft } from '../data/aircraft/registry';
+import type { StartPlacement } from '../lessons/measures';
+import { createTelemetryRecorder, type TelemetryRecorder } from '../sim/telemetry';
+import { configurationEntryOf } from './configuration';
 import { readingsFrom, type Readings } from './readings';
 
 /**
@@ -87,6 +91,11 @@ export class AppFlight {
 
   state: FlightState;
 
+  private zoneDamage = createDamageState();
+  private stepImpacts: readonly ImpactEvent[] = [];
+  private recorder: TelemetryRecorder;
+  private thresholdScale: number;
+
   controls: ControlInputs = NEUTRAL_CONTROLS;
 
   brakes = 0;
@@ -103,7 +112,30 @@ export class AppFlight {
     this.aircraft = aircraft;
     this.windy = windOn;
     this.air = windOn ? windyAir() : STILL_AIR;
-    this.state = stripState(this.aircraft);
+    this.state = stripState(aircraft);
+    this.thresholdScale = configurationEntryOf(aircraft)?.damageThresholdProxy ?? 1;
+    this.recorder = this.startRecording();
+  }
+
+  get damage() { return this.zoneDamage; }
+
+  /** Impacts of the last integrated step (the terminal step is retained on crash). */
+  get impacts(): readonly ImpactEvent[] { return this.stepImpacts; }
+
+  get crashed(): boolean { return hasCriticalDamage(this.zoneDamage); }
+
+  get propellerLost(): boolean { return hasLostPropeller(this.zoneDamage); }
+
+  get telemetry(): Pick<TelemetryRecorder, 'frames' | 'latest' | 'size'> { return this.recorder; }
+
+  private startRecording(): TelemetryRecorder {
+    const recorder = createTelemetryRecorder({
+      aircraft: this.aircraft,
+      // Still and gusty air use the same density; follow wind toggles mid-flight.
+      atmosphere: { density: this.air.density, windAt: (time) => this.air.windAt(time) },
+    });
+    recorder.observe(this.state, this.controls, { damage: this.zoneDamage });
+    return recorder;
   }
 
   get windOn(): boolean {
@@ -122,9 +154,31 @@ export class AppFlight {
 
   /** Back to the strip, at rest, sticks centred: what `R` does. */
   reset(): void {
-    this.state = stripState(this.aircraft);
+    this.begin(stripState(this.aircraft));
+  }
+
+  /**
+   * Start in the air at the placement a lesson declares: level, on its heading, at its speed over the
+   * ground (still air), sticks centred, no damage — and a **fresh telemetry recording** that begins
+   * there, so the attempt's first recorded frame is the placement at t = 0, never the strip.
+   */
+  startAt(start: StartPlacement): void {
+    const heading = start.headingDeg * Math.PI / 180;
+    this.begin(initialState({
+      position: vec3(start.northM, start.eastM, -start.heightM),
+      velocity: vec3(start.airspeedMs * Math.cos(heading), start.airspeedMs * Math.sin(heading), 0),
+      attitude: quatFromAxisAngle(DOWN, heading),
+    }));
+  }
+
+  /** The state a flight begins from: sticks centred, brakes off, no damage, a new recording. */
+  private begin(state: FlightState): void {
+    this.state = state;
     this.controls = NEUTRAL_CONTROLS;
     this.brakes = 0;
+    this.zoneDamage = createDamageState();
+    this.stepImpacts = [];
+    this.recorder = this.startRecording();
   }
 
   /**
@@ -139,16 +193,24 @@ export class AppFlight {
    */
   selectAircraft(aircraft: Aircraft): void {
     this.aircraft = aircraft;
+    this.thresholdScale = configurationEntryOf(aircraft)?.damageThresholdProxy ?? 1;
     this.reset();
   }
 
   /** One core step, at the core's own fixed step. The viewer's whole physics path. */
   stepOnce(): void {
-    this.state = step(this.aircraft, this.state, this.controls, this.air, this.brakes);
+    if (this.crashed) return;
+    const { state, damage, impacts } = stepWithDamage(
+      this.aircraft, this.state, this.controls, this.zoneDamage, this.air, this.brakes, this.thresholdScale,
+    );
+    this.state = state;
+    this.zoneDamage = damage;
+    this.stepImpacts = impacts;
+    this.recorder.observe(state, this.controls, { damage, impacts, terminal: this.crashed });
   }
 
   /** The instruments, read off the state the core just returned. */
   readings(): Readings {
-    return readingsFrom(this.aircraft, this.state, this.controls, this.brakes, this.air);
+    return readingsFrom(degradedAircraft(this.aircraft, this.zoneDamage), this.state, this.controls, this.brakes, this.air);
   }
 }

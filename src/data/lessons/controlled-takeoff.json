@@ -1,0 +1,39 @@
+{
+  "id": "controlled-takeoff",
+  "title": "Despegue controlado",
+  "goal": "Empezar en la pista, mantener la dirección durante la carrera y establecer un ascenso. El informe separará la carrera del ascenso.",
+  "briefing": "Despega hacia el norte con el Ranger de serie, sin viento y desde el puesto de piloto. Umbrales provisionales.",
+  "provisional": true,
+  "requirements": {
+    "aircraftId": "ranger-v2-1220",
+    "configurationId": "foam-electric-tricycle",
+    "windOn": false,
+    "cameraMode": "pilot-station"
+  },
+  "passCondition": "all",
+  "diagnosisRuleIds": [],
+  "sampling": { "maxGapSeconds": 0.11 },
+  "criteria": {
+    "runway": {
+      "id": "runway-tracking",
+      "label": "Carrera en pista",
+      "nearXM": -30,
+      "farXM": 150,
+      "maxOffsetM": 3,
+      "maxStartSpeedMs": 0.5,
+      "minStartHeightM": 0.08,
+      "maxStartHeightM": 0.18,
+      "minAdvanceM": 5,
+      "trackCheckSpeedMs": 1,
+      "maxTrackErrorDeg": 15,
+      "liftOffRiseM": 0.5
+    },
+    "climb": {
+      "id": "established-climb",
+      "label": "Ascenso establecido",
+      "minHeightM": 3,
+      "minRateMs": 1,
+      "minDurationSeconds": 1
+    }
+  }
+}

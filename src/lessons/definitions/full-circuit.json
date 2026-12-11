@@ -1,0 +1,62 @@
+{
+  "id": "full-circuit",
+  "title": "Circuito completo: despegue, circuito y aterrizaje",
+  "goal": "Despegar, volar un circuito completo alrededor de la pista y aterrizar en ella. El informe separará el despegue, el circuito, la aproximación, la toma de contacto y el recorrido.",
+  "briefing": "Empiezas en la pista, con el Ranger de serie, sin viento y desde el puesto de piloto. Despega hacia el norte, vuela un circuito de 360° sin alejarte demasiado, vuelve a la pista y aterriza. Los criterios de despegue son los de la lección Despegue controlado. Umbrales provisionales.",
+  "provisional": true,
+  "requirements": {
+    "aircraftId": "ranger-v2-1220",
+    "configurationId": "foam-electric-tricycle",
+    "windOn": false,
+    "cameraMode": "pilot-station"
+  },
+  "passCondition": "all",
+  "diagnosisRuleIds": [],
+  "sampling": { "maxGapSeconds": 0.11 },
+  "measurement": {
+    "restHeightM": 0.133,
+    "contactHeightM": 0.05,
+    "sinkWindowSeconds": 0.3
+  },
+  "criteria": {
+    "circuit": {
+      "id": "circuit",
+      "label": "Circuito",
+      "summary": "Entre el despegue y la toma: giro acumulado ≥ 300° hacia un mismo lado, altura máxima entre 12 y 80 m, alejamiento máximo ≤ 250 m de la cabecera, inclinación máxima ≤ 45° y velocidad del aire ≥ 9,5 m/s.",
+      "minTurnDeg": 300,
+      "minPeakHeightM": 12,
+      "maxPeakHeightM": 80,
+      "maxRangeM": 250,
+      "maxPeakBankDeg": 45,
+      "minAirspeedMs": 9.5
+    },
+    "approach": {
+      "id": "stable-approach",
+      "label": "Aproximación",
+      "summary": "En los últimos 5 s antes de tocar: velocidad del aire entre 8,7 y 15 m/s y desvío máximo del eje de pista ≤ 4 m.",
+      "windowSeconds": 5,
+      "minAirspeedMs": 8.7,
+      "maxAirspeedMs": 15,
+      "maxOffsetM": 4
+    },
+    "touchdown": {
+      "id": "touchdown",
+      "label": "Toma de contacto",
+      "summary": "Tocar entre 0 y 90 m de la cabecera, con descenso ≤ 1,2 m/s y cabeceo entre −3° y 12°.",
+      "zoneNearXM": 0,
+      "zoneFarXM": 90,
+      "maxSinkRateMs": 1.2,
+      "minPitchDeg": -3,
+      "maxPitchDeg": 12
+    },
+    "rollout": {
+      "id": "rollout",
+      "label": "Recorrido",
+      "summary": "Sin rebotar más de 0,5 m, desvío máximo ≤ 4 m, dentro de los primeros 150 m de pista y parado (≤ 1,5 m/s) al terminar.",
+      "maxBounceHeightM": 0.5,
+      "maxOffsetM": 4,
+      "farXM": 150,
+      "maxFinalSpeedMs": 1.5
+    }
+  }
+}

@@ -275,42 +275,47 @@ const HANDS_OFF = [0.5, 0.8, 0.9, 1].map((throttle) => ({
  * and nothing here is tuned toward a band.
  *
  * What the numbers say today, and it is still one finding rather than four: the
- * airframe leaves the strip at **1.50 x its own stall speed** instead of
- * 1.15-1.25 x, after a run **1.7 times** the top of the derived one. It was
- * 1.79 x and 3.1 x before the factory lateral reference put the mains **0.023 m**
- * behind the CG instead of 0.094 m: with the mains almost under the CG the
- * elevator only has to unload a nose wheel carrying 16.1 % of the weight
- * (1.72 N, not the 4.70 N the 0.094 m arm produced), so the stick now rotates the
- * airframe at 8.5 m/s instead of 10.4 and the run halves. Still late against the
- * derived band, and the reason is the same one T13 found — half a tailplane sits
- * in the contracted slipstream (0.21 m of tube across a 0.42 m span), and the
- * same jet that multiplies the elevator also multiplies the tail's own stiffness.
- * The same §4 arithmetic evaluated at the speed the model actually reaches still
- * predicts the measured run to **1.2 %**, which is the measurement that separates
- * the two causes instead of blaming both.
+ * airframe leaves the strip at **1.34 x its own stall speed** instead of
+ * 1.15-1.25 x, after a run **1.21 times** the top of the derived one. It was
+ * 1.50 x and 1.7 x before T4 raised A11's elevator effectiveness from the
+ * textbook 0.5 to the fitted 0.70, and 1.79 x and 3.1 x before the factory
+ * lateral reference put the mains **0.023 m** behind the CG instead of 0.094 m:
+ * with the mains almost under the CG the elevator only has to unload a nose wheel
+ * carrying 16.1 % of the weight (1.72 N, not the 4.70 N the 0.094 m arm produced),
+ * so the stick now rotates the airframe at 8.5 m/s instead of 10.4 and the run
+ * halves. Still late against the derived band, and the reason is the same one T13
+ * found — half a tailplane sits in the contracted slipstream (0.21 m of tube
+ * across a 0.42 m span), and the same jet that multiplies the elevator also
+ * multiplies the tail's own stiffness. The same §4 arithmetic evaluated at the
+ * speed the model actually reaches still predicts the measured run to **0.8 %**,
+ * which is the measurement that separates the two causes instead of blaming both.
+ * The half-stick rotation recipe is not re-solved: no band it is measured against
+ * newly breaks, and the pilot's habit is not a number to tune toward a band.
  */
 describe('takeoff from the strip at full throttle', () => {
   it('measures the run, the time, the speed and the attitude at lift-off', () => {
-    // 12.88 m with the factory lateral reference's mains' arm (0.023 m behind the CG); it was
-    // 24.25 m with the photograph-scaled 0.094 m and 24.25 m with the owner's nose-wheel
-    // placement, so the mains' arm is what halved the run — not a tolerance that was widened.
-    expect(TAKEOFF.distanceM).toBeGreaterThan(12.5);
-    expect(TAKEOFF.distanceM).toBeLessThan(13.1);
-    // 2.01 s, from 2.94: the shorter run comes with the mains' new arm.
-    expect(TAKEOFF.timeS).toBeGreaterThan(1.9);
-    expect(TAKEOFF.timeS).toBeLessThan(2.1);
-    // 10.91 m/s, from 13.07.
-    expect(TAKEOFF.speedMs).toBeGreaterThan(10.8);
-    expect(TAKEOFF.speedMs).toBeLessThan(11.0);
-    // 4.48 deg of nose-up, from 4.01.
-    expect(TAKEOFF.pitchDeg).toBeGreaterThan(4.3);
-    expect(TAKEOFF.pitchDeg).toBeLessThan(4.6);
+    // 9.23 m with the fitted elevator authority (0.70); it was 12.88 m with the
+    // textbook 0.5 on the factory lateral reference's mains' arm (0.023 m behind the
+    // CG), and 24.25 m with the photograph-scaled 0.094 m. The same half stick now
+    // rotates the airframe earlier because A11's effectiveness carries 40 % more
+    // pitch moment — no other number moved.
+    expect(TAKEOFF.distanceM).toBeGreaterThan(9.1);
+    expect(TAKEOFF.distanceM).toBeLessThan(9.4);
+    // 1.66 s, from 2.01.
+    expect(TAKEOFF.timeS).toBeGreaterThan(1.6);
+    expect(TAKEOFF.timeS).toBeLessThan(1.7);
+    // 9.76 m/s, from 10.91.
+    expect(TAKEOFF.speedMs).toBeGreaterThan(9.7);
+    expect(TAKEOFF.speedMs).toBeLessThan(9.85);
+    // 6.65 deg of nose-up, from 4.48.
+    expect(TAKEOFF.pitchDeg).toBeGreaterThan(6.6);
+    expect(TAKEOFF.pitchDeg).toBeLessThan(6.75);
     // Lift-off is the wheels leaving the plane, not a scripted moment: the
     // lowest wheel is above the strip and it still has positive height there.
     expect(TAKEOFF.clearanceM).toBeGreaterThan(LIFTOFF_CLEARANCE_M);
   });
 
-  it('lifts off at 1.50 x the stall speed, outside the derived 1.15-1.25 x band', () => {
+  it('lifts off at 1.34 x the stall speed, still outside the derived 1.15-1.25 x band', () => {
     // The derivation, stated so the assertion is arithmetic and not taste:
     // CL at lift-off is CL_max / multiple^2, i.e. 0.98 down to 0.83 of 1.3.
     expect(LIFTOFF_SPEED_MIN_MS).toBeGreaterThan(8.3);
@@ -319,12 +324,12 @@ describe('takeoff from the strip at full throttle', () => {
     expect(LIFTOFF_SPEED_MAX_MS).toBeLessThan(9.2);
     // And the measurement: above the band, by this much. This is the row's MISS,
     // pinned as the number it is until the owner's own takeoff replaces it. The
-    // mains' arm moved it from 1.79 x to 1.50 x; it is still above the derived
-    // multiple, which is what the MISS says.
+    // mains' arm moved it from 1.79 x to 1.50 x and the elevator calibration to
+    // 1.34 x; it is still above the derived multiple, which is what the MISS says.
     expect(TAKEOFF.speedMs).toBeGreaterThan(LIFTOFF_SPEED_MAX_MS);
-    // 10.91 / 7.27 = 1.50, from 1.80.
+    // 9.76 / 7.27 = 1.34, from 1.50.
     expect(TAKEOFF.speedMs / stallSpeedMs).toBeGreaterThan(LIFTOFF_MULTIPLE_MAX);
-    expect(TAKEOFF.speedMs / stallSpeedMs).toBeLessThan(1.6);
+    expect(TAKEOFF.speedMs / stallSpeedMs).toBeLessThan(1.4);
   });
 
   it('runs the derived §4 distance once it is asked at the speed it actually reaches', () => {
@@ -336,24 +341,25 @@ describe('takeoff from the strip at full throttle', () => {
     expect(DERIVED_RUN_MAX_M).toBeLessThan(7.7);
     expect(DERIVED_TIME_MIN_S).toBeGreaterThan(1.29);
     expect(DERIVED_TIME_MAX_S).toBeLessThan(1.49);
-    // Measured: 1.7 times the derived run and 1.35 times the derived time, which
-    // is the takeoff's MISS. It was 3.1x and 1.97x before the mains' arm moved to
-    // 23 mm behind the CG: the whole premise of that ratio — a nose wheel carrying
-    // 4.7 N that the elevator has to unload — went with the old arm, and the run
-    // halved. The ratio is restated, not widened: it is still above 1.
-    expect(TAKEOFF.distanceM).toBeGreaterThan(1.6 * DERIVED_RUN_MAX_M);
-    expect(TAKEOFF.timeS).toBeGreaterThan(1.3 * DERIVED_TIME_MAX_S);
+    // Measured: 1.21 times the derived run and 1.11 times the derived time, which
+    // is the takeoff's MISS. It was 1.7x and 1.35x on the same mains' arm before the
+    // elevator was fitted, so the ratio is restated, not widened: it is still above
+    // 1, and the whole premise of the old 3.1x — a nose wheel carrying 4.7 N that the
+    // elevator had to unload — went with the arm.
+    expect(TAKEOFF.distanceM).toBeGreaterThan(DERIVED_RUN_MAX_M);
+    expect(TAKEOFF.timeS).toBeGreaterThan(DERIVED_TIME_MAX_S);
 
     // The cause, measured rather than argued: the same §4 chain evaluated at the
-    // speed the model really lifts off at predicts the real run to 1.2 %. The
+    // speed the model really lifts off at predicts the real run to 0.8 %. The
     // tyres and the motor are doing their job; it is the rotation that is late.
     const derivedAtMeasuredSpeed = derivedGroundRunM(TAKEOFF.speedMs);
     expect(derivedAtMeasuredSpeed / TAKEOFF.distanceM).toBeGreaterThan(0.95);
     expect(derivedAtMeasuredSpeed / TAKEOFF.distanceM).toBeLessThan(1.1);
     // And the attitude tells the same story at the pilot's half stick: the lift
     // curve says 7.4-9.3 degrees to carry the weight at the derived lift-off
-    // speed, and the airframe rotates to 4.5 — it leaves the ground on speed, not
-    // on attitude. Full stick does reach the band (see the attitude test below).
+    // speed, and the airframe rotates to 6.65 — it leaves the ground on speed, not
+    // on attitude. Full stick now over-rotates past the band (see the attitude test
+    // below).
     expect(DERIVED_ATTITUDE_MIN_DEG).toBeGreaterThan(7.3);
     expect(DERIVED_ATTITUDE_MAX_DEG).toBeGreaterThan(9.2);
     expect(TAKEOFF.pitchDeg).toBeLessThan(DERIVED_ATTITUDE_MIN_DEG);
@@ -368,10 +374,10 @@ describe('takeoff from the strip at full throttle', () => {
     expect(noseUp).toBeLessThan(TAKEOFF.speedMs);
     expect(TAKEOFF.noseUpDistanceM as number).toBeLessThan(TAKEOFF.distanceM);
     // There is air under the nose wheel while the mains are still rolling: a
-    // rotation, not a takeoff that happened all at once. The window is 2.05 m/s
-    // of airspeed here — the whole point of the two events being separate — where
-    // the 0.094 m mains' arm left it under half a metre per second because half a
-    // stick at 12.6 m/s was barely enough to lift the nose.
+    // rotation, not a takeoff that happened all at once. The window is 1.16 m/s of
+    // airspeed here — the whole point of the two events being separate — where the
+    // 0.094 m mains' arm left it under half a metre per second because half a stick
+    // at 12.6 m/s was barely enough to lift the nose.
     const rotationWindow = TAKEOFF.speedMs - noseUp;
     expect(rotationWindow).toBeGreaterThan(0.1);
     expect(rotationWindow).toBeLessThan(2.2);
@@ -379,26 +385,28 @@ describe('takeoff from the strip at full throttle', () => {
 
   it('unloads the nose wheel at 8.5 m/s with the stick on the stop, the bottom of the 8.5-9 m/s band', () => {
     // The row this task opened, re-measured as the number it is. With the stick on
-    // the stop from the rotation speed the nose wheel leaves at **8.53 m/s** — it
-    // was 10.4 m/s with the 0.094 m mains' arm, above the 8.5-9 m/s band the
-    // diagnosis predicted, and it is now inside the band's bottom, which is the
-    // finding rather than a tuned threshold: the nose carries 16.1 % of the weight
-    // (1.72 N) instead of 43.9 % (4.70 N), so the elevator only has to unload a
-    // quarter of what it did. The whole airframe follows at 9.28 m/s.
+    // the stop from the rotation speed the nose wheel leaves at **8.50 m/s** (8.53
+    // before the elevator was fitted) — it was 10.4 m/s with the 0.094 m mains' arm,
+    // above the 8.5-9 m/s band the diagnosis predicted, and it is inside the band's
+    // bottom, which is the finding rather than a tuned threshold: the nose carries
+    // 16.1 % of the weight (1.72 N) instead of 43.9 % (4.70 N), so the elevator only
+    // has to unload a quarter of what it did. The whole airframe follows at 9.06 m/s.
     expect(HARD).not.toBeNull();
     const hard = HARD as Takeoff;
     expect(hard.noseUpSpeedMs).not.toBeNull();
     const noseUp = hard.noseUpSpeedMs as number;
-    // 8.53 m/s = 1.17 x the 7.27 m/s stall speed.
+    // 8.50 m/s = 1.17 x the 7.27 m/s stall speed.
     expect(noseUp).toBeGreaterThan(8.4);
     expect(noseUp).toBeLessThan(8.6);
     expect(noseUp / stallSpeedMs).toBeGreaterThan(1.15);
     expect(noseUp / stallSpeedMs).toBeLessThan(1.2);
-    // The airframe follows at 9.28 m/s = 1.28 x the stall speed: still above the
-    // derived 1.15-1.25 x band's top, which is one more way the takeoff MISSes,
-    // but only just — the old arm left it at 1.50 x.
-    expect(hard.speedMs / stallSpeedMs).toBeGreaterThan(LIFTOFF_MULTIPLE_MAX);
-    expect(hard.speedMs / stallSpeedMs).toBeLessThan(1.35);
+    // The airframe follows at 9.06 m/s = 1.25 x the stall speed: the extra elevator
+    // authority brought the full-stick liftoff inside the derived 1.15-1.25 x band,
+    // where it left at 1.28 x (and 1.50 x with the old arm) — recorded as the change
+    // it is, not as a widened band. It is the band's top edge, not its middle, and
+    // the pitch it leaves at overshoots (see the attitude test below).
+    expect(hard.speedMs / stallSpeedMs).toBeGreaterThan(LIFTOFF_MULTIPLE_MIN);
+    expect(hard.speedMs / stallSpeedMs).toBeLessThan(LIFTOFF_MULTIPLE_MAX);
     expect(hard.distanceM).toBeLessThan(TAKEOFF.distanceM);
   });
 
@@ -417,13 +425,14 @@ describe('takeoff from the strip at full throttle', () => {
     expect(TAKEOFF.speedMs).toBeLessThan(gentle.speedMs);
     expect(hard.pitchDeg).toBeGreaterThan(TAKEOFF.pitchDeg);
     expect(TAKEOFF.pitchDeg).toBeGreaterThan(gentle.pitchDeg);
-    // Full up DOES reach the derived attitude band now — 9.03 deg against a
-    // 7.41-9.33 deg band — where the 0.094 m mains' arm left it at 3.7 deg and
-    // the stick ran out of authority before the wing ran out of lift. The pilot's
-    // half stick lands at 4.5 deg, below the band: it is the half-stick takeoff
-    // that still leaves on speed, not the airframe's authority.
+    // Full up now over-rotates past the derived attitude band — 10.63 deg against
+    // its 9.33 deg top, where the textbook 0.5 left it at 9.03 inside it: 40 % more
+    // pitch moment is more rotation than the lift curve asks for at that speed. The
+    // pilot's half stick lands at 6.65 deg, below the band: the fixed half-stick
+    // recipe is what still leaves on speed, and it is left alone rather than tuned
+    // toward the band.
     expect(hard.pitchDeg).toBeGreaterThan(DERIVED_ATTITUDE_MIN_DEG);
-    expect(hard.pitchDeg).toBeLessThan(DERIVED_ATTITUDE_MAX_DEG);
+    expect(hard.pitchDeg).toBeGreaterThan(DERIVED_ATTITUDE_MAX_DEG);
     expect(TAKEOFF.pitchDeg).toBeLessThan(DERIVED_ATTITUDE_MIN_DEG);
     expect(gentle.timeS).toBeGreaterThan(TAKEOFF.timeS);
   });
@@ -447,7 +456,7 @@ describe('takeoff from the strip at full throttle', () => {
     expect(at09).not.toBeNull();
     expect(at10).not.toBeNull();
     // It does it slowly and late — 49 m, 42 m and 37 m at 0.8, 0.9 and 1.0 throttle
-    // against the 12.9 m a rotated takeoff needs (298, 87 and 66 m with the 0.094 m
+    // against the 9.2 m a rotated takeoff needs (298, 87 and 66 m with the 0.094 m
     // arm) — and at the same 14.0-14.3 m/s either way, which says the rotation, not
     // the power, is what sets that speed.
     expect((at09 as Takeoff).distanceM).toBeGreaterThan(2 * TAKEOFF.distanceM);
@@ -456,34 +465,39 @@ describe('takeoff from the strip at full throttle', () => {
     expect((at10 as Takeoff).distanceM).toBeGreaterThan(1.5 * TAKEOFF.distanceM);
     for (const row of HANDS_OFF) {
       if (row.result !== null) {
-        expect(row.result.speedMs).toBeLessThan(TAKEOFF.speedMs + 4);
+        // The hands-off liftoff speed is set by `Cm0` and the strip, not by the
+        // elevator, so it stays at 14.02-14.25 m/s while the rotated takeoff now
+        // leaves at 9.76: the pin follows the measured band, not an offset from it.
+        expect(row.result.speedMs).toBeLessThan(14.4);
       }
     }
   });
 
-  it('climbs in the five seconds after lift-off by trading the speed it left with', () => {
-    // The measured climb is a zoom, not a steady climb: five seconds after
-    // lift-off the airframe is 2.41 m/s up and 0.95 m/s slower than it was at
-    // lift-off, which is where the height came from. The settled full-throttle
-    // climb is §7.2's 1.48 m/s at 14.0 m/s — down from 1.89 at 13.5 m/s, because
-    // the slipstream stiffens the tail and the airframe therefore trims at a
-    // smaller angle of attack and has to fly faster — and §8 note 1 says why it is
-    // that small. No band is claimed for this number beyond "it climbs": there is
-    // no steady rate to compare a transient against.
+  it('climbs in the five seconds after lift-off, now accelerating out of a slower rotation', () => {
+    // The climb is still a transient rather than a steady climb: five seconds after
+    // lift-off the airframe is 2.51 m/s up. What changed with the elevator
+    // calibration is where the height comes from: it used to leave at 10.91 m/s and
+    // trade 0.95 m/s of that speed for the zoom, and it now leaves at 9.76 with
+    // power to spare and *gains* 0.48 m/s over the same five seconds. The settled
+    // full-throttle climb is §7.2's 1.48 m/s at 14.0 m/s — down from 1.89 at
+    // 13.5 m/s, because the slipstream stiffens the tail and the airframe therefore
+    // trims at a smaller angle of attack and has to fly faster — and §8 note 1 says
+    // why it is that small. No band is claimed for this number beyond "it climbs":
+    // there is no steady rate to compare a transient against.
     expect(TAKEOFF.climbRate5sMs).toBeGreaterThan(0);
     expect(TAKEOFF.climbRate5sMs).toBeLessThan(TAKEOFF.speedMs);
-    expect(TAKEOFF.speed5sMs).toBeLessThan(TAKEOFF.speedMs);
-    // 0.95 m/s traded in the five seconds after lift-off, from 2.28 with the 0.094 m arm.
-    expect(TAKEOFF.speedMs - TAKEOFF.speed5sMs).toBeGreaterThan(0.8);
+    // 0.48 m/s gained in the five seconds after lift-off: 9.76 -> 10.25.
+    expect(TAKEOFF.speed5sMs).toBeGreaterThan(TAKEOFF.speedMs);
+    expect(TAKEOFF.speed5sMs - TAKEOFF.speedMs).toBeCloseTo(0.484, 2);
     // Full throttle, still on the motor: the propeller's own speed limit is
     // above whatever the airframe is doing here.
     expect(TAKEOFF.speed5sMs).toBeLessThan(pitchSpeed(aircraft));
     // The five seconds are the same five the run was measured over, so the
     // number belongs to the airframe and not to a different sample.
-    expect(mean([TAKEOFF.speed5sMs, TAKEOFF.speedMs])).toBeGreaterThan(TAKEOFF.speed5sMs);
+    expect(mean([TAKEOFF.speed5sMs, TAKEOFF.speedMs])).toBeGreaterThan(TAKEOFF.speedMs);
   });
 
-  it('measures the rotation distance: 5.90 m at half stick and 1.68 m on the stop', () => {
+  it('measures the rotation distance: 2.77 m at half stick and 1.23 m on the stop', () => {
     // The strip between the two events the scenario already reads, pinned as its
     // own number. Rotation-to-lift-off distance is lift-off distance minus
     // nose-up distance: nothing new is flown and no band is claimed — §3 has no
@@ -494,20 +508,23 @@ describe('takeoff from the strip at full throttle', () => {
     const gentle = rotationDistanceM(GENTLE as Takeoff) as number;
     expect(pilot).toBeCloseTo(TAKEOFF.distanceM - (TAKEOFF.noseUpDistanceM as number), 12);
 
-    // The pilot's half stick: the nose wheel is off at 6.98 m of a 12.88 m run,
-    // so the airframe spends 5.90 m rotating onto its mains.
-    expect(TAKEOFF.noseUpDistanceM as number).toBeGreaterThan(6.95);
-    expect(TAKEOFF.noseUpDistanceM as number).toBeLessThan(7.02);
-    expect(pilot).toBeGreaterThan(5.86);
-    expect(pilot).toBeLessThan(5.94);
+    // The pilot's half stick: the nose wheel is off at 6.46 m of a 9.23 m run, so
+    // the airframe spends 2.77 m rotating onto its mains. It was 6.98 m of 12.88
+    // and 5.90 m of rotation at the textbook effectiveness: with the nose wheel
+    // unloaded sooner the half stick does in 2.77 m what it used to need 5.90 m for.
+    expect(TAKEOFF.noseUpDistanceM as number).toBeGreaterThan(6.43);
+    expect(TAKEOFF.noseUpDistanceM as number).toBeLessThan(6.48);
+    expect(pilot).toBeGreaterThan(2.74);
+    expect(pilot).toBeLessThan(2.79);
 
-    // Full stick: the nose wheel leaves at 6.32 m — earlier, because the unload
-    // is earlier — and the mains follow 1.68 m later, so the stick does not only
-    // shorten the run, it shortens the rotation by a factor of 3.5.
-    expect((HARD as Takeoff).noseUpDistanceM as number).toBeGreaterThan(6.29);
-    expect((HARD as Takeoff).noseUpDistanceM as number).toBeLessThan(6.36);
-    expect(hard).toBeGreaterThan(1.64);
-    expect(hard).toBeLessThan(1.72);
+    // Full stick: the nose wheel leaves at 6.25 m — earlier, because the unload is
+    // earlier — and the mains follow 1.23 m later, so the stick does not only
+    // shorten the run, it shortens the rotation by a factor of 2.2 (it was 3.5
+    // when the half stick took 5.90 m).
+    expect((HARD as Takeoff).noseUpDistanceM as number).toBeGreaterThan(6.23);
+    expect((HARD as Takeoff).noseUpDistanceM as number).toBeLessThan(6.28);
+    expect(hard).toBeGreaterThan(1.2);
+    expect(hard).toBeLessThan(1.26);
     expect(hard).toBeLessThan(pilot);
     expect(hard).toBeLessThan(gentle);
 
