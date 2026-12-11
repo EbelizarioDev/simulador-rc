@@ -5,11 +5,11 @@
  * - A pass is only recorded for an attempt flown in the default configuration with
  *   the Ranger: any other configuration, or the PA-18, is refused before grading
  *   (S2, `docs/plan.md` §1). Practice mode is where those are flown.
- * - Pass state lives in the `LessonArc` instance only. A page session starts a new arc; the one
- *   way a pass enters it without a grade is `restore`, which hydrates the arc from the progress a
- *   previous page stored (M9, T3). What the pass was earned under is not the arc's business: the
- *   stored record keeps the criteria revision (M9, S6), and a stored pass opens the next lesson
- *   whatever that revision says.
+ * - Pass state lives in the `LessonArc` instance only. A page session starts a new arc; the ways a pass
+ *   enters it without a grade are `restore`, which hydrates the arc from the progress a previous page
+ *   stored (M9, T3), and `replace`, which makes the arc hold exactly the passes of an imported file
+ *   (M9, T5). What the pass was earned under is not the arc's business: the stored record keeps the
+ *   criteria revision (M9, S6), and a stored pass opens the next lesson whatever that revision says.
  *
  * Practice mode is not part of the ordering: it is unlocked from the start with all
  * eight configurations (S1). This module only states that; the viewer wires it in `src/app/lesson-session.ts`
@@ -124,6 +124,21 @@ export class LessonArc {
       this.passed.add(id);
     }
     return refused;
+  }
+
+  /**
+   * Make the arc hold exactly the passes an imported record holds (M9, T5, S5).
+   *
+   * An import REPLACES the progress, so the arc must stop claiming a pass the file does not hold;
+   * `restore` alone could only ever add. Every restored or freshly recorded pass is cleared first and
+   * then the given ids are restored with `restore`'s own refusals — an id this arc does not hold, or a
+   * declared entry with no grader, is ignored and returned. It hydrates and never grades, exactly like
+   * `restore`: the rules for earning a new pass (the default configuration included) are untouched, and
+   * a lesson whose predecessor is not passed stays locked.
+   */
+  replace(passedIds: readonly string[]): readonly string[] {
+    this.passed.clear();
+    return this.restore(passedIds);
   }
 
   isUnlocked(id: string): boolean {

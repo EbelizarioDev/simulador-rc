@@ -81,6 +81,13 @@ export class ProgressKeeper {
   /** What to tell the pilot about the progress, or null when there is nothing to say. */
   get notice(): string | null { return this.noticeValue; }
 
+  /**
+   * True when the stored record could not be read and this page is session-only until an import
+   * replaces it (M9, T5). The import confirmation uses it to say that the unreadable stored progress
+   * is what will be replaced; a successful replacement clears it.
+   */
+  get storedUnreadable(): boolean { return this.sessionOnly; }
+
   /** Read the stored progress, once. Call it at startup; `record` calls it too if it has not run. */
   load(): Promise<void> {
     this.loading ??= this.read();

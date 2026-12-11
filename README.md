@@ -205,8 +205,20 @@ from the same recording the grade is, so it can never change the grade.
 its title — `Mejor intento: aprobado`, or e.g. `Mejor intento: 1 de 2 criterios cumplidos` (the raw measures
 stay in the debrief). Progress is stored in this browser's IndexedDB, so it survives a reload, and a lesson
 passed under criteria that later changed still counts as passed and says `con criterios anteriores` beside
-its status. It is per browser: another browser, another profile or private mode starts at zero, and
-export/import is the next step, not something you can do yet.
+its status. It is per browser: another browser, another profile or private mode starts at zero.
+
+**Export it, and carry it to another browser (M9).** **Exportar progreso**, beside the summary, downloads
+the whole record as `simulador-rc-progreso-AAAA-MM-DD.json` (today's date, taken by the page — the flight
+core never reads a clock). **Importar progreso** opens a picker for a JSON file and reads it strictly: a
+malformed, unsupported or oversized file is refused with its reason and nothing at all is touched. For a
+file it accepts, an in-page confirmation names both sides — `Tu progreso actual: 3 de 5 lecciones aprobadas,
+12 intentos.` / `El archivo: 1 de 5 lecciones aprobadas, 4 intentos.` — and **Reemplazar** replaces this
+browser's progress with the file's: a lesson the file does not hold as passed stops being passed, and a
+lesson it holds opens the next one. **Cancelar** or `Esc` changes nothing, and **Exportar el actual primero**
+downloads what you have before you decide. Importing waits while a lesson attempt is running, and when this
+browser's stored progress could not be read at all the confirmation says so and an import is the way to
+replace it. The export works even when the browser keeps nothing (the HUD's `Progreso` row says so), so the
+file is what carries your progress between browsers.
 
 ### Try impact damage (M5)
 

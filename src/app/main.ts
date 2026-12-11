@@ -129,6 +129,13 @@
  * summary element above it, and it is redrawn when the load resolves and once the record holds a
  * finished attempt — through the same `renderLesson` the session's `changed` already uses, so the
  * menu gains no timer and no second path. The flight never waits for the redraw or the write.
+ *
+ * **The record travels as a file** (M9 T5). `Exportar progreso` serializes the same record and
+ * downloads it through a `Blob` and an anchor; `Importar progreso` reads a chosen file with the
+ * strict parser and, after an in-page confirmation naming both sides, replaces the record through
+ * the keeper and the arc through `LessonArc.replace`. The date in the file name is the host page's
+ * (`dateStamp`), never a clock this file reads, and no import touches anything until the pilot
+ * presses `Reemplazar`. Importing is refused while an attempt is running.
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
@@ -149,6 +156,7 @@ import { LessonList } from './lesson-menu';
 import { LessonSession, lockedDuringAttempt } from './lesson-session';
 import { HudOverlay, diagnosisRows, flightStatusRow, hudRows, progressRow } from './hud';
 import { ProgressKeeper } from './progress-keeper';
+import { ProgressPanel } from './progress-panel';
 import { Menus } from './menus';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
@@ -199,18 +207,22 @@ const WHEEL_LINE_PIXELS = 33;
 const GAMEPAD_PROFILES: readonly GamepadRegistration[] = [];
 
 /**
- * The host page's half of the viewer: the clock, the frame queue and the pads.
+ * The host page's half of the viewer: the clock, the frame queue, the pads and the date.
  *
  * `now()` is monotonic real time in milliseconds; `scheduleFrame` asks for the
  * next animation frame and calls back with nothing, so the loop asks `now()` again
  * and there is only ever one source of time. `gamepads` is the browser's own
  * `navigator.getGamepads`, handed in rather than reached for, and called with no
  * receiver; a host without pads omits it, which is a page with no device.
+ * `dateStamp()` is the date `AAAA-MM-DD` that names an exported progress file (M9,
+ * T5). It is a function of the same clock this file is forbidden to read, so the
+ * only place a date is taken is the host page; `src/` never asks what day it is.
  */
 export interface FrameHost {
   now(): number;
   scheduleFrame(callback: () => void): void;
   gamepads?: GamepadSource;
+  dateStamp(): string;
 }
 
 function showError(element: HTMLElement, message: string): void {
@@ -404,6 +416,34 @@ export function startViewer(host: FrameHost): void {
     progress: () => keeper.progress,
     summary: lessonSummary,
   });
+  // The export and the import (M9, T5): the two buttons, the page's file input and the in-page
+  // confirmation that stands in for `window.confirm`. The date in the exported file's name comes
+  // from the host page; the panel replaces the record through the keeper and the passes through
+  // the arc, then asks for the redraw the menu already has. Nothing here decides what a file
+  // means: `progress-transfer.ts` is the strict reading and `progress-panel.ts` is the DOM.
+  const progressPanel = new ProgressPanel(
+    {
+      exportButton: menuElement('#progress-export'),
+      importButton: menuElement('#progress-import'),
+      fileInput: menuElement('#progress-file') as HTMLInputElement,
+      status: menuElement('#progress-status'),
+      confirm: {
+        root: menuElement('#progress-confirm'),
+        current: menuElement('#progress-confirm-current'),
+        file: menuElement('#progress-confirm-file'),
+        warning: menuElement('#progress-confirm-warning'),
+        replace: menuElement('#progress-replace'),
+        cancel: menuElement('#progress-cancel'),
+        exportFirst: menuElement('#progress-export-first'),
+      },
+    },
+    {
+      keeper,
+      session: lesson,
+      changed: renderLesson,
+      dateStamp: () => host.dateStamp(),
+    },
+  );
   for (const [button, action] of [
     [lessonStart, () => lesson.start()],
     [lessonFinish, () => lesson.finish()],
@@ -430,6 +470,12 @@ export function startViewer(host: FrameHost): void {
     // idempotent: the graph is built once and only a suspended context resumes.
     audio.unlock();
     if (event.repeat) {
+      return;
+    }
+    // `Esc` closes the import confirmation and changes nothing (M9, T5). With no confirmation open
+    // it falls through to the flight exactly as before.
+    if (progressPanel.handleKey(event.code)) {
+      event.preventDefault();
       return;
     }
     if (lesson.active && lockedDuringAttempt(event.code)) {

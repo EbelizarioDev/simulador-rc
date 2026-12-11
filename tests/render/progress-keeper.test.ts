@@ -179,6 +179,35 @@ describe('the keeper writes in order and only after it has read (T3)', () => {
   });
 });
 
+describe('the keeper reports a stored record it could not read (M9 T5, S5)', () => {
+  it('is session-only after a failed load, and readable again once a replacement is saved', async () => {
+    const fake = createFakeIndexedDb();
+    await createIndexedDbStore(fake.factory).save(passedLessonOne());
+    fake.writeRaw('{ "format": "simulador-rc-progress"');
+
+    const keeper = new ProgressKeeper({ storage: createProgressStore(fake.factory) });
+    await keeper.load();
+    expect(keeper.storedUnreadable).toBe(true);
+
+    const replacement = recordAttempt(EMPTY_PROGRESS, 'controlled-takeoff', attempt());
+    await keeper.replaceProgress(replacement);
+    expect(keeper.storedUnreadable).toBe(false);
+    expect(keeper.notice).toBeNull();
+  });
+
+  it('is never session-only for a readable record or a browser that keeps nothing', async () => {
+    const readable = new ProgressKeeper({ storage: kept(createMemoryStore()) });
+    await readable.load();
+    expect(readable.storedUnreadable).toBe(false);
+
+    const memoryOnly = new ProgressKeeper({
+      storage: { store: createMemoryStore(), persistent: false, notice: STORAGE_UNAVAILABLE_NOTICE },
+    });
+    await memoryOnly.load();
+    expect(memoryOnly.storedUnreadable).toBe(false);
+  });
+});
+
 describe('a record it could not read is never overwritten (S7)', () => {
   it('flies the page session-only, says why, and writes only when an import replaces it', async () => {
     const fake = createFakeIndexedDb();

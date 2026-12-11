@@ -132,6 +132,17 @@
       }
       #lesson-lines > div { margin: 0.3rem 0; }
       #lesson-summary { margin-bottom: 0.25rem; }
+      /* The progress file (M9, T5): two buttons beside the summary, a polite status line and the
+         in-page replace confirmation. Text only; the import never loads anything from the network. */
+      #progress-transfer { display: flex; flex-wrap: wrap; gap: 0.3rem; align-items: center; margin-bottom: 0.35rem; }
+      #progress-transfer p { flex-basis: 100%; margin: 0; }
+      #progress-status:empty { display: none; }
+      #progress-confirm { display: grid; flex-basis: 100%; gap: 0.25rem; margin-top: 0.15rem; padding-top: 0.35rem; border-top: 1px solid #4a6676; }
+      #progress-confirm[hidden] { display: none; }
+      #progress-confirm-title { display: block; }
+      #progress-confirm-warning { color: var(--hud-flag); }
+      #progress-confirm-warning[hidden] { display: none; }
+      #progress-confirm .progress-transfer__actions { display: flex; flex-wrap: wrap; gap: 0.3rem; }
       #lesson-list { display: flex; flex-direction: column; align-items: stretch; gap: 0.2rem; margin: 0.4rem 0; }
       #lesson-list button { text-align: left; }
       #lesson-list button .lesson-progress { display: block; margin-top: 0.15rem; font-weight: 400; font-size: 0.9em; opacity: 0.85; }
@@ -565,6 +576,28 @@
       </div>
       <section id="menu-lesson" class="panel" aria-labelledby="lesson-title" hidden>
         <div id="lesson-summary" aria-live="polite"></div>
+        <!--
+          The progress file (M9, T5). Export serializes the record and downloads it; import reads a
+          chosen JSON file strictly and, after the confirmation below, REPLACES the stored progress.
+          Everything here is text: the panel writes reasons and numbers with textContent, never HTML.
+        -->
+        <div id="progress-transfer" role="group" aria-label="Progreso en un archivo">
+          <button type="button" id="progress-export">Exportar progreso</button>
+          <button type="button" id="progress-import">Importar progreso</button>
+          <input type="file" id="progress-file" accept=".json,application/json" hidden />
+          <p id="progress-status" role="status" aria-live="polite"></p>
+          <section id="progress-confirm" aria-labelledby="progress-confirm-title" hidden>
+            <strong id="progress-confirm-title">Reemplazar el progreso guardado</strong>
+            <p id="progress-confirm-current"></p>
+            <p id="progress-confirm-file"></p>
+            <p id="progress-confirm-warning" hidden></p>
+            <div class="progress-transfer__actions">
+              <button type="button" id="progress-replace">Reemplazar</button>
+              <button type="button" id="progress-cancel">Cancelar</button>
+              <button type="button" id="progress-export-first">Exportar el actual primero</button>
+            </div>
+          </section>
+        </div>
         <div id="lesson-list" role="group" aria-label="Lecciones"></div>
         <strong id="lesson-title"></strong>
         <div id="lesson-lines" aria-live="polite"></div>
@@ -588,7 +621,7 @@
       <b>P</b> measures 8 s of frame time: 2 s warmup, then 6 s collected &mdash; resize, <b>M</b> or <b>R</b> cancels a run
       flaps: a ratchet, one setting per press &mdash; only on the aircraft that have them
       menus: the buttons at the top left open the instruments, the aircraft selector (model and, for the Ranger, each axis), this legend and the input calibration
-      lesson: <b>Lección</b> lists the five lessons in order (🔒 locked until the one before is passed; passes and your best attempts are kept in this browser) and <b>Práctica libre</b>, open from the start
+      lesson: <b>Lección</b> lists the five lessons in order (🔒 locked until the one before is passed; passes and your best attempts are kept in this browser and can be exported to a file or imported from one) and <b>Práctica libre</b>, open from the start
       <b>Empezar</b> sets the stock Ranger (the default configuration), still air and the pilot-station view; lessons 1 and 5 start on the runway, 2&ndash;4 in the air
       the criteria show before the flight and the debrief with measured evidence per phase after it; lessons 4 and 5 end by themselves once the aircraft has stopped after landing
       during an attempt, reset, wind, camera and aircraft changes are locked (brakes, throttle and sticks are not); finish or cancel to return to free flight
@@ -721,6 +754,9 @@
       startViewer({
         now: () => performance.now(),
         scheduleFrame: (callback) => requestAnimationFrame(() => callback()),
+        // The date an exported progress file is named with (M9, T5). It is taken here, where the
+        // clock already lives: `src/` may not read one, so the host page hands the day in.
+        dateStamp: () => new Date().toISOString().slice(0, 10),
         gamepads: () => {
           try {
             return typeof navigator.getGamepads === 'function'

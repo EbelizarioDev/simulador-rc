@@ -6,6 +6,7 @@ import { LessonArc } from '../../src/lessons/arc';
 import type { LessonSample } from '../../src/lessons/lesson';
 import {
   EMPTY_PROGRESS,
+  passedLessonIds,
   type AttemptSummary,
   type CriterionSummary,
   type LessonProgress,
@@ -41,7 +42,7 @@ const stored = (overrides: Partial<LessonProgress> & Pick<LessonProgress, 'lesso
 
 const recordOf = (...lessons: readonly LessonProgress[]): ProgressRecord => ({ schemaVersion: 1, lessons });
 
-function menu(arc = new LessonArc(), progress: ProgressRecord = EMPTY_PROGRESS) {
+function menu(arc = new LessonArc(), progress: ProgressRecord | (() => ProgressRecord) = EMPTY_PROGRESS) {
   vi.stubGlobal('document', { createElement: () => new FakeElement() });
   const root = new FakeElement();
   const summary = new FakeElement();
@@ -51,7 +52,7 @@ function menu(arc = new LessonArc(), progress: ProgressRecord = EMPTY_PROGRESS) 
     read: () => ({ sample, context: controlledPassing.context }),
   }, arc);
   const list: LessonList = new LessonList(root as unknown as HTMLElement, session, {
-    progress: () => progress,
+    progress: () => (typeof progress === 'function' ? progress() : progress),
     summary: summary as unknown as HTMLElement,
   });
   list.render();
@@ -156,5 +157,41 @@ describe('the lesson list', () => {
     const { rows, lines } = menu(new LessonArc(), progress);
     expect(rows()[2]).toBe('🔒 3 · Viraje coordinado con altura constante (bloqueada) [disabled]');
     expect(lines(2)).toEqual(['Intentos: 2', 'Mejor intento: 0 de 1 criterios cumplidos']);
+  });
+
+  it('shows exactly the imported passes after a replace, and the summary of the imported record', () => {
+    const arc = new LessonArc();
+    arc.restore(['controlled-takeoff', 'straight-and-level']);
+    let progress = recordOf(
+      stored({
+        lessonId: 'controlled-takeoff', attempts: 4, passed: true, passedAtRevision: 1,
+        best: attempt(true, [criterion('runway', true)]),
+      }),
+      stored({
+        lessonId: 'straight-and-level', attempts: 2, passed: true, passedAtRevision: 2,
+        best: attempt(true, [criterion('heading', true)]),
+      }),
+    );
+    const { list, rows, summary, lines } = menu(arc, () => progress);
+    expect(summary.textContent).toBe('2 de 5 lecciones aprobadas');
+
+    // The import of a file that holds lesson 1 only: the keeper replaces the record (M9, T5) and the
+    // arc replaces its passes, so the list and the summary are redrawn from the imported record.
+    progress = recordOf(stored({
+      lessonId: 'controlled-takeoff', attempts: 1, passed: true, passedAtRevision: 1,
+      best: attempt(true, [criterion('runway', true)]),
+    }));
+    expect(arc.replace(passedLessonIds(progress))).toEqual([]);
+    list.render();
+
+    expect(summary.textContent).toBe('1 de 5 lecciones aprobadas');
+    expect(rows().slice(0, 3)).toEqual([
+      '✓ 1 · Despegue controlado',
+      '○ 2 · Vuelo recto y nivelado',
+      '🔒 3 · Viraje coordinado con altura constante (bloqueada) [disabled]',
+    ]);
+    // Lesson 1's stored attempts are the file's; lesson 2 has no stored attempt any more.
+    expect(lines(0)).toEqual(['Intentos: 1', 'Mejor intento: aprobado']);
+    expect(lines(1)).toEqual([]);
   });
 });
