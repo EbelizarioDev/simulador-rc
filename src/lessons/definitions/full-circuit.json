@@ -4,6 +4,7 @@
   "goal": "Despegar, volar un circuito completo alrededor de la pista y aterrizar en ella. El informe separará el despegue, el circuito, la aproximación, la toma de contacto y el recorrido.",
   "briefing": "Empiezas en la pista, con el Ranger de serie, sin viento y desde el puesto de piloto. Despega hacia el norte, vuela un circuito de 360° sin alejarte demasiado, vuelve a la pista y aterriza. Los criterios de despegue son los de la lección Despegue controlado. Umbrales provisionales.",
   "provisional": true,
+  "revision": 1,
   "requirements": {
     "aircraftId": "ranger-v2-1220",
     "configurationId": "foam-electric-tricycle",

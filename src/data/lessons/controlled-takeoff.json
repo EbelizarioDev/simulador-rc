@@ -4,6 +4,7 @@
   "goal": "Empezar en la pista, mantener la dirección durante la carrera y establecer un ascenso. El informe separará la carrera del ascenso.",
   "briefing": "Despega hacia el norte con el Ranger de serie, sin viento y desde el puesto de piloto. Umbrales provisionales.",
   "provisional": true,
+  "revision": 1,
   "requirements": {
     "aircraftId": "ranger-v2-1220",
     "configurationId": "foam-electric-tricycle",

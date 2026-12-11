@@ -4,6 +4,7 @@
   "goal": "Mantener el rumbo, la altura y la velocidad durante un tramo recto. El informe medirá cada una por separado.",
   "briefing": "Empiezas en el aire sobre la cabecera, rumbo norte, a 40 m de altura y ya en crucero: velocidad de crucero y potencia de crucero puestas, con el Ranger de serie, sin viento y desde el puesto de piloto. El avión ya sale recortado a crucero; limítate a corregir rumbo y altura con suavidad. Umbrales provisionales.",
   "provisional": true,
+  "revision": 2,
   "requirements": {
     "aircraftId": "ranger-v2-1220",
     "configurationId": "foam-electric-tricycle",

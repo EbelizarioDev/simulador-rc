@@ -390,3 +390,27 @@ describe('the diagnosis rules each lesson asks for (M8, S5)', () => {
     expect(() => diagnose(flight, context, ['stall', 'nope'])).toThrow('Unknown diagnosis rule "nope".');
   });
 });
+
+describe('criteria revisions (M9, S6)', () => {
+  it('gives every definition a positive integer revision, and pins lesson 2 at 2 and the rest at 1', () => {
+    const revisions = LESSON_REGISTRY.map((entry) => ('definition' in entry ? entry.definition.revision : null));
+    expect(revisions).toEqual([1, 2, 1, 1, 1]);
+    for (const entry of LESSON_REGISTRY) expect('definition' in entry && Number.isInteger(entry.definition.revision)).toBe(true);
+  });
+
+  it('keeps the revision on the frozen definition each lesson module exports', () => {
+    expect(CONTROLLED_TAKEOFF.revision).toBe(1);
+    expect(STRAIGHT_AND_LEVEL.revision).toBe(2);
+    expect(CONTROLLED_TAKEOFF_LESSON.definition.revision).toBe(1);
+    expect(STRAIGHT_AND_LEVEL_LESSON.definition.revision).toBe(2);
+  });
+
+  it('numbers lesson 2 as 2 because its criteria changed on 2026-12-11: the 8 m altitude band and the cruise start', () => {
+    expect(STRAIGHT_AND_LEVEL.criteria.altitude.maxDeviationM).toBe(8);
+    expect(STRAIGHT_AND_LEVEL.start.throttle).toBe(0.5);
+    // Lessons 3 and 4 declare a start placement and keep revision 1.
+    for (const lesson of [COORDINATED_TURN_LESSON, APPROACH_AND_LANDING_LESSON, FULL_CIRCUIT_LESSON]) {
+      expect(lesson.definition.revision).toBe(1);
+    }
+  });
+});
