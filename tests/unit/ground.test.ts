@@ -39,6 +39,7 @@ import {
   restingPitchRad,
   staticWheelLoads,
   steerAngle,
+  tailClearance,
   type GroundInputs,
   type WheelId,
   type WheelLoads,
@@ -212,7 +213,7 @@ function contactStep(
   aircraft: Aircraft,
   state: FlightState,
   inputs: GroundInputs = ground(),
-): { loads: WheelLoads; inContact: boolean } {
+): { loads: WheelLoads; tailLoad: number; inContact: boolean } {
   return resolveGround(
     aircraft,
     {
@@ -1431,5 +1432,181 @@ describe('a taildragger on the strip', () => {
     // And the tricycle's own answer is unchanged: it has no tail wheel.
     const tricycle = load();
     expect(Number.isNaN(clearances(tricycle, rollingState(tricycle)).tail)).toBe(true);
+  });
+});
+
+/**
+ * The tail hard point: a fourth contact on the Ranger, and nothing on the PA-18.
+ *
+ * The owner flew the model and reported «la cola atraviesa el suelo» (S10): with the mains on the
+ * strip the nose could be pulled up past the angle at which the aft fuselage reaches the plane, and
+ * nothing was there to stop it. This block pins the three things that fix it — the point, the load
+ * it carries apart from the three wheels, and the pitch it holds the airframe to.
+ *
+ * **The numbers here are the drawn airframe's, and they were checked against it.** `tailX` is
+ * `0.3391 - 0.947 = -0.6079 m` from the CG in `src/render/geometry.ts`'s own axes, and the bottom of
+ * that tail cap is 0.0147864 m *below* the CG, so the hard point is body (-0.6079, 0, +0.0148) with
+ * z down. What decides the tail-touch pitch is that point read against the **main contact plane**:
+ * the tail sits 0.133 - 0.0148 = 0.1182 m above it and 0.6079 - 0.023 = 0.5849 m behind it, so the
+ * mains-on-the-plane airframe reaches the strip at `atan(0.1182 / 0.5849) = 11.4261 deg` nose-up.
+ * (The explorer's map, odd/tasks/polish-delivery.md L13, read 10.48 deg; that angle does not
+ * reproduce from the drawing, and 10.4776 deg is the PA-18's own resting stance — see the ADR.)
+ */
+describe('the tail hard point', () => {
+  /**
+   * The pose in which the two main **contact points** are exactly on the plane at a chosen pitch,
+   * whatever the nose and the tail are doing. The CG height is the main contact's own
+   * `-armX sin(p) + z cos(p)`, the same expression `restHeight` reads at the resting pitch.
+   */
+  function mainsOnPlane(aircraft: Aircraft, pitch: number): FlightState {
+    const attitude = noseUp(pitch);
+    const main = contactOffsets(aircraft).mainLeft;
+    return initialState({
+      position: vec3(0, 0, -rotateBodyToWorld(attitude, main).z),
+      attitude,
+    });
+  }
+
+  const TAIL_TOUCH_RAD = (11.4261 * Math.PI) / 180;
+
+  it('never touches from above: an airframe on its back gets no tail contact', () => {
+    // The hard point is the bottom of the tail cap. Rolled past 90 deg that face looks at the sky,
+    // and a one-sided push there would launch an airframe already lying through the strip (found
+    // by the tip-over rollout scenario, which ran away to NaN before this rule).
+    const aircraft = load();
+    const offset = aircraft.tailHardPoint!.offset;
+    const attitude = quatFromAxisAngle(vec3(1, 0, 0), (170 * Math.PI) / 180);
+    const state = initialState({
+      position: vec3(0, 0, -rotateBodyToWorld(attitude, offset).z),
+      attitude,
+      velocity: vec3(0, 0, 0.5),
+    });
+    expect(tailClearance(aircraft, state)).toBeCloseTo(0, 9);
+    expect(resolveGround(aircraft, state, ground(), FIXED_STEP_SECONDS).tailLoad).toBe(0);
+  });
+
+  it('declares the point from the drawing, behind the CG and just below it', () => {
+    const aircraft = load();
+    const point = aircraft.tailHardPoint;
+    expect(point?.offset.x).toBeCloseTo(-0.6079, 4);
+    expect(point?.offset.y).toBe(0);
+    // Body z is down: the bottom of the tail cap sits 14.8 mm below the CG, far above the main
+    // contact 133 mm below it, which is why the airframe must pitch 11.4 deg to reach it.
+    expect(point?.offset.z).toBeCloseTo(0.0148, 4);
+    expect(tailClearance(aircraft, rollingState(aircraft))).toBeGreaterThan(0.11);
+    // The PA-18 has no hard point at all, so the accessor has no height to report.
+    expect(tailClearance(loadTaildragger(), restingState(loadTaildragger()))).toBeNaN();
+  });
+
+  it('carries no load while the airframe rolls on its three wheels', () => {
+    const aircraft = load();
+    const contact = contactStep(aircraft, rollingState(aircraft, 3));
+    expect(contact.tailLoad).toBe(0);
+    // The three-wheel report is still the three wheels: a fourth contact adds no key to it, and
+    // `WHEEL_IDS` still names the tricycle's trio.
+    expect(Object.keys(contact.loads).sort()).toEqual([
+      'mainLeft',
+      'mainRight',
+      'nose',
+      'tail',
+    ]);
+    expect(contact.loads.nose).toBeGreaterThan(0);
+    expect(contact.loads.tail).toBe(0);
+    expect(WHEEL_IDS).toEqual(['mainLeft', 'mainRight', 'nose']);
+    // The three of them still add up to the weight: the tail is taking nothing off them.
+    expect(contact.loads.mainLeft + contact.loads.mainRight + contact.loads.nose).toBeCloseTo(
+      weight(aircraft),
+      4,
+    );
+  });
+
+  it('lands the tail on the plane only past the tail-touch angle, and holds the pitch there', () => {
+    const aircraft = load();
+    // Below the angle the tail is clear, the strip is carrying the airframe on its mains alone and
+    // the answer is the three-wheeled one it has always been.
+    for (const pitch of [8, 10, 11, 11.3]) {
+      const state = mainsOnPlane(aircraft, (pitch * Math.PI) / 180);
+      expect(tailClearance(aircraft, state), `${pitch} deg`).toBeGreaterThan(0);
+      expect(contactStep(aircraft, state).tailLoad, `${pitch} deg`).toBe(0);
+    }
+
+    // Past it the tail is the thing that reaches the strip, and it bears the load of doing so. The
+    // rate is what matters: the tail arrives, so the airframe is pitching up onto it.
+    const nearTouch = mainsOnPlane(aircraft, TAIL_TOUCH_RAD - 0.001);
+    const pitching = {
+      ...nearTouch,
+      // Settling onto the strip as it rotates (z is down), so the mains are arriving too.
+      velocity: vec3(0, 0, 0.3),
+      rates: vec3(0, 1.5, 0),
+    };
+    const contact = resolveGround(aircraft, pitching, ground(), FIXED_STEP_SECONDS);
+    expect(contact.inContact).toBe(true);
+    expect(contact.tailLoad).toBeGreaterThan(0);
+    // The mains still carry the aeroplane: the tail limits the rotation, it does not take over
+    // from the wheels.
+    expect(contact.loads.mainLeft + contact.loads.mainRight).toBeGreaterThan(0);
+    // And it is a *limited* rotation: the pitch rate is smaller than the one it arrived with, and
+    // the tail point ends the step on the plane rather than through it.
+    expect(contact.rates.y).toBeLessThan(pitching.rates.y);
+    expect(contact.rates.y).toBeGreaterThan(0);
+    const landed = {
+      position: nearTouch.position,
+      attitude: nearTouch.attitude,
+      velocity: contact.velocity,
+      rates: contact.rates,
+    };
+    expect(tailClearance(aircraft, landed)).toBeGreaterThan(-PENETRATION_TOLERANCE_M);
+  });
+
+  it('never lets the tail go below the plane while the airframe is driven onto it', () => {
+    // Driven, not flown: the mains on the plane at 11 deg with a hard nose-up rate is the worst
+    // case a pilot can ask for, and it is the pose the owner's «la cola atraviesa el suelo» came
+    // from. The tail is a contact now, so the worst it can do is the second-order error the solver's
+    // own 5 mm envelope (`CONTACT_ENVELOPE_M` in `src/core/ground.ts`) is written around.
+    const aircraft = load();
+    const start = mainsOnPlane(aircraft, (11 * Math.PI) / 180);
+    let state: FlightState = { ...start, rates: vec3(0, 5, 0) };
+    let lowest = Number.POSITIVE_INFINITY;
+    let heaviestTailLoad = 0;
+    let peakPitch = 0;
+    for (let index = 0; index < STEPS_PER_SECOND; index += 1) {
+      state = step(aircraft, state, controls({ elevator: 1 }), STILL_AIR);
+      lowest = Math.min(lowest, tailClearance(aircraft, state));
+      peakPitch = Math.max(peakPitch, -rotateBodyToWorld(state.attitude, FORWARD).z);
+      heaviestTailLoad = Math.max(heaviestTailLoad, contactStep(aircraft, state).tailLoad);
+    }
+    expect(lowest).toBeGreaterThan(-0.005);
+    expect(heaviestTailLoad).toBeGreaterThan(0);
+    // The pitch never runs away past the angle the geometry allows, and the tail is what stops it.
+    expect(peakPitch).toBeLessThan(Math.sin(TAIL_TOUCH_RAD + 0.05));
+  });
+
+  it('keeps the tail above the plane through a full-up takeoff run, where the owner saw it sink', () => {
+    // The owner's own finding, flown: full up elevator from a rolling start. The airframe leaves
+    // the mains at 10.6 deg and keeps rotating in the air, which is the case that used to put the
+    // aft fuselage through the strip.
+    const aircraft = load();
+    let state = rollingState(aircraft, 6);
+    const stick = controls({ elevator: 1, throttle: 0.9 });
+    let lowest = Number.POSITIVE_INFINITY;
+    let peakPitch = 0;
+    for (let index = 0; index < 4 * STEPS_PER_SECOND; index += 1) {
+      state = step(aircraft, state, stick, STILL_AIR);
+      lowest = Math.min(lowest, tailClearance(aircraft, state));
+      peakPitch = Math.max(peakPitch, -rotateBodyToWorld(state.attitude, FORWARD).z);
+    }
+    expect(lowest).toBeGreaterThan(-0.005);
+    // The run is only a test of the tail if it rotated into the hard point's regime.
+    expect(peakPitch).toBeGreaterThan(Math.sin((10 * Math.PI) / 180));
+  });
+
+  it('reports a fourth contact without inventing a wheel, and leaves the PA-18 alone', () => {
+    const aircraft = load();
+    // A taildragger's tail is a wheel on its own leg; the hard point is not there to be added.
+    const taildragger = loadTaildragger();
+    const contact = contactStep(taildragger, restingState(taildragger));
+    expect(contact.tailLoad).toBe(0);
+    expect(contact.loads.tail).toBeGreaterThan(0);
+    expect(wheelIds(taildragger)).toEqual(['mainLeft', 'mainRight', 'tail']);
   });
 });

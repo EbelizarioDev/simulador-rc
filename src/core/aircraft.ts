@@ -332,6 +332,32 @@ export interface DerivativeFactors extends Sourced {
   readonly sideForcePerRad: number;
 }
 
+/**
+ * The tail hard point: the one place the aft fuselage reaches the strip with no wheel under it.
+ *
+ * An **optional capability**, the same shape the flap group established, because the two airframes
+ * this repository flies differ here: the Ranger's aft fuselage is the lowest thing behind its mains,
+ * while the PA-18 already stands its tail on a tail wheel, so a hard point there would be a second
+ * contact on a point that is not the lowest thing back there — the owner's «Solo el Ranger»
+ * (`odd/tasks/polish-delivery.md` S10). Absent means **no hard point**: not a point at the CG, not
+ * the tail wheel's station, and nothing the solver invents, because a silent stand-in is worse than
+ * a failure (F2).
+ *
+ * The group is a point, its provenance and nothing else. Every consequence — the tail-touch
+ * attitude, the clearance above the strip, the load the point carries — is arithmetic on that
+ * point in `src/core/ground.ts`, so none of them is stored. The point is in **body axes**, the frame
+ * every other offset in this model uses: `x` forward, `y` right, `z` down, from the CG.
+ *
+ * The contact it drives is frictionless on purpose, and that is a modelling decision rather than an
+ * omission: there is no measured skid under the aft fuselage, so a friction coefficient there would
+ * be a number nobody has taken. The point bears load and nothing else. See the group's own
+ * `assumption` in the data file for how it was derived and what would replace it.
+ */
+export interface TailHardPoint extends Sourced {
+  /** Body-axis offset of the contact point from the CG: x forward, y right, z down. */
+  readonly offset: Vec3;
+}
+
 export interface Aircraft {
   readonly name: string;
   readonly geometry: Geometry;
@@ -346,6 +372,11 @@ export interface Aircraft {
   readonly prop: PropParams;
   readonly slipstream: SlipstreamParams;
   readonly gear: GearParams;
+  /**
+   * The aft-fuselage contact point, when the airframe declares one. Absent means the airframe has
+   * no such contact, which is a fact about the airframe and not a missing value.
+   */
+  readonly tailHardPoint?: TailHardPoint;
   readonly derivatives: DerivativeFactors;
 }
 
@@ -396,6 +427,7 @@ const GROUPS = [
   'prop',
   'slipstream',
   'gear',
+  'tailHardPoint',
   'derivatives',
 ] as const;
 
@@ -439,10 +471,13 @@ export function validateAircraft(raw: unknown): Aircraft {
   }
   const record = raw as Record<string, unknown>;
   const name = typeof record.name === 'string' ? record.name : 'unnamed aircraft';
+  // Read once: the optional tail hard point is checked against the airframe's own length, so it
+  // must be the same geometry object the aircraft carries.
+  const geometry = group<Geometry>(record, 'geometry');
 
   const aircraft: Aircraft = {
     name,
-    geometry: group<Geometry>(record, 'geometry'),
+    geometry,
     tailGeometry: group<TailGeometry>(record, 'tailGeometry'),
     mass: group<MassProperties>(record, 'mass'),
     pointMasses: group<PointMassSet>(record, 'pointMasses'),
@@ -454,6 +489,7 @@ export function validateAircraft(raw: unknown): Aircraft {
     prop: group<PropParams>(record, 'prop'),
     slipstream: group<SlipstreamParams>(record, 'slipstream'),
     gear: normaliseGear(record),
+    ...optionalTailHardPoint(record, geometry),
     derivatives: group<DerivativeFactors>(record, 'derivatives'),
   };
 
@@ -610,6 +646,64 @@ function validateFlapGroup(
 /** A number that is present and positive, as the gear's own guards require. */
 function isPositive(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/**
+ * Read the **optional** tail hard point: an airframe without one gets no key at all.
+ *
+ * Spreading `{}` for the absent case rather than writing `undefined` keeps the key off the loaded
+ * object entirely, which is what makes `aircraft.tailHardPoint === undefined` a statement about the
+ * airframe instead of about a field somebody remembered to fill. Every rule below refuses by name,
+ * so a file cannot carry a hard point that is not one: no provenance, no assumption on an estimate,
+ * no point, a coordinate that is not a number, a point ahead of the CG (a contact in front of the
+ * fulcrum would rotate the airframe the wrong way), or a station further aft than the airframe is
+ * long (nothing on the aeroplane is there).
+ */
+function optionalTailHardPoint(
+  raw: Record<string, unknown>,
+  geometry: Geometry,
+): { readonly tailHardPoint?: TailHardPoint } {
+  const value = raw.tailHardPoint;
+  if (value === undefined) {
+    return {};
+  }
+  if (value === null || typeof value !== 'object') {
+    fail('tailHardPoint must be a group with an offset and a provenance');
+  }
+  const declared = value as Record<string, unknown> & Sourced;
+  if (!PROVENANCES.includes(declared.provenance)) {
+    fail('group "tailHardPoint" has an invalid or missing provenance');
+  }
+  if (declared.provenance === 'estimated' && !declared.assumption) {
+    fail('group "tailHardPoint" is estimated but states no assumption');
+  }
+  const offset = declared.offset;
+  if (offset === null || typeof offset !== 'object') {
+    fail('tailHardPoint offset must be a point in body axes');
+  }
+  const point = offset as Record<string, unknown>;
+  for (const axis of ['x', 'y', 'z'] as const) {
+    const coordinate = point[axis];
+    if (typeof coordinate !== 'number' || !Number.isFinite(coordinate)) {
+      fail(`tailHardPoint offset.${axis} must be a finite number`);
+    }
+  }
+  const x = point.x as number;
+  const y = point.y as number;
+  const z = point.z as number;
+  if (!(x < 0)) {
+    fail('tailHardPoint offset.x must be behind the CG (x is forward)');
+  }
+  if (!(Math.abs(x) <= geometry.overallLength)) {
+    fail("tailHardPoint offset.x must lie inside the airframe's own length");
+  }
+  return {
+    tailHardPoint: {
+      provenance: declared.provenance,
+      ...(declared.assumption === undefined ? {} : { assumption: declared.assumption }),
+      offset: vec3(x, y, z),
+    },
+  };
 }
 
 /** The two layouts a gear can be in, as a type guard over the parsed payload. */
@@ -818,6 +912,18 @@ export function wheelbase(aircraft: Aircraft): number {
 export function steeringSign(aircraft: Aircraft): 1 | -1 {
   const [, , third] = gearStations(aircraft);
   return third.armX > 0 ? 1 : -1;
+}
+
+/**
+ * The tail hard point of an airframe that declares one, or `undefined`.
+ *
+ * Its two readers are `src/core/ground.ts`, which turns the point into the fourth contact of the
+ * strip, and `src/core/damage.ts`, which scores a strike at the same point. An airframe without one
+ * has no fourth contact and no fifth damage zone, which is the PA-18: its tail already rests on a
+ * tail wheel («Solo el Ranger»).
+ */
+export function tailHardPoint(aircraft: Aircraft): TailHardPoint | undefined {
+  return aircraft.tailHardPoint;
 }
 
 /** b^2 / S */

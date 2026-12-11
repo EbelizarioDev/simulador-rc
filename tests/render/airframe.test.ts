@@ -470,6 +470,31 @@ describe('the model sits on the airframe axes', () => {
     expect(box.max.x - box.min.x).toBeGreaterThan(AIRCRAFT.geometry.overallLength);
   });
 
+  it('draws the tail cap where the core puts the tail hard point (M10 T8, S10)', () => {
+    // The point the ground solver and the damage model strike is the drawn tail's own lowest,
+    // aft-most point: if the drawing moves, this fails rather than letting the tail sink again.
+    const point = AIRCRAFT.tailHardPoint;
+    expect(point).toBeDefined();
+    const mesh = model.parts.fuselage;
+    mesh.updateWorldMatrix(true, false);
+    const positions = mesh.geometry.getAttribute('position');
+    const vertex = new Vector3();
+    let aftMost = Number.POSITIVE_INFINITY;
+    const tailCap: { x: number; z: number }[] = [];
+    for (let i = 0; i < positions.count; i += 1) {
+      vertex.fromBufferAttribute(positions, i).applyMatrix4(mesh.matrixWorld);
+      const body = bodyAxes(model.group.worldToLocal(vertex.clone()));
+      aftMost = Math.min(aftMost, body.x);
+      tailCap.push({ x: body.x, z: body.z });
+    }
+    // The aft-most 5 mm of the fuselage is the tail cap; its lowest vertex is the hard point.
+    const lowest = Math.max(...tailCap.filter(({ x }) => x < aftMost + 0.005).map(({ z }) => z));
+    expect(point!.offset.x).toBeCloseTo(aftMost, 2);
+    expect(Math.abs(point!.offset.z - lowest)).toBeLessThan(0.002);
+    // The PA-18 rests its tail on a wheel and declares no hard point.
+    expect(PA18.tailHardPoint).toBeUndefined();
+  });
+
   it('puts the three tyres on the strip, on the contact geometry the core derives', () => {
     const box = verticesBox(model.group);
     expect(model.group.position.y).toBeCloseTo(restHeight(AIRCRAFT), 9);

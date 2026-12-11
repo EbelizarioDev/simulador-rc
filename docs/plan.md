@@ -247,7 +247,7 @@ that a failing input leaves the trajectory and lesson counters unchanged.
 | R2 | Calibration data for RC trainers is scarce and unmeasured | Triangulate published specs + hobby-forum experience + simulator comparison; record what is assumed vs measured |
 | R3 | Determinism drifts across platforms (floating point) | Fixed step, no wall-clock in core, tolerance-based tests, replay equality over trajectories rather than bit-exactness |
 | R4 | Eight configurations multiply tuning work | Deltas from the start (§3.2); a test per axis; refuse per-configuration hand tuning |
-| R5 | Damage becomes a fracture simulation by scope creep | Four zones, parameter deltas only, per-flight, no debris — as an ADR-level constraint |
+| R5 | Damage becomes a fracture simulation by scope creep | Five zones (the fifth, `tail`, added in M10 by ADR 0007), parameter deltas only, per-flight, no debris — as an ADR-level constraint |
 | R6 | Radio compatibility is messier than the HID promise | Gamepad API quirks (Safari/macOS), dongles that enumerate oddly, channel order differences; calibration screen is the fallback, plus a controller path that always works |
 | R7 | Diagnosis claims more than the model knows | ADR-0003 rule enforced by a contract test over the telemetry frame |
 | R8 | Asset licensing and trademarks | Original or CC0/CC-BY assets only; no hardware brand names in the UI |

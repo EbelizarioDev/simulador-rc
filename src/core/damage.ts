@@ -1,4 +1,4 @@
-import { inertiaTensor, maxStaticThrust, meanChord, thrustAxisOffset, type Aircraft } from './aircraft';
+import { inertiaTensor, maxStaticThrust, meanChord, tailHardPoint, thrustAxisOffset, type Aircraft } from './aircraft';
 import { STILL_AIR, type Atmosphere } from './atmosphere';
 import type { ControlInputs } from './forces';
 import { add, cross, dot, magnitude, normalize, rotateBodyToWorld, rotateWorldToBody, scale, vec3, type Vec3 } from './frames';
@@ -26,7 +26,7 @@ export interface DamageStep {
 }
 
 export function createDamageState(): DamageState {
-  return Object.freeze({ wing: 0, gear: 0, propeller: 0, motorMount: 0 });
+  return Object.freeze({ wing: 0, gear: 0, propeller: 0, motorMount: 0, tail: 0 });
 }
 
 /** Energy above one threshold is cumulative; two thresholds in one hit destroy an intact zone. */
@@ -65,7 +65,13 @@ const degraded = new WeakMap<Aircraft, WeakMap<DamageState, Aircraft>>();
 
 /** Always derive from the pristine configured airframe, never from a previous degraded copy. */
 export function degradedAircraft(aircraft: Aircraft, damage: DamageState): Aircraft {
-  if (damage.wing === 0 && damage.gear === 0 && damage.propeller === 0 && damage.motorMount === 0) {
+  if (
+    damage.wing === 0 &&
+    damage.gear === 0 &&
+    damage.propeller === 0 &&
+    damage.motorMount === 0 &&
+    damage.tail === 0
+  ) {
     return aircraft;
   }
   let byDamage = degraded.get(aircraft);
@@ -73,7 +79,7 @@ export function degradedAircraft(aircraft: Aircraft, damage: DamageState): Aircr
   if (cached !== undefined) return cached;
 
   const lift = 1 - damage.wing * zones.wing.degradation.liftLoss;
-  const result = Object.freeze({
+  const result: Aircraft = Object.freeze({
     ...aircraft,
     lift: Object.freeze({
       ...aircraft.lift,
@@ -89,6 +95,26 @@ export function degradedAircraft(aircraft: Aircraft, damage: DamageState): Aircr
       rollingResistanceCoefficient: aircraft.gear.rollingResistanceCoefficient + damage.gear * zones.gear.degradation.extraRollingResistance,
       steeringLimitRad: aircraft.gear.steeringLimitRad * (1 - damage.gear * zones.gear.degradation.steeringLoss),
     }),
+    // The fifth zone's whole delta: a bent elevator and rudder hinge line costs **control
+    // effectiveness**, the two factors `derivatives.ts` builds `Cm_delta_e` and `Cn_delta_r`
+    // from. Nothing else moves — the mass distribution, the wings, the gear, the powerplant —
+    // which is plan R5's «parameter deltas only, per flight, no debris» spent honestly: a
+    // damaged tail makes the aeroplane harder to rotate and to hold straight, and it does not
+    // turn into a different aeroplane. The untouched object is carried by reference when the
+    // tail is intact, so the four zones the model had before produce exactly the airframe they
+    // produced before.
+    derivatives:
+      damage.tail === 0
+        ? aircraft.derivatives
+        : Object.freeze({
+            ...aircraft.derivatives,
+            elevatorEffectiveness:
+              aircraft.derivatives.elevatorEffectiveness *
+              (1 - damage.tail * zones.tail.degradation.elevatorLoss),
+            rudderEffectiveness:
+              aircraft.derivatives.rudderEffectiveness *
+              (1 - damage.tail * zones.tail.degradation.rudderLoss),
+          }),
   });
 
   if (Object.isFrozen(aircraft) && Object.isFrozen(damage)) {
@@ -152,18 +178,23 @@ function normalResponse(aircraft: Aircraft, motion: GroundMotion, offset: Vec3) 
 }
 
 /**
- * Score just the strongest wheel hit. For a wheel that reached the plane,
- * estimate the normal approach energy lost between step samples. This does not
- * distinguish load sharing, friction or aerodynamic changes from the wheel impulse.
+ * Score the strongest hit of one kind of ground contact: the wheels' tyres, or the tail's own point.
+ *
+ * For a contact that reached the plane, estimate the normal approach energy lost between step
+ * samples. This does not distinguish load sharing, friction or aerodynamic changes from the contact
+ * impulse. `zone` names which contact is being scored, and its threshold is the one that applies —
+ * the wheels' and the tail's are separate provisional numbers, so the same reading scales two
+ * different structures.
  */
-function wheelImpact(
+function contactImpact(
   aircraft: Aircraft,
+  zone: DamageZone,
   offsets: readonly Vec3[],
   before: FlightState,
   after: FlightState,
   thresholdScale: number,
 ): ImpactEvent | undefined {
-  const threshold = zones.gear.thresholdJ * thresholdScale;
+  const threshold = zones[zone].thresholdJ * thresholdScale;
   let hardest: ImpactEvent | undefined;
   for (const offset of offsets) {
     const point = pointAt(after, offset);
@@ -175,13 +206,38 @@ function wheelImpact(
     const { inverseMass } = normalResponse(aircraft, before, offset);
     const energyJ = 0.5 * speedSquaredLost / inverseMass;
     if (energyJ > threshold && (hardest === undefined || energyJ > hardest.energyJ)) {
-      hardest = { zone: 'gear', energyJ, point: onPlane(point) };
+      hardest = { zone, energyJ, point: onPlane(point) };
     }
   }
   return hardest;
 }
 
-type StructuralZone = Exclude<DamageZone, 'gear'>;
+/**
+ * Score just the strongest wheel hit, on the gear's zone.
+ */
+function wheelImpact(
+  aircraft: Aircraft,
+  offsets: readonly Vec3[],
+  before: FlightState,
+  after: FlightState,
+  thresholdScale: number,
+): ImpactEvent | undefined {
+  return contactImpact(aircraft, 'gear', offsets, before, after, thresholdScale);
+}
+
+/**
+ * The structural stations: the points the model hits the strip with that no wheel and no ground
+ * contact of their own resolves.
+ *
+ * The tail is deliberately **not** here. An airframe that declares a tail hard point has that
+ * contact solved by `ground.ts`, with the wheels, inside `step` — so an impulse here would push the
+ * same point twice, and the approach it would score has already been taken away by the time this
+ * list is sampled. Its strike is scored the way the gear's is, from the two steps (see
+ * `contactImpact`), at the same point in the data. What is left below are the proxies that have no
+ * contact of their own: the wing tips, the spinner tip and the swept prop disc. Fuselage strikes
+ * other than the declared tail point are still not resolved.
+ */
+type StructuralZone = Exclude<DamageZone, 'gear' | 'tail'>;
 interface Station {
   readonly zone: StructuralZone;
   readonly offset: Vec3;
@@ -207,12 +263,13 @@ function structuralStations(aircraft: Aircraft, motion: GroundMotion, motor: Vec
  * `thresholdScale` accepts the configuration's existing material proxy (default foam).
  * The caller owns critical-flight termination, per-frame event aggregation and reset.
  *
- * Split solve: wheels are still solved by `step`. Structural contacts are sampled
- * at the resulting pose (not continuous collision detection), with a fixed ordering
- * for ties. A frictionless, zero-restitution point impulse removes normal approach
+ * Split solve: wheels **and the declared tail hard point** are still solved by `step`. Structural
+ * contacts are sampled at the resulting pose (not continuous collision detection), with a fixed
+ * ordering for ties. A frictionless, zero-restitution point impulse removes normal approach
  * and transfers torque through the full inertia tensor. Plane projection removes
- * any positional overlap without adding energy. Coupled contacts, blade phase,
- * fuselage strikes and aerostructural failure are not resolved in this provisional model.
+ * any positional overlap without adding energy. Coupled contacts, blade phase, fuselage strikes at
+ * any point other than a declared tail hard point, and aerostructural failure are not resolved in
+ * this provisional model.
  */
 export function stepWithDamage(
   aircraft: Aircraft,
@@ -240,7 +297,11 @@ export function stepWithDamage(
   // contactOffsets exports a NaN sentinel for the wheel that this layout does not have.
   const wheels = Object.values(contactOffsets(aircraft)).filter((offset) => Number.isFinite(offset.x));
   const wheelReach = Math.max(...wheels.map(magnitude));
-  if (next.position.z + Math.max(reach, wheelReach) < GROUND_PLANE_Z - WHEEL_CLEARANCE_TOLERANCE_M) {
+  // The tail hard point, when the airframe declares one: it reaches far enough aft that the wheels'
+  // own reach is not what decides whether this step is near the strip.
+  const tail = tailHardPoint(aircraft)?.offset;
+  const groundReach = tail === undefined ? wheelReach : Math.max(wheelReach, magnitude(tail));
+  if (next.position.z + Math.max(reach, groundReach) < GROUND_PLANE_Z - WHEEL_CLEARANCE_TOLERANCE_M) {
     return { state: next, damage, impacts: [] };
   }
 
@@ -251,6 +312,17 @@ export function stepWithDamage(
   if (gear !== undefined) {
     impacts.push(gear);
     accumulated = recordImpact(accumulated, gear.zone, gear.energyJ, thresholdScale);
+  }
+  // The tail strike, scored exactly the way the wheels' is and for the same reason: the contact
+  // itself belongs to `ground.ts`, so all that is left to do here is measure what it absorbed. An
+  // airframe with no hard point has nothing to score, which is the PA-18. An airframe on its back
+  // scores nothing here because the solver gives it no tail contact to absorb.
+  if (tail !== undefined) {
+    const tailHit = contactImpact(aircraft, 'tail', [tail], state, next, thresholdScale);
+    if (tailHit !== undefined) {
+      impacts.push(tailHit);
+      accumulated = recordImpact(accumulated, tailHit.zone, tailHit.energyJ, thresholdScale);
+    }
   }
 
   let depth = 0;
