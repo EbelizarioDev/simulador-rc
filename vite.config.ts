@@ -23,8 +23,8 @@ import { defineConfig } from 'vite';
 /** The path GitHub Pages serves this repository's site under. */
 export const PAGES_BASE = '/simulador-rc/';
 
-export default defineConfig(({ command }) => ({
-  base: command === 'build' ? PAGES_BASE : '/',
+export default defineConfig(({ command, isPreview }) => ({
+  base: command === 'build' || isPreview ? PAGES_BASE : '/',
   // The core's own modules import each other without file extensions (Node strips
   // the types and the demo's hook resolves them), so the bundle has to resolve
   // them the same way rather than insisting on `./frames.ts`.

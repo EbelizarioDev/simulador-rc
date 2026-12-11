@@ -9,8 +9,11 @@ import { describe, expect, it } from 'vitest';
 const CONFIG = readFileSync(new URL('../../vite.config.ts', import.meta.url), 'utf8');
 
 describe('GitHub Pages base path', () => {
-  it('builds under /simulador-rc/ and keeps / for the dev server', () => {
+  it('builds and previews under /simulador-rc/ and keeps / for the dev server', () => {
     expect(CONFIG).toMatch(/PAGES_BASE = '\/simulador-rc\/'/);
-    expect(CONFIG).toMatch(/base: command === 'build' \? PAGES_BASE : '\/'/);
+    // `vite preview` runs the config as `serve` with `isPreview`: without it the
+    // preview serves the bundle at / and every /simulador-rc/ asset falls back to
+    // index.html (found in the owner's browser trial).
+    expect(CONFIG).toMatch(/base: command === 'build' \|\| isPreview \? PAGES_BASE : '\/'/);
   });
 });
