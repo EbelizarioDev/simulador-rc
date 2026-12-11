@@ -21,3 +21,5 @@ loses the measuring instrument has to earn its place.
 - S8 of `scene-terrain.md` must be amended, and the architecture test that enforces it relaxed for the
   airframe only.
 - Licences are deferred while nothing is published, and must be settled before any public release.
+- **Superseded in part by `0006-publication-licence.md`**: the licences are settled — MIT for the
+  code and CC-BY 4.0 for the airframe's textures — and that deferral is history.

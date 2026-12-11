@@ -45,7 +45,7 @@ import { restHeight, restingPitchRad, steerAngle } from '../../src/core/ground';
 import { initialState } from '../../src/core/simulation';
 import { buildAirframe, propellerRevolutionsPerSecond, type AirframePartName } from '../../src/render/airframe';
 import { AIRFRAME_TEXTURE_FILES, airframeTextureRasters } from '../../src/render/airframe';
-import { artFiles } from '../../tools/art/generate';
+import { artFiles, provenanceSidecar } from '../../tools/art/generate';
 import { uvFamilyForPart } from '../../src/render/geometry';
 import { aircraftById } from '../../src/data/aircraft/registry';
 import {
@@ -410,8 +410,22 @@ describe('the airframe reads as the owner\'s Ranger, part by part', () => {
       expect(sidecar).toContain('tools/art/generate.ts');
       expect(sidecar).toMatch(/commit: [0-9a-f]{40}/);
       expect(sidecar).toContain('third-party: **none**');
-      expect(sidecar).toContain('licence:');
       expect(sidecar).toContain('reproducible: yes');
+      // The licence is the owner's ruling, not the deferral ADR 0005 recorded: CC-BY 4.0, with the
+      // line a reuser has to cite (`S6` of `odd/tasks/polish-delivery.md`, ADR 0006). The emphasised
+      // form is asserted, so a sidecar that says "deferred" or names another licence fails here.
+      expect(sidecar, `${file.file} licence`).toMatch(/^- licence: \*\*CC-BY 4\.0\*\*/m);
+      expect(sidecar, `${file.file} attribution`).toMatch(
+        /^- attribution: "Airframe textures © 2026 EbelizarioDev, CC-BY 4\.0"/m,
+      );
+      expect(sidecar, `${file.file} licence is settled`).not.toMatch(/deferred/i);
+      // And the committed text is the generator's own: the commit each sidecar records is the only
+      // thing the generator cannot reproduce, so with that value handed back the two are identical
+      // to the byte. A hand-edited sidecar fails here even when every assertion above still holds.
+      const commit = /commit: ([0-9a-f]{40})/.exec(sidecar)?.[1] as string;
+      expect(provenanceSidecar(file, commit), `${file.file} is the generator's sidecar`).toBe(
+        sidecar,
+      );
     }
   }, 30_000);
 });
