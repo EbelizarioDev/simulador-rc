@@ -17,3 +17,4 @@ T4 S1–S4: Independent verification, full checks, owner trial. Parent; pending.
 L1: Continuaremos con M7
 L2: Owner approved the proposed progression: despegue controlado, vuelo recto y nivelado, viraje coordinado con altura constante, aproximación y aterrizaje, circuito completo.
 L3: T1 done in c96ef09: contract, five-lesson registry, session-only progression; lessons 2-5 declared ungraded until T2. Full suite 1183 passed.
+L4: "Mándalo como un PR completo así de una, de todas maneras es un sideproject personal" — delivery: one complete PR from feat/lesson-arc to main (includes the PR #1 commits), no chained PRs; opened when M7 closes.
