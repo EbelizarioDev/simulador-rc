@@ -14,12 +14,23 @@
  * on a telemetry discontinuity, and — for the landing lessons (4 and 5) — when the aircraft has
  * stopped after touching down, the same "stopped" the rollout criterion grades. It never ends at
  * touchdown: the rollout is part of the lesson.
+ *
+ * **The debrief explains the attempt (M8, S5).** When a graded attempt ends, the flight's own last
+ * five seconds are handed to the diagnosis engine with the rule ids the lesson declares, and the
+ * findings are appended to the debrief — so the lesson's grade and its explanation are two readings
+ * of the same recording, and the explanation never changes the grade. A cancelled or refused attempt
+ * is not explained: there is nothing to explain about a flight that was not graded.
  */
+import { diagnose } from '../diagnosis/engine';
+import type { Finding } from '../diagnosis/types';
 import { LESSON_REGISTRY, LessonArc } from '../lessons/arc';
 import { CONTROLLED_TAKEOFF } from '../lessons/controlled-takeoff';
 import { briefingLines, debriefLines } from '../lessons/debrief';
 import type { Lesson, LessonAttemptContext, LessonSample } from '../lessons/lesson';
 import { heightOf } from '../lessons/measures';
+import type { Aircraft } from '../core/aircraft';
+import type { TelemetryFrame } from '../sim/telemetry';
+import { STRIP_HEADING_RAD } from './flight';
 import { AIRCRAFT_KEY, CAMERA_KEY, KEY_ACTIONS } from './input';
 
 /** The menu entry that is not a lesson: the free flight with every configuration. */
@@ -31,6 +42,13 @@ export interface LessonSessionHost {
   /** Give the flight back as it was before the attempt. */
   leave(): void;
   read(): { sample: LessonSample | undefined; context: LessonAttemptContext };
+  /**
+   * What the diagnosis reads when the attempt ends, when the host keeps a recording: the flight's own
+   * last five seconds and the airframe that flew them. The viewer's host always provides it; a host
+   * that only replays recorded samples has no recorder to ask, and its debrief then carries no
+   * diagnosis section — the one thing it cannot honestly explain.
+   */
+  recording?(): { readonly frames: readonly TelemetryFrame[]; readonly aircraft: Aircraft };
   changed(): void;
 }
 
@@ -186,12 +204,27 @@ export class LessonSession {
     const lesson = this.attempt;
     if (lesson === null) return;
     const report = aborted ? lesson.grade(samples, context) : this.arc.submit(lesson.id, samples, context).report;
+    // Before the host leaves the lesson's conditions: the diagnosis reads the flight the attempt
+    // was flown, and leaving swaps the airframe and resets the recording it is read from.
+    const findings = aborted || report === null ? [] : this.diagnosis(lesson);
     this.attempt = null;
     this.samples = null;
     this.watch = null;
-    this.result = debriefLines(lesson, report, aborted ? 'aborted' : report === null ? 'refused' : 'finished');
+    this.result = debriefLines(lesson, report, aborted ? 'aborted' : report === null ? 'refused' : 'finished', findings);
     this.host.leave();
     this.host.changed();
+  }
+
+  /**
+   * What the lesson's own rules make of the flight's last five seconds. The ids come from the
+   * definition, so a lesson that names a rule the engine does not declare throws here instead of
+   * quietly losing that explanation.
+   */
+  private diagnosis(lesson: Lesson): readonly Finding[] {
+    const recording = this.host.recording?.();
+    if (recording === undefined || recording.frames.length === 0) return [];
+    const { frames, aircraft } = recording;
+    return diagnose(frames, { aircraft, runwayHeadingRad: STRIP_HEADING_RAD }, lesson.definition.diagnosisRuleIds);
   }
 
   private attemptLines(lesson: Lesson): string[] {

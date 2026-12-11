@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { CONFIGURATIONS, DEFAULT_CONFIGURATION_ID } from '../../src/data/config';
-import { PA18_ID, RANGER_ID } from '../../src/data/aircraft/registry';
+import { PA18_ID, RANGER_ID, defaultAircraft } from '../../src/data/aircraft/registry';
 import { CONTROLLED_TAKEOFF, CONTROLLED_TAKEOFF_LESSON, gradeControlledTakeoff } from '../../src/lessons/controlled-takeoff';
+import { STRAIGHT_AND_LEVEL_LESSON } from '../../src/lessons/straight-and-level';
+import { COORDINATED_TURN_LESSON } from '../../src/lessons/coordinated-turn';
+import { APPROACH_AND_LANDING_LESSON } from '../../src/lessons/approach-and-landing';
+import { FULL_CIRCUIT_LESSON } from '../../src/lessons/full-circuit';
+import { DIAGNOSIS_RULES } from '../../src/diagnosis/rules';
+import { diagnose } from '../../src/diagnosis/engine';
 import { LESSON_REGISTRY, LessonArc, PRACTICE_MODE, type ArcEntry } from '../../src/lessons/arc';
 import type { LessonAttemptContext, LessonReport } from '../../src/lessons/lesson';
 import type { TelemetryFrame } from '../../src/sim/telemetry';
@@ -340,5 +346,36 @@ describe('Session-only pass state', () => {
     const before = JSON.stringify(passing.samples);
     new LessonArc().submit('controlled-takeoff', passingSamples, defaultContext);
     expect(JSON.stringify(passing.samples)).toBe(before);
+  });
+});
+
+describe('the diagnosis rules each lesson asks for (M8, S5)', () => {
+  const lessons = [
+    CONTROLLED_TAKEOFF_LESSON, STRAIGHT_AND_LEVEL_LESSON, COORDINATED_TURN_LESSON,
+    APPROACH_AND_LANDING_LESSON, FULL_CIRCUIT_LESSON,
+  ];
+  const declared = new Set(DIAGNOSIS_RULES.map(({ id }) => id));
+
+  it('names only rules the engine declares, so a typo is refused instead of silently skipped', () => {
+    for (const lesson of lessons) {
+      expect(lesson.definition.diagnosisRuleIds.filter((id) => !declared.has(id)), lesson.id).toEqual([]);
+    }
+  });
+
+  it('wires stall everywhere and the landing rules on the two landing lessons', () => {
+    expect(lessons.map(({ definition }) => definition.diagnosisRuleIds)).toEqual([
+      ['stall'],
+      ['stall'],
+      ['stall'],
+      ['stall', 'excess-sink', 'approach-slow', 'thrust-lost'],
+      ['stall', 'excess-sink', 'approach-slow', 'thrust-lost'],
+    ]);
+    // The lessons fly in still air, so the crosswind rule stays a free-flight explanation.
+    expect(lessons.some(({ definition }) => definition.diagnosisRuleIds.includes('crosswind'))).toBe(false);
+  });
+
+  it('refuses an id no rule declares instead of silently skipping that explanation', () => {
+    const context = { aircraft: defaultAircraft().aircraft, runwayHeadingRad: 0 };
+    expect(() => diagnose(flight, context, ['stall', 'nope'])).toThrow('Unknown diagnosis rule "nope".');
   });
 });

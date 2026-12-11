@@ -4,7 +4,7 @@
  * grading path as the viewer's: telemetry samples through the arc) or the real `AppFlight`.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AppFlight } from '../../src/app/flight';
+import { AIRCRAFT, AppFlight } from '../../src/app/flight';
 import { lessonFlightHost } from '../../src/app/lesson-flight';
 import { LessonSession, PRACTICE_ID, lockedDuringAttempt, type LessonSessionHost } from '../../src/app/lesson-session';
 import { DEFAULT_SELECTOR_STATE, SelectorPanel, aircraftFor, withAxisItem } from '../../src/app/selector';
@@ -15,6 +15,8 @@ import { LESSON_REGISTRY, LessonArc, PRACTICE_MODE } from '../../src/lessons/arc
 import { STRAIGHT_AND_LEVEL } from '../../src/lessons/straight-and-level';
 import { APPROACH_AND_LANDING } from '../../src/lessons/approach-and-landing';
 import type { Lesson, LessonAttemptContext, LessonSample } from '../../src/lessons/lesson';
+import { diagnose } from '../../src/diagnosis/engine';
+import type { TelemetryFrame } from '../../src/sim/telemetry';
 import controlledPassing from '../fixtures/lessons/controlled-takeoff-passing.json';
 import controlledFailing from '../fixtures/lessons/controlled-takeoff-failing.json';
 import straightPassing from '../fixtures/lessons/straight-and-level-passing.json';
@@ -25,6 +27,10 @@ import landingPassing from '../fixtures/lessons/approach-and-landing-passing.jso
 import landingFailing from '../fixtures/lessons/approach-and-landing-failing.json';
 import circuitPassing from '../fixtures/lessons/full-circuit-passing.json';
 import circuitFailing from '../fixtures/lessons/full-circuit-failing.json';
+import stallFailing from '../fixtures/diagnosis/stall-failing.json';
+import stallPassing from '../fixtures/diagnosis/stall-passing.json';
+import sinkFailing from '../fixtures/diagnosis/excess-sink-failing.json';
+import crosswindFailing from '../fixtures/diagnosis/crosswind-failing.json';
 
 interface Fixture { samples: unknown; context: LessonAttemptContext }
 const arcFlights: readonly { id: string; passing: Fixture; failing: Fixture }[] = [
@@ -41,12 +47,15 @@ function recordedViewer(arc = new LessonArc()) {
   let sample: LessonSample | undefined;
   let context: LessonAttemptContext = controlledPassing.context;
   let fixture: Fixture = controlledPassing;
+  // The flight's own five seconds of telemetry, which the diagnosis reads; empty until a test records one.
+  let recorded: readonly TelemetryFrame[] = [];
   const entered: string[] = [];
   const left = vi.fn();
   const host: LessonSessionHost = {
     enter: (lesson: Lesson) => { entered.push(lesson.id); sample = framesOf(fixture)[0]; context = { ...fixture.context }; },
     leave: left,
     read: () => ({ sample, context }),
+    recording: () => ({ frames: recorded, aircraft: AIRCRAFT }),
     changed: vi.fn(),
   };
   const session = new LessonSession(host, arc);
@@ -64,6 +73,8 @@ function recordedViewer(arc = new LessonArc()) {
       }
     },
     change: (next: Partial<LessonAttemptContext>) => { context = { ...context, ...next }; },
+    /** What the flight's own recorder holds when the attempt ends. */
+    record: (frames: unknown) => { recorded = frames as readonly TelemetryFrame[]; },
   };
 }
 
@@ -372,5 +383,73 @@ describe('the airborne start of lessons 2–4', () => {
   it('declares an airborne start for lessons 2–4 only; lessons 1 and 5 keep the runway start', () => {
     expect(LESSON_REGISTRY.map((entry) => ('definition' in entry ? entry.definition.start !== undefined : null)))
       .toEqual([false, true, true, true, false]);
+  });
+});
+
+describe('the diagnosis in the debrief (M8, S5)', () => {
+  const diagnosisContext = { aircraft: AIRCRAFT, runwayHeadingRad: 0 };
+  const recordedFrames = (fixture: { frames: unknown }) => fixture.frames as readonly TelemetryFrame[];
+  const expected = (fixture: { frames: unknown }, ids: readonly string[]) =>
+    diagnose(recordedFrames(fixture), diagnosisContext, ids).map(({ text }) => text);
+
+  it('explains a failing attempt after the measured phases, with the rules the lesson asks for', () => {
+    const { session, startWith, play, record } = recordedViewer(passedUpTo(1));
+    session.select('straight-and-level');
+    record(recordedFrames(stallFailing));
+    startWith(straightFailing);
+    play();
+    session.finish();
+    const findings = expected(stallFailing, ['stall']);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toContain('Entraste en pérdida');
+    expect(session.lines[0]).toBe('No aprobado.');
+    expect(session.lines.slice(-3, -1)).toEqual(['Diagnóstico', findings[0]]);
+  });
+
+  it('adds no diagnosis section to a clean attempt', () => {
+    const { session, startWith, play, record } = recordedViewer(passedUpTo(1));
+    session.select('straight-and-level');
+    record(recordedFrames(stallPassing));
+    startWith(straightPassing);
+    play();
+    session.finish();
+    expect(session.lines[0]).toBe('Aprobado.');
+    expect(session.lines).not.toContain('Diagnóstico');
+  });
+
+  it('reports only the rules the lesson asks for: the free-flight crosswind is not this lesson’s explanation', () => {
+    expect(diagnose(recordedFrames(crosswindFailing), diagnosisContext, STRAIGHT_AND_LEVEL.diagnosisRuleIds)).toEqual([]);
+    expect(diagnose(recordedFrames(crosswindFailing), diagnosisContext).map(({ ruleId }) => ruleId)).toEqual(['crosswind']);
+    const { session, startWith, play, record } = recordedViewer(passedUpTo(1));
+    session.select('straight-and-level');
+    record(recordedFrames(crosswindFailing));
+    startWith(straightFailing);
+    play();
+    session.finish();
+    expect(session.lines[0]).toBe('No aprobado.');
+    expect(session.lines).not.toContain('Diagnóstico');
+  });
+
+  it('shows the landing rules on a landing lesson, earliest cause first', () => {
+    const { session, startWith, play, record } = recordedViewer(passedUpTo(3));
+    session.select('approach-and-landing');
+    record(recordedFrames(sinkFailing));
+    startWith(landingFailing);
+    play();
+    if (session.active) session.finish();
+    const findings = expected(sinkFailing, APPROACH_AND_LANDING.diagnosisRuleIds);
+    expect(findings.length).toBeGreaterThan(1); // the sink and, later in the same buffer, the wing dropping
+    expect(session.lines.slice(-(findings.length + 2), -1)).toEqual(['Diagnóstico', ...findings]);
+  });
+
+  it('does not explain an attempt the pilot cancelled', () => {
+    const { session, startWith, play, record } = recordedViewer(passedUpTo(1));
+    session.select('straight-and-level');
+    record(recordedFrames(stallFailing));
+    startWith(straightFailing);
+    play(framesOf(straightFailing).slice(1, 30));
+    session.abort();
+    expect(session.lines[0]).toBe('Intento cancelado.');
+    expect(session.lines).not.toContain('Diagnóstico');
   });
 });

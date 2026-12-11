@@ -35,6 +35,12 @@ export interface LessonDefinition {
   readonly requirements: LessonRequirements;
   /** How criteria combine; lesson 1 declares "all" in its JSON, which widens to string. */
   readonly passCondition: string;
+  /**
+   * The diagnosis rules this lesson asks for, by id (`src/diagnosis/rules.ts`); the debrief explains
+   * the attempt with these and nothing else. Empty means no explanations, and an id no rule declares
+   * throws when the diagnosis runs, so a typo can never silently drop an explanation.
+   */
+  readonly diagnosisRuleIds: readonly string[];
   /** The recorded timeline may not skip more than this between samples (also what the viewer watches live). */
   readonly sampling: { readonly maxGapSeconds: number };
   /** Where the attempt starts in the air; absent for the lessons that start on the strip (1 and 5). */

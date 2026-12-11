@@ -11,7 +11,7 @@
     "cameraMode": "pilot-station"
   },
   "passCondition": "all",
-  "diagnosisRuleIds": [],
+  "diagnosisRuleIds": ["stall", "excess-sink", "approach-slow", "thrust-lost"],
   "sampling": { "maxGapSeconds": 0.11 },
   "measurement": {
     "restHeightM": 0.133,

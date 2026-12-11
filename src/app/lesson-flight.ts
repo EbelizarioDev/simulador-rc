@@ -58,6 +58,9 @@ export function lessonFlightHost({ flight, selector, aircraftId, setWind, camera
         crashed: flight.crashed,
       },
     }),
+    // The diagnosis reads the flight the attempt was actually flown: its own ring buffer and the
+    // airframe that flew it, both taken before `leave` puts the pilot's own settings back.
+    recording: () => ({ frames: flight.telemetry.frames(), aircraft: flight.aircraft }),
     changed,
   };
 }

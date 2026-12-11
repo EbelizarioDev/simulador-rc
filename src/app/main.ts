@@ -107,6 +107,13 @@
  * never pauses the loop, the HUD or the disconnect failsafe; and it writes nothing to
  * storage. A calibration lives in this page's memory for as long as the page is open,
  * and `Cancel` puts the previous registration back.
+ *
+ * **The free flight explains itself on the HUD** (M8, S5). At 4 Hz — a tenth of the HUD's cadence —
+ * the five diagnosis rules read the flight's own five-second buffer and whatever fired becomes a
+ * flagged row, at most three, earliest cause first. It is a reading of the recording and nothing
+ * more: no timer of its own, no clock it reads (the host's `now` orders the evaluations as it orders
+ * the HUD), and nothing the pilot has to dismiss. A graded lesson attempt gets no such rows — its
+ * debrief owns the explanation — so the HUD never talks over the lesson the pilot is flying.
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
@@ -121,21 +128,32 @@ import {
   adoptedPilot,
 } from './calibration';
 import { DEFAULT_SELECTOR_STATE, SelectorPanel } from './selector';
-import { AppFlight } from './flight';
+import { AppFlight, STRIP_HEADING_RAD } from './flight';
 import { lessonFlightHost } from './lesson-flight';
 import { LessonList } from './lesson-menu';
 import { LessonSession, lockedDuringAttempt } from './lesson-session';
-import { HudOverlay, flightStatusRow, hudRows } from './hud';
+import { HudOverlay, diagnosisRows, flightStatusRow, hudRows } from './hud';
 import { Menus } from './menus';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
 import { FrameSampler, PERF_KEY, perfRows } from './perf';
+import { diagnose } from '../diagnosis/engine';
+import type { Finding } from '../diagnosis/types';
 
 /** How often the HUD is rewritten: 25 Hz, the terminal demo's display rate. */
 export const HUD_RATE_HZ = 25;
 
 const HUD_PERIOD_MS = 1000 / HUD_RATE_HZ;
 const RESTART_NOTICE_MS = 2000;
+
+/**
+ * How often the free-flight diagnosis is evaluated: 4 Hz. Its input is a five-second buffer, so
+ * four readings a second is far more than the buffer can change its mind; the HUD's own 25 Hz would
+ * re-evaluate five rules over five hundred frames six times more often for the same rows.
+ */
+export const DIAGNOSIS_RATE_HZ = 4;
+
+const DIAGNOSIS_PERIOD_MS = 1000 / DIAGNOSIS_RATE_HZ;
 
 /** The most real time one frame may hand the model, seconds. */
 const MAX_FRAME_SECONDS = 0.25;
@@ -485,6 +503,10 @@ export function startViewer(host: FrameHost): void {
   const clock = new FixedStepClock();
   let previous = host.now();
   let lastHud = Number.NEGATIVE_INFINITY;
+  let lastDiagnosis = Number.NEGATIVE_INFINITY;
+  // The findings of the last evaluation, kept between HUD ticks so the rows do not change
+  // between two readings of a buffer that has not moved.
+  let diagnosis: readonly Finding[] = [];
 
   const frame = (): void => {
     const now = host.now();
@@ -555,9 +577,27 @@ export function startViewer(host: FrameHost): void {
 
     if (now - lastHud >= HUD_PERIOD_MS) {
       lastHud = now;
+      // The diagnosis runs on the flight's own five-second buffer at 4 Hz — never per animation
+      // frame and never on a clock of its own — and only in free flight: during a graded attempt
+      // the debrief owns the explanations, and a lesson's rules are the ones it declares. A row
+      // needs no timer to expire: it is gone as soon as its cause leaves the buffer.
+      if (lesson.active) {
+        // The debrief owns the explanation during a graded attempt, and clearing here rather than
+        // at the next evaluation means an attempt never opens under a stale free-flight row.
+        if (diagnosis.length > 0) diagnosis = [];
+      } else if (now - lastDiagnosis >= DIAGNOSIS_PERIOD_MS) {
+        lastDiagnosis = now;
+        diagnosis = diagnose(
+          flight.telemetry.frames(),
+          { aircraft: flight.aircraft, runwayHeadingRad: STRIP_HEADING_RAD },
+        );
+      }
       const status = flightStatusRow(flight.crashed, now < restartNoticeUntil, flight.propellerLost);
       hud.update([
         ...(status === undefined ? [] : [status]),
+        // What the rules make of the last five seconds, above the instruments because it explains
+        // them: flagged rows, at most three, in the order the causes happened.
+        ...diagnosisRows(diagnosis),
         // The pilot's disconnect announcement (S7) is a row like any other: the
         // failsafe has already centred the sticks and closed the lever by the time
         // this frame's readings were taken, and the notice stays until `R` or `M`

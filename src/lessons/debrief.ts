@@ -1,7 +1,9 @@
 /**
  * The words a lesson shows the pilot: the criteria before the flight, and the debrief
  * with measured evidence per phase after it (M7, S4). Pure text over a definition and
- * a report; nothing here grades, reads the viewer or the clock.
+ * a report; nothing here grades, reads the viewer or the clock. The diagnosis section
+ * (M8, S5) is the same kind of thing: the findings are handed in already evaluated, so
+ * this file only says what the pilot reads.
  *
  * Lessons 2–5 share one formatter: a report is `passed`, `invalidReason` and one verdict
  * per phase, and each phase is labelled from the definition's `criteria[phase].label`
@@ -10,7 +12,11 @@
  * its hand-written lines, which the pilot has seen since M6 and which the tests pin.
  */
 import { CONTROLLED_TAKEOFF, type ControlledTakeoffReport } from './controlled-takeoff';
+import type { Finding } from '../diagnosis/types';
 import type { Lesson, LessonDefinition, LessonReport } from './lesson';
+
+/** The heading the diagnosis section wears; the section is absent when no rule fired. */
+export const DIAGNOSIS_HEADING = 'Diagnóstico';
 
 /** How an attempt ended; a refused one never reached a grader. */
 export type AttemptOutcome = 'finished' | 'aborted' | 'refused';
@@ -119,13 +125,35 @@ function header(report: LessonReport | null, outcome: AttemptOutcome): string {
   return report.invalidReason !== null ? INVALID_MESSAGES[report.invalidReason] : report.passed ? 'Aprobado.' : 'No aprobado.';
 }
 
-/** The verdict line, then one line per phase with what was measured; a refused attempt has no phases. */
-export function debriefLines({ definition }: Lesson, report: LessonReport | null, outcome: AttemptOutcome): string[] {
+/**
+ * The diagnosis section (M8, S5): one heading, then every explanation the rules found, in the
+ * engine's order. A flight no rule explains adds no section at all, so a clean debrief is the
+ * debrief it always was.
+ */
+function diagnosisLines(findings: readonly Finding[]): string[] {
+  return findings.length === 0 ? [] : [DIAGNOSIS_HEADING, ...findings.map(({ text }) => text)];
+}
+
+/**
+ * The verdict line, then one line per phase with what was measured, then the diagnosis of the
+ * attempt if the caller recorded any; a refused attempt has no phases and no diagnosis.
+ *
+ * The findings are handed in rather than computed here: recording and evaluating belong to the
+ * flight and the engine, so this formatter stays a pure function of what it is given.
+ */
+export function debriefLines(
+  { definition }: Lesson,
+  report: LessonReport | null,
+  outcome: AttemptOutcome,
+  findings: readonly Finding[] = [],
+): string[] {
   const lines = [header(report, outcome)];
   if (report === null) return lines;
-  if (definition.id === CONTROLLED_TAKEOFF.id) return [...lines, ...takeoffDebrief(report as ControlledTakeoffReport)];
+  if (definition.id === CONTROLLED_TAKEOFF.id) {
+    return [...lines, ...takeoffDebrief(report as ControlledTakeoffReport), ...diagnosisLines(findings)];
+  }
   for (const [phase, verdict] of Object.entries(report)) {
     if (isVerdict(verdict)) lines.push(...phaseLines(phase, verdict, definition.criteria[phase]));
   }
-  return lines;
+  return [...lines, ...diagnosisLines(findings)];
 }

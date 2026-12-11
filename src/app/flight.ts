@@ -53,6 +53,9 @@ export const AIRCRAFT: Aircraft = defaultAircraft().aircraft;
 /** The strip runs north: +X of the world frame, so the heading is 360/000. */
 export const STRIP_HEADING_DEGREES = 0;
 
+/** The same heading in the units the core and the diagnosis measure angles in: radians clockwise from north. */
+export const STRIP_HEADING_RAD = (STRIP_HEADING_DEGREES * Math.PI) / 180;
+
 /**
  * The wind the viewer offers: a steady 2.5 m/s from the west (toward east, world
  * +Y) with seeded gusts of 1.5 m/s RMS per axis, exactly as the terminal demo
