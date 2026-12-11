@@ -7,10 +7,18 @@
     <style>
       :root {
         color-scheme: dark;
-        --hud-bg: rgba(8, 14, 20, 0.62);
+        /* M10 T4: the panel tint is dark enough that every text token reads at
+           WCAG AA (4.5:1) even over a white scene (tests/render/accessibility.test.ts). */
+        --hud-bg: rgba(8, 14, 20, 0.82);
         --hud-fg: #eef4f8;
         --hud-dim: #9fb2c2;
         --hud-flag: #ff8b6b;
+      }
+
+      /* M10 T4: every focusable control shows where the keyboard is. */
+      :focus-visible {
+        outline: 3px solid #ffd76b;
+        outline-offset: 2px;
       }
 
       * {
@@ -640,6 +648,16 @@
       @media (prefers-reduced-motion: reduce) {
         #calibration {
           scroll-behavior: auto;
+        }
+      }
+
+      /* M10 T4: reduced motion turns off every UI transition, animation and
+         smooth scroll on the page; the flight itself is not decoration. */
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          transition: none !important;
+          animation: none !important;
+          scroll-behavior: auto !important;
         }
       }
 
