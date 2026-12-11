@@ -24,7 +24,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 1144 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf and demo
+pnpm test          # 1289 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf, render and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
