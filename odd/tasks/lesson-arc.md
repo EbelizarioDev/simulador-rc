@@ -8,7 +8,7 @@ S3. Owner-approved progression (L2): 1 Despegue controlado, 2 Vuelo recto y nive
 S4. Each lesson follows the M6 contract: criteria shown before flight, grading from recorded telemetry only, debrief with measured evidence per phase, passing and failing recorded fixtures with no code change between them.
 
 ## Tasks
-T1 S1–S4: Generic lesson contract, ordered registry and arc progression rules (locking, default-configuration requirement, session pass state), lesson 1 migrated without behavior change. Worker; pending.
+T1 S1–S4: Generic lesson contract, ordered registry and arc progression rules (locking, default-configuration requirement, session pass state), lesson 1 migrated without behavior change. Worker; done (c96ef09).
 T2 S3–S4: Graders, definitions and recorded passing/failing fixtures for lessons 2–5. Worker; pending T1.
 T3 S1–S3: Viewer integration: lesson menu lists the arc, next lesson unlocks on pass, practice mode keeps the selector with all eight configurations, lessons refuse non-default configurations. Worker; pending T2.
 T4 S1–S4: Independent verification, full checks, owner trial. Parent; pending.
@@ -16,3 +16,4 @@ T4 S1–S4: Independent verification, full checks, owner trial. Parent; pending.
 ## Log
 L1: Continuaremos con M7
 L2: Owner approved the proposed progression: despegue controlado, vuelo recto y nivelado, viraje coordinado con altura constante, aproximación y aterrizaje, circuito completo.
+L3: T1 done in c96ef09: contract, five-lesson registry, session-only progression; lessons 2-5 declared ungraded until T2. Full suite 1183 passed.
