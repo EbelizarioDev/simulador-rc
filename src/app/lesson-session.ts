@@ -143,6 +143,15 @@ export class LessonSession {
   get selectedId(): string { return this.selection; }
   get selectedLesson(): Lesson | undefined { return this.lessons.find(({ id }) => id === this.selection); }
 
+  /**
+   * The criteria revision in force for a lesson of this session's registry (M9 T4, S6): what a stored
+   * pass is compared with to say "con criterios anteriores". A declared entry with no grader has no
+   * definition and therefore no revision to compare; it reports the first one.
+   */
+  revisionOf(id: string): number {
+    return this.lessons.find((lesson) => lesson.id === id)?.definition.revision ?? 1;
+  }
+
   /** Whether the selected lesson has been passed in this page session (always false in practice). */
   get sessionPassed(): boolean { return this.arc.isPassed(this.selection); }
 

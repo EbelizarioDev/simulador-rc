@@ -124,6 +124,11 @@
  * the load, the saves and their failures happen behind the loop, and what the pilot needs to know
  * arrives as one flagged `Progreso` row in the HUD. What is stored is the lessons and their best
  * attempts, never the aircraft, the configuration, the camera or the wind the page is flying.
+ *
+ * **The lesson menu shows that record** (M9 T4). The list is handed `keeper.progress` and the
+ * summary element above it, and it is redrawn when the load resolves and once the record holds a
+ * finished attempt — through the same `renderLesson` the session's `changed` already uses, so the
+ * menu gains no timer and no second path. The flight never waits for the redraw or the write.
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
@@ -351,6 +356,7 @@ export function startViewer(host: FrameHost): void {
     flight.setWind(on);
   };
   const lessonTitle = menuElement('#lesson-title');
+  const lessonSummary = menuElement('#lesson-summary');
   const lessonLines = menuElement('#lesson-lines');
   const lessonStart = menuElement('#lesson-start');
   const lessonFinish = menuElement('#lesson-finish');
@@ -386,11 +392,18 @@ export function startViewer(host: FrameHost): void {
         menus.set('lesson', true); // Reveal an automatic crash/invalid-attempt debrief too.
       },
     }),
-    // A finished, graded attempt becomes progress (M9, T3). It is deliberately not awaited: the
-    // write happens behind the flight, and a failing save is the keeper's notice, not the pilot's.
-    record: (lessonId, summary) => { void keeper.record(lessonId, summary); },
+    // A finished, graded attempt becomes progress (M9, T3). It is deliberately not awaited by the
+    // flight: the write happens behind it, and a failing save is the keeper's notice, not the
+    // pilot's. The menu is redrawn once the record holds the attempt (T4), through the same
+    // `renderLesson` the session's `changed` uses, so there is no timer and no second draw path.
+    record: (lessonId, summary) => {
+      void keeper.record(lessonId, summary).then(renderLesson);
+    },
   });
-  const lessonList = new LessonList(menuElement('#lesson-list'), lesson);
+  const lessonList = new LessonList(menuElement('#lesson-list'), lesson, {
+    progress: () => keeper.progress,
+    summary: lessonSummary,
+  });
   for (const [button, action] of [
     [lessonStart, () => lesson.start()],
     [lessonFinish, () => lesson.finish()],

@@ -173,7 +173,7 @@ Open **Lección** (top left). The menu lists the five lessons in order and **Pr�
 4. Aproximación y aterrizaje · 5. Circuito completo: despegue, circuito y aterrizaje.
 
 Only lesson 1 is open at the start; each next lesson shows 🔒 *(bloqueada)* until you pass the one before
-it, and the pass lasts for this page session only (nothing is stored). **Práctica libre** is open from the
+it, and the pass is remembered by this browser. **Práctica libre** is open from the
 start and is the ordinary free flight: the **Aircraft menu** keeps the selector with all eight Ranger
 configurations (and the Cub), and nothing is graded there.
 
@@ -199,6 +199,14 @@ seconds — the wing stalling, a touchdown with too much sink, an approach that 
 to damage — earliest cause first and never more than three lines. A flight no rule explains has no such
 section at all, and a cancelled attempt is not explained, because it was not graded. The explanation is read
 from the same recording the grade is, so it can never change the grade.
+
+**Your progress is kept in this browser (M9).** The line above the lesson list summarises it
+(`N de 5 lecciones aprobadas`), and every lesson you have flown shows `Intentos` and its best result under
+its title — `Mejor intento: aprobado`, or e.g. `Mejor intento: 1 de 2 criterios cumplidos` (the raw measures
+stay in the debrief). Progress is stored in this browser's IndexedDB, so it survives a reload, and a lesson
+passed under criteria that later changed still counts as passed and says `con criterios anteriores` beside
+its status. It is per browser: another browser, another profile or private mode starts at zero, and
+export/import is the next step, not something you can do yet.
 
 ### Try impact damage (M5)
 
