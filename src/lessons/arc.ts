@@ -5,8 +5,11 @@
  * - A pass is only recorded for an attempt flown in the default configuration with
  *   the Ranger: any other configuration, or the PA-18, is refused before grading
  *   (S2, `docs/plan.md` §1). Practice mode is where those are flown.
- * - Pass state lives in the `LessonArc` instance only. Nothing is persisted; durable
- *   storage belongs to M9, and a new page session starts a new arc.
+ * - Pass state lives in the `LessonArc` instance only. A page session starts a new arc; the one
+ *   way a pass enters it without a grade is `restore`, which hydrates the arc from the progress a
+ *   previous page stored (M9, T3). What the pass was earned under is not the arc's business: the
+ *   stored record keeps the criteria revision (M9, S6), and a stored pass opens the next lesson
+ *   whatever that revision says.
  *
  * Practice mode is not part of the ordering: it is unlocked from the start with all
  * eight configurations (S1). This module only states that; the viewer wires it in `src/app/lesson-session.ts`
@@ -95,6 +98,33 @@ export class LessonArc {
   get completed(): boolean { return this.nextLessonId === null; }
 
   isPassed(id: string): boolean { return this.passed.has(id); }
+
+  /**
+   * Hydrate the arc from stored progress (M9, T3): the lessons a stored record says are passed
+   * become passed here, so the lessons after them unlock before the page has flown anything.
+   *
+   * It hydrates and never grades. A pass that was not stored still has to be earned through
+   * `submit`, with every rule that submission follows (the default configuration included), so this
+   * is no way to open a lesson that has not been flown. Only an entry of this arc that has a grader
+   * can be restored; an id the arc does not hold, or a declared entry with no grader, is refused
+   * and changes nothing. Returns the ids it refused, in the order they were given.
+   *
+   * A stored pass is restored as it is, including one approved under criteria that have changed
+   * since (owner decision Q4): the revision it was earned under stays in the stored record, and
+   * the following lesson opens exactly as it does after a fresh pass.
+   */
+  restore(passedIds: readonly string[]): readonly string[] {
+    const refused: string[] = [];
+    for (const id of passedIds) {
+      const entry = this.entries.find((candidate) => candidate.id === id);
+      if (entry === undefined || !isGraded(entry)) {
+        refused.push(id);
+        continue;
+      }
+      this.passed.add(id);
+    }
+    return refused;
+  }
 
   isUnlocked(id: string): boolean {
     const index = this.entries.findIndex((entry) => entry.id === id);

@@ -414,3 +414,74 @@ describe('criteria revisions (M9, S6)', () => {
     }
   });
 });
+
+/**
+ * Restoring stored progress (M9, T3, S6).
+ *
+ * The arc is where a pass lives, and the stored record is the only other source of one: `restore`
+ * hydrates the arc from it at startup, so the following lessons unlock before the page has flown
+ * anything. It hydrates, it does not grade: no rule for a new pass is bypassed, an id the arc does
+ * not hold is refused rather than invented, and a stored pass stays valid after a criteria change
+ * (owner decision Q4) because the revision it was earned under lives in the record, not here.
+ */
+describe('restoring stored progress (M9, T3, S6)', () => {
+  it('marks the stored lessons passed, so the following lessons unlock', () => {
+    const arc = new LessonArc();
+    expect(arc.restore(['controlled-takeoff', 'straight-and-level'])).toEqual([]);
+    expect(status(arc)).toEqual([
+      'controlled-takeoff:passed', 'straight-and-level:passed', 'coordinated-turn:unlocked',
+      'approach-and-landing:locked', 'full-circuit:locked',
+    ]);
+    expect(arc.nextLessonId).toBe('coordinated-turn');
+    expect(arc.completed).toBe(false);
+  });
+
+  it('unlocks the next lesson after a stored pass even when the criteria revision moved on (Q4)', () => {
+    const arc = new LessonArc();
+    arc.restore(['controlled-takeoff', 'straight-and-level']);
+    // Lesson 2's criteria changed on 2026-12-11 and are at revision 2; the stored pass still counts.
+    expect(STRAIGHT_AND_LEVEL_LESSON.definition.revision).toBe(2);
+    expect(arc.isPassed('straight-and-level')).toBe(true);
+    expect(arc.isUnlocked('coordinated-turn')).toBe(true);
+    expect(arc.submit('coordinated-turn', frames(turnPassing.samples), turnPassing.context))
+      .toMatchObject({ recorded: true, reason: 'passed' });
+  });
+
+  it('refuses ids the arc does not hold and entries with no grader, changing nothing for them', () => {
+    const arc = new LessonArc([
+      ...fakeRegistry().slice(0, 2), { id: 'declared', title: 'Declared' }, scripted('after', 'After'),
+    ]);
+    expect(arc.restore(['controlled-takeoff', 'straight-and-level', 'nope', 'declared']))
+      .toEqual(['nope', 'declared']);
+    expect(status(arc)).toEqual([
+      'controlled-takeoff:passed', 'straight-and-level:passed', 'declared:unlocked', 'after:locked',
+    ]);
+    expect(arc.isPassed('nope')).toBe(false);
+    // The declared entry is open but has no grader, so a stored pass cannot be restored for it —
+    // and the lesson after it stays shut, exactly as it would after a flight there.
+    expect(arc.isPassed('declared')).toBe(false);
+    expect(arc.isUnlocked('after')).toBe(false);
+  });
+
+  it('bypasses no rule for a new pass, and a failing flight never withdraws a restored one', () => {
+    const arc = new LessonArc();
+    arc.restore(['controlled-takeoff']);
+    const other = CONFIGURATIONS.find(({ id }) => id !== DEFAULT_CONFIGURATION_ID)!;
+    expect(arc.submit('straight-and-level', frames(straightPassing.samples), { ...straightPassing.context, configurationId: other.id }))
+      .toEqual({ recorded: false, reason: 'non-default-configuration', report: null });
+    expect(arc.isPassed('straight-and-level')).toBe(false);
+    expect(arc.submit('controlled-takeoff', failingSamples, failing.context))
+      .toMatchObject({ recorded: false, reason: 'not-passed' });
+    expect(arc.isPassed('controlled-takeoff')).toBe(true);
+  });
+
+  it('leaves a fresh arc untouched when there is nothing to restore, and is idempotent', () => {
+    const arc = new LessonArc();
+    expect(arc.restore([])).toEqual([]);
+    expect(arc.nextLessonId).toBe('controlled-takeoff');
+    arc.restore(['controlled-takeoff']);
+    const before = status(arc);
+    expect(arc.restore(['controlled-takeoff'])).toEqual([]);
+    expect(status(arc)).toEqual(before);
+  });
+});
