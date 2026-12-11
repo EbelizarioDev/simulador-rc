@@ -8,12 +8,18 @@ import { AIRCRAFT, AppFlight } from '../../src/app/flight';
 import { Pilot } from '../../src/app/input';
 import { lessonFlightHost } from '../../src/app/lesson-flight';
 import { LessonSession, PRACTICE_ID, lockedDuringAttempt, type LessonSessionHost } from '../../src/app/lesson-session';
+import { SAVE_FAILED_NOTICE, ProgressKeeper } from '../../src/app/progress-keeper';
+import { createMemoryStore } from '../../src/persistence/memory-store';
+import {
+  EMPTY_PROGRESS, passedLessonIds, recordAttempt, summarizeReport, type AttemptSummary, type ProgressRecord,
+} from '../../src/persistence/progress';
 import { DEFAULT_SELECTOR_STATE, SelectorPanel, aircraftFor, withAxisItem } from '../../src/app/selector';
 import { FIXED_STEP_SECONDS } from '../../src/core/simulation';
 import { configurationEntryOf } from '../../src/app/configuration';
 import { PA18_ID, RANGER_ID } from '../../src/data/aircraft/registry';
 import { CONFIGURATIONS, DEFAULT_CONFIGURATION_ID } from '../../src/data/config';
 import { LESSON_REGISTRY, LessonArc, PRACTICE_MODE } from '../../src/lessons/arc';
+import { CONTROLLED_TAKEOFF_LESSON } from '../../src/lessons/controlled-takeoff';
 import { STRAIGHT_AND_LEVEL } from '../../src/lessons/straight-and-level';
 import { APPROACH_AND_LANDING } from '../../src/lessons/approach-and-landing';
 import type { Lesson, LessonAttemptContext, LessonSample } from '../../src/lessons/lesson';
@@ -44,14 +50,26 @@ const arcFlights: readonly { id: string; passing: Fixture; failing: Fixture }[] 
 ];
 const framesOf = (fixture: Fixture) => fixture.samples as readonly LessonSample[];
 
-/** A viewer whose flight is a recorded fixture: `enter` loads the first frame, `play` feeds the rest. */
-function recordedViewer(arc = new LessonArc()) {
+/** One attempt exactly as the session reported it to the host's recorder (M9, T3). */
+interface ReportedAttempt {
+  readonly lessonId: string;
+  readonly summary: AttemptSummary;
+}
+
+/**
+ * A viewer whose flight is a recorded fixture: `enter` loads the first frame, `play` feeds the rest.
+ *
+ * `report` is the host's own recorder, wired as the viewer wires it: the session reports what a
+ * finished, graded attempt earned and the test decides what to do with it.
+ */
+function recordedViewer(arc = new LessonArc(), report?: (lessonId: string, summary: AttemptSummary) => void) {
   let sample: LessonSample | undefined;
   let context: LessonAttemptContext = controlledPassing.context;
   let fixture: Fixture = controlledPassing;
   // The flight's own five seconds of telemetry, which the diagnosis reads; empty until a test records one.
   let recorded: readonly TelemetryFrame[] = [];
   const entered: string[] = [];
+  const attempts: ReportedAttempt[] = [];
   const left = vi.fn();
   const host: LessonSessionHost = {
     enter: (lesson: Lesson) => { entered.push(lesson.id); sample = framesOf(fixture)[0]; context = { ...fixture.context }; },
@@ -59,10 +77,11 @@ function recordedViewer(arc = new LessonArc()) {
     read: () => ({ sample, context }),
     recording: () => ({ frames: recorded, aircraft: AIRCRAFT }),
     changed: vi.fn(),
+    record: (lessonId, summary) => { attempts.push({ lessonId, summary }); report?.(lessonId, summary); },
   };
   const session = new LessonSession(host, arc);
   return {
-    session, entered, left,
+    session, entered, left, attempts,
     /** Pick the flight the pilot is about to fly, then start the attempt. */
     startWith: (next: Fixture) => { fixture = next; session.start(); },
     /** Feed the recorded frames one by one, as the fixed step does (each seen twice, like a repeated latest frame). */
@@ -471,5 +490,142 @@ describe('the diagnosis in the debrief (M8, S5)', () => {
     session.abort();
     expect(session.lines[0]).toBe('Intento cancelado.');
     expect(session.lines).not.toContain('Diagnóstico');
+  });
+});
+
+/**
+ * Progress that survives the page (M9 T3, S1, S3, S6).
+ *
+ * The session's own half of it: it reports a finished, graded attempt to the host's recorder and
+ * nothing else. What is recorded, when, and what a page does with it afterwards is the keeper's
+ * (`tests/render/progress-keeper.test.ts`); what is pinned here is that a graded attempt reaches it,
+ * a cancelled or refused one does not, and that failing to save never changes the grade, the debrief
+ * or the flight.
+ */
+describe('a graded attempt becomes progress, a cancelled or refused one does not', () => {
+  const flush = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0); });
+
+  /** A keeper over a fresh in-memory record — the shape the viewer holds for the page. */
+  const keeperOver = async (initial: ProgressRecord = EMPTY_PROGRESS): Promise<ProgressKeeper> => {
+    const store = createMemoryStore();
+    await store.save(initial);
+    const keeper = new ProgressKeeper({ storage: { store, persistent: true, notice: null } });
+    await keeper.load();
+    return keeper;
+  };
+
+  /** A viewer whose session reports to the keeper, the way `src/app/main.ts` wires it. */
+  const keeperViewer = (keeper: ProgressKeeper) =>
+    recordedViewer(new LessonArc(), (lessonId, summary) => { void keeper.record(lessonId, summary); });
+
+  it('records a finished passing attempt: the pass, its best attempt and the lesson’s criteria revision', async () => {
+    const keeper = await keeperOver();
+    const { session, startWith, play } = keeperViewer(keeper);
+    startWith(controlledPassing);
+    play();
+    session.finish();
+
+    await flush();
+    const entry = keeper.progress.lessons[0];
+    expect(entry).toMatchObject({
+      lessonId: 'controlled-takeoff', attempts: 1, passed: true,
+      passedAtRevision: CONTROLLED_TAKEOFF_LESSON.definition.revision,
+    });
+    expect(entry?.best?.passed).toBe(true);
+    expect(entry?.best?.revision).toBe(1);
+    expect(entry?.best?.criteria.map(({ id }) => id)).toEqual(['runway', 'climb']);
+    // The grade and the debrief are the arc's, untouched by the recording.
+    expect(session.lines[0]).toBe('Aprobado.');
+    expect(session.sessionPassed).toBe(true);
+  });
+
+  it('records a finished failing attempt as one attempt and no pass', async () => {
+    const keeper = await keeperOver();
+    const { session, startWith, play } = keeperViewer(keeper);
+    startWith(controlledFailing);
+    play();
+    session.finish();
+
+    await flush();
+    expect(keeper.progress.lessons[0]).toMatchObject({
+      lessonId: 'controlled-takeoff', attempts: 1, passed: false, passedAtRevision: null,
+    });
+    expect(keeper.progress.lessons[0]?.best?.passed).toBe(false);
+    expect(session.lines[0]).toBe('No aprobado.');
+  });
+
+  it('records nothing for an attempt the pilot cancelled', async () => {
+    const keeper = await keeperOver();
+    const { session, startWith, play } = keeperViewer(keeper);
+    startWith(controlledPassing);
+    play(framesOf(controlledPassing).slice(1, 30));
+    session.abort();
+
+    await flush();
+    expect(session.lines[0]).toBe('Intento cancelado.');
+    expect(keeper.progress).toEqual(EMPTY_PROGRESS);
+  });
+
+  it('records nothing for an attempt the arc refused before grading', async () => {
+    const keeper = await keeperOver();
+    const { session, startWith, play, change } = keeperViewer(keeper);
+    const other = CONFIGURATIONS.find(({ id }) => id !== DEFAULT_CONFIGURATION_ID)!;
+    startWith(controlledPassing);
+    play();
+    change({ configurationId: other.id });
+    session.finish();
+
+    await flush();
+    expect(session.lines[0]).toBe('Intento invalidado: cambiaron las condiciones.');
+    expect(keeper.progress).toEqual(EMPTY_PROGRESS);
+  });
+
+  it('starts a session over stored progress: lesson 1 passed unlocks lesson 2', async () => {
+    const stored = recordAttempt(EMPTY_PROGRESS, 'controlled-takeoff', summarizeReport(
+      CONTROLLED_TAKEOFF_LESSON.grade(framesOf(controlledPassing), controlledPassing.context), 1,
+    ));
+    const keeper = await keeperOver(stored);
+    const { session } = recordedViewer();
+
+    // What `src/app/main.ts` does once the load resolves.
+    session.arc.restore(passedLessonIds(keeper.progress));
+
+    expect(session.arc.isPassed('controlled-takeoff')).toBe(true);
+    expect(session.arc.isUnlocked('straight-and-level')).toBe(true);
+    expect(status(session).slice(0, 3)).toEqual([
+      '1 Despegue controlado passed',
+      '2 Vuelo recto y nivelado unlocked',
+      '3 Viraje coordinado con altura constante locked',
+    ]);
+    expect(session.select('straight-and-level')).toBe(true);
+  });
+
+  it('a save that fails only sets the notice: the pilot keeps flying and the debrief stands', async () => {
+    const store = createMemoryStore();
+    const keeper = new ProgressKeeper({
+      storage: {
+        store: {
+          load: () => store.load(),
+          clear: () => store.clear(),
+          save: async () => ({ ok: false, reason: 'El navegador no tiene espacio para guardar el progreso.' }),
+        },
+        persistent: true,
+        notice: null,
+      },
+    });
+    await keeper.load();
+    const { session, startWith, play } = keeperViewer(keeper);
+    startWith(controlledPassing);
+    play();
+
+    expect(() => session.finish()).not.toThrow();
+    expect(session.lines[0]).toBe('Aprobado.');
+    expect(session.arc.isPassed('controlled-takeoff')).toBe(true);
+    expect(session.active).toBe(false);
+
+    await flush();
+    expect(keeper.notice).toContain(SAVE_FAILED_NOTICE);
+    // The attempt is still in this page's record: only the writing failed.
+    expect(keeper.progress.lessons[0]?.attempts).toBe(1);
   });
 });

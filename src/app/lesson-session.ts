@@ -20,13 +20,22 @@
  * findings are appended to the debrief — so the lesson's grade and its explanation are two readings
  * of the same recording, and the explanation never changes the grade. A cancelled or refused attempt
  * is not explained: there is nothing to explain about a flight that was not graded.
+ *
+ * **A finished, graded attempt is also progress (M9, T3).** The host's `record` is handed the
+ * attempt the grader returned and the criteria revision it was graded under, so the page can keep
+ * it. Only a finished attempt with a report is reported: a cancelled one was graded for its
+ * evidence only, and one the arc refused has no report at all. Recording is a side effect of the
+ * debrief and never an input to it — the grade, the debrief and the arc's session behaviour are the
+ * same with or without a recorder — and a host that cannot keep the progress cannot end the flight
+ * either.
  */
 import { diagnose } from '../diagnosis/engine';
 import type { Finding } from '../diagnosis/types';
 import { LESSON_REGISTRY, LessonArc } from '../lessons/arc';
 import { CONTROLLED_TAKEOFF } from '../lessons/controlled-takeoff';
 import { briefingLines, debriefLines } from '../lessons/debrief';
-import type { Lesson, LessonAttemptContext, LessonSample } from '../lessons/lesson';
+import type { Lesson, LessonAttemptContext, LessonReport, LessonSample } from '../lessons/lesson';
+import { summarizeReport, type AttemptSummary } from '../persistence/progress';
 import { heightOf } from '../lessons/measures';
 import type { Aircraft } from '../core/aircraft';
 import type { TelemetryFrame } from '../sim/telemetry';
@@ -49,6 +58,12 @@ export interface LessonSessionHost {
    * diagnosis section — the one thing it cannot honestly explain.
    */
   recording?(): { readonly frames: readonly TelemetryFrame[]; readonly aircraft: Aircraft };
+  /**
+   * Hand a finished, graded attempt to the app's progress keeper (M9, T3). Absent in a host that
+   * keeps no progress. A cancelled attempt and one the arc refused before grading are never
+   * reported, and recording never touches the grade or the debrief.
+   */
+  record?(lessonId: string, summary: AttemptSummary): void;
   changed(): void;
 }
 
@@ -128,6 +143,15 @@ export class LessonSession {
   get selectedId(): string { return this.selection; }
   get selectedLesson(): Lesson | undefined { return this.lessons.find(({ id }) => id === this.selection); }
 
+  /**
+   * The criteria revision in force for a lesson of this session's registry (M9 T4, S6): what a stored
+   * pass is compared with to say "con criterios anteriores". A declared entry with no grader has no
+   * definition and therefore no revision to compare; it reports the first one.
+   */
+  revisionOf(id: string): number {
+    return this.lessons.find((lesson) => lesson.id === id)?.definition.revision ?? 1;
+  }
+
   /** Whether the selected lesson has been passed in this page session (always false in practice). */
   get sessionPassed(): boolean { return this.arc.isPassed(this.selection); }
 
@@ -204,6 +228,9 @@ export class LessonSession {
     const lesson = this.attempt;
     if (lesson === null) return;
     const report = aborted ? lesson.grade(samples, context) : this.arc.submit(lesson.id, samples, context).report;
+    // Only a finished attempt the grader answered for is progress: a cancelled one was graded for
+    // its evidence only, and a refused one has no report at all (M9, T3).
+    if (!aborted && report !== null) this.record(lesson, report);
     // Before the host leaves the lesson's conditions: the diagnosis reads the flight the attempt
     // was flown, and leaving swaps the airframe and resets the recording it is read from.
     const findings = aborted || report === null ? [] : this.diagnosis(lesson);
@@ -213,6 +240,19 @@ export class LessonSession {
     this.result = debriefLines(lesson, report, aborted ? 'aborted' : report === null ? 'refused' : 'finished', findings);
     this.host.leave();
     this.host.changed();
+  }
+
+  /**
+   * Hand the attempt to the host's progress keeper, with the revision its criteria were graded
+   * under (S6). It can never end the flight: a keeper that cannot save reports it to the pilot on
+   * its own, and a host that throws here is not allowed to interrupt the loop.
+   */
+  private record(lesson: Lesson, report: LessonReport): void {
+    try {
+      this.host.record?.(lesson.id, summarizeReport(report, lesson.definition.revision));
+    } catch {
+      // The debrief is already built and the flight is already back: nothing here is worth a crash.
+    }
   }
 
   /**

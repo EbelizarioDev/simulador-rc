@@ -28,12 +28,15 @@ import { FIXED_STEP_SECONDS, initialState } from '../../src/core/simulation';
 import { AIRCRAFT, AppFlight, stripState, windyAir } from '../../src/app/flight';
 import {
   INPUT_ROW_LABEL,
+  PROGRESS_ROW_LABEL,
   groupRows,
   hudRows,
   inputNoticeRow,
+  progressRow,
   rowGroup,
   type HudRow,
 } from '../../src/app/hud';
+import { STORAGE_UNAVAILABLE_NOTICE } from '../../src/persistence';
 import { Pilot, disconnectNotice } from '../../src/app/input';
 import { ceilingAlpha, readingsFrom, type Readings } from '../../src/app/readings';
 import type { GamepadLike, GamepadRegistration } from '../../src/io/gamepad';
@@ -590,5 +593,28 @@ describe('the HUD rows are grouped behind menus', () => {
 
   it('starts with at most a handful of rows on screen', () => {
     expect(groupRows(hudRows(parked(), 'chase', AIRCRAFT)).always.length).toBeLessThanOrEqual(3);
+  });
+});
+
+/**
+ * The storage notice as a HUD row (M9, T3, S7).
+ *
+ * A browser that keeps nothing (private mode, a refused database) must say so and keep flying:
+ * one **flagged** row in the panel the page already has, labelled `Progreso`, carrying the
+ * keeper's own sentence — the same `flag` styling the stalled wing and the lost device wear, no
+ * second element and no overlay. When the progress is kept there is no row at all.
+ */
+describe('the progress notice is one flagged row in the panel already there', () => {
+  it('adds no row at all when the browser keeps the progress', () => {
+    expect(progressRow(null)).toEqual([]);
+  });
+
+  it('is one flagged row labelled Progreso, carrying the keeper’s own sentence', () => {
+    const rows = progressRow(STORAGE_UNAVAILABLE_NOTICE);
+    expect(PROGRESS_ROW_LABEL).toBe('Progreso');
+    expect(rows).toEqual([{ label: 'Progreso', value: STORAGE_UNAVAILABLE_NOTICE, flag: true }]);
+    // Flagged, so a closed menu can never hide it.
+    expect(rowGroup(rows[0]!)).toBe('always');
+    expect(groupRows(rows).always).toEqual(rows);
   });
 });

@@ -4,6 +4,7 @@
   "goal": "Descender por una final alineada con la pista, redondear y tocar suave dentro de la zona de toma, y rodar hasta parar sin salir de la pista. El informe separará aproximación, toma de contacto y recorrido.",
   "briefing": "Empiezas en final, 80 m antes de la cabecera, rumbo norte, a 12 m de altura y 11 m/s, con el Ranger de serie, sin viento y desde el puesto de piloto. Reduce potencia, sostén la velocidad, redondea cerca del suelo y frena al rodar. Umbrales provisionales.",
   "provisional": true,
+  "revision": 1,
   "requirements": {
     "aircraftId": "ranger-v2-1220",
     "configurationId": "foam-electric-tricycle",

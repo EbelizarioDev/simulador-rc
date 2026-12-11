@@ -4,6 +4,7 @@
   "goal": "Virar al menos 90° hacia un lado sin perder ni ganar altura y sin derrapar. El informe separará el viraje, la altura y la coordinación.",
   "briefing": "Empiezas en el aire sobre la cabecera, rumbo norte, a 40 m de altura y a velocidad de crucero, con el Ranger de serie, sin viento y desde el puesto de piloto. Inclina, tira un poco de profundidad para sostener la altura, sal del viraje y nivela las alas. Umbrales provisionales.",
   "provisional": true,
+  "revision": 1,
   "requirements": {
     "aircraftId": "ranger-v2-1220",
     "configurationId": "foam-electric-tricycle",

@@ -47,6 +47,13 @@ export interface LessonDefinition {
   readonly goal: string;
   readonly briefing: string;
   readonly provisional: boolean;
+  /**
+   * The criteria revision of this definition (M9, S6): a positive integer that changes
+   * whenever the criteria a pass was approved under change. A stored pass keeps the
+   * revision it was earned under, so a later change never invalidates it; it is shown
+   * as "con criterios anteriores" instead. The first definition of every lesson is 1.
+   */
+  readonly revision: number;
   readonly requirements: LessonRequirements;
   /** How criteria combine; lesson 1 declares "all" in its JSON, which widens to string. */
   readonly passCondition: string;

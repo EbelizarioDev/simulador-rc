@@ -114,6 +114,28 @@
  * more: no timer of its own, no clock it reads (the host's `now` orders the evaluations as it orders
  * the HUD), and nothing the pilot has to dismiss. A graded lesson attempt gets no such rows — its
  * debrief owns the explanation — so the HUD never talks over the lesson the pilot is flying.
+ *
+ * **The lesson progress outlives the page** (M9, T3). One `ProgressKeeper` owns the page's record
+ * and the store `createProgressStore()` picked: IndexedDB when the browser allows it, memory with a
+ * notice when it does not. Its load is started here and the arc is hydrated when it resolves — a
+ * pass stored by an earlier page opens the next lesson before anything is flown — and the lesson
+ * session reports every finished, graded attempt to it (pass or fail, with the revision it was
+ * graded under), which it folds into the record and writes. Nothing about it can stop the flight:
+ * the load, the saves and their failures happen behind the loop, and what the pilot needs to know
+ * arrives as one flagged `Progreso` row in the HUD. What is stored is the lessons and their best
+ * attempts, never the aircraft, the configuration, the camera or the wind the page is flying.
+ *
+ * **The lesson menu shows that record** (M9 T4). The list is handed `keeper.progress` and the
+ * summary element above it, and it is redrawn when the load resolves and once the record holds a
+ * finished attempt — through the same `renderLesson` the session's `changed` already uses, so the
+ * menu gains no timer and no second path. The flight never waits for the redraw or the write.
+ *
+ * **The record travels as a file** (M9 T5). `Exportar progreso` serializes the same record and
+ * downloads it through a `Blob` and an anchor; `Importar progreso` reads a chosen file with the
+ * strict parser and, after an in-page confirmation naming both sides, replaces the record through
+ * the keeper and the arc through `LessonArc.replace`. The date in the file name is the host page's
+ * (`dateStamp`), never a clock this file reads, and no import touches anything until the pilot
+ * presses `Reemplazar`. Importing is refused while an attempt is running.
  */
 
 import { FIXED_STEP_SECONDS } from '../core/simulation';
@@ -132,13 +154,16 @@ import { AppFlight, STRIP_HEADING_RAD } from './flight';
 import { lessonFlightHost } from './lesson-flight';
 import { LessonList } from './lesson-menu';
 import { LessonSession, lockedDuringAttempt } from './lesson-session';
-import { HudOverlay, diagnosisRows, flightStatusRow, hudRows } from './hud';
+import { HudOverlay, diagnosisRows, flightStatusRow, hudRows, progressRow } from './hud';
+import { ProgressKeeper } from './progress-keeper';
+import { ProgressPanel } from './progress-panel';
 import { Menus } from './menus';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
 import { FrameSampler, PERF_KEY, perfRows } from './perf';
 import { diagnose } from '../diagnosis/engine';
 import type { Finding } from '../diagnosis/types';
+import { createProgressStore, passedLessonIds } from '../persistence';
 
 /** How often the HUD is rewritten: 25 Hz, the terminal demo's display rate. */
 export const HUD_RATE_HZ = 25;
@@ -182,18 +207,22 @@ const WHEEL_LINE_PIXELS = 33;
 const GAMEPAD_PROFILES: readonly GamepadRegistration[] = [];
 
 /**
- * The host page's half of the viewer: the clock, the frame queue and the pads.
+ * The host page's half of the viewer: the clock, the frame queue, the pads and the date.
  *
  * `now()` is monotonic real time in milliseconds; `scheduleFrame` asks for the
  * next animation frame and calls back with nothing, so the loop asks `now()` again
  * and there is only ever one source of time. `gamepads` is the browser's own
  * `navigator.getGamepads`, handed in rather than reached for, and called with no
  * receiver; a host without pads omits it, which is a page with no device.
+ * `dateStamp()` is the date `AAAA-MM-DD` that names an exported progress file (M9,
+ * T5). It is a function of the same clock this file is forbidden to read, so the
+ * only place a date is taken is the host page; `src/` never asks what day it is.
  */
 export interface FrameHost {
   now(): number;
   scheduleFrame(callback: () => void): void;
   gamepads?: GamepadSource;
+  dateStamp(): string;
 }
 
 function showError(element: HTMLElement, message: string): void {
@@ -235,6 +264,13 @@ export function startViewer(host: FrameHost): void {
     aircraft: menuElement('#hud-aircraft'),
   });
   const perf = new FrameSampler();
+
+  // The page's progress (M9, T3): one keeper owning the live record and the store it is written
+  // through. The store is the one this browser gives us — IndexedDB when it allows it, memory with a
+  // notice when it does not (S7) — and it is picked here, where the page wires everything else. The
+  // keeper is created before anything can record, and its load is started once the menu knows its
+  // arc (below), so a stored pass can open a lesson before the page has flown anything.
+  const keeper = new ProgressKeeper({ storage: createProgressStore() });
 
   // The calibration guide, and the one seam it owns into the flight: `adopt` puts a
   // validated registration on the pilot that flies from now on, carrying the state
@@ -332,6 +368,7 @@ export function startViewer(host: FrameHost): void {
     flight.setWind(on);
   };
   const lessonTitle = menuElement('#lesson-title');
+  const lessonSummary = menuElement('#lesson-summary');
   const lessonLines = menuElement('#lesson-lines');
   const lessonStart = menuElement('#lesson-start');
   const lessonFinish = menuElement('#lesson-finish');
@@ -352,21 +389,61 @@ export function startViewer(host: FrameHost): void {
   };
   // The arc and its session-only pass state live in `lesson` (a `LessonArc` inside); the flight
   // wiring enters every lesson in the default configuration (S2) and gives practice back after it.
-  const lesson: LessonSession = new LessonSession(lessonFlightHost({
-    flight,
-    selector,
-    aircraftId: () => selected.id,
-    setWind,
-    // The lesson host places the aircraft and the keyboard together: the pilot owns the throttle on
-    // every step, so a cruise start is a lever position the pilot holds too.
-    setThrottle: (position) => pilot.setThrottle(position),
-    cameras: () => viewer.cameras,
-    changed: () => {
-      renderLesson();
-      menus.set('lesson', true); // Reveal an automatic crash/invalid-attempt debrief too.
+  const lesson: LessonSession = new LessonSession({
+    ...lessonFlightHost({
+      flight,
+      selector,
+      aircraftId: () => selected.id,
+      setWind,
+      // The lesson host places the aircraft and the keyboard together: the pilot owns the throttle on
+      // every step, so a cruise start is a lever position the pilot holds too.
+      setThrottle: (position) => pilot.setThrottle(position),
+      cameras: () => viewer.cameras,
+      changed: () => {
+        renderLesson();
+        menus.set('lesson', true); // Reveal an automatic crash/invalid-attempt debrief too.
+      },
+    }),
+    // A finished, graded attempt becomes progress (M9, T3). It is deliberately not awaited by the
+    // flight: the write happens behind it, and a failing save is the keeper's notice, not the
+    // pilot's. The menu is redrawn once the record holds the attempt (T4), through the same
+    // `renderLesson` the session's `changed` uses, so there is no timer and no second draw path.
+    record: (lessonId, summary) => {
+      void keeper.record(lessonId, summary).then(renderLesson);
     },
-  }));
-  const lessonList = new LessonList(menuElement('#lesson-list'), lesson);
+  });
+  const lessonList = new LessonList(menuElement('#lesson-list'), lesson, {
+    progress: () => keeper.progress,
+    summary: lessonSummary,
+  });
+  // The export and the import (M9, T5): the two buttons, the page's file input and the in-page
+  // confirmation that stands in for `window.confirm`. The date in the exported file's name comes
+  // from the host page; the panel replaces the record through the keeper and the passes through
+  // the arc, then asks for the redraw the menu already has. Nothing here decides what a file
+  // means: `progress-transfer.ts` is the strict reading and `progress-panel.ts` is the DOM.
+  const progressPanel = new ProgressPanel(
+    {
+      exportButton: menuElement('#progress-export'),
+      importButton: menuElement('#progress-import'),
+      fileInput: menuElement('#progress-file') as HTMLInputElement,
+      status: menuElement('#progress-status'),
+      confirm: {
+        root: menuElement('#progress-confirm'),
+        current: menuElement('#progress-confirm-current'),
+        file: menuElement('#progress-confirm-file'),
+        warning: menuElement('#progress-confirm-warning'),
+        replace: menuElement('#progress-replace'),
+        cancel: menuElement('#progress-cancel'),
+        exportFirst: menuElement('#progress-export-first'),
+      },
+    },
+    {
+      keeper,
+      session: lesson,
+      changed: renderLesson,
+      dateStamp: () => host.dateStamp(),
+    },
+  );
   for (const [button, action] of [
     [lessonStart, () => lesson.start()],
     [lessonFinish, () => lesson.finish()],
@@ -378,11 +455,27 @@ export function startViewer(host: FrameHost): void {
   }
   renderLesson();
 
+  // The stored progress arrives after the page is already flying: IndexedDB is asynchronous, and the
+  // page must not wait on it. When it resolves, the arc is hydrated with the passes the record holds
+  // and the menu is redrawn, so a pass stored by an earlier page opens the next lesson without a
+  // flight; until then the menu shows the arc as it is. A load that failed changes nothing here —
+  // the keeper is session-only and the notice it produces is drawn by the HUD.
+  void keeper.load().then(() => {
+    lesson.arc.restore(passedLessonIds(keeper.progress));
+    renderLesson();
+  });
+
   window.addEventListener('keydown', (event) => {
     // Before the repeat check, because a held key is still a gesture and this is
     // idempotent: the graph is built once and only a suspended context resumes.
     audio.unlock();
     if (event.repeat) {
+      return;
+    }
+    // `Esc` closes the import confirmation and changes nothing (M9, T5). With no confirmation open
+    // it falls through to the flight exactly as before.
+    if (progressPanel.handleKey(event.code)) {
+      event.preventDefault();
       return;
     }
     if (lesson.active && lockedDuringAttempt(event.code)) {
@@ -598,6 +691,10 @@ export function startViewer(host: FrameHost): void {
       const status = flightStatusRow(flight.crashed, now < restartNoticeUntil, flight.propellerLost);
       hud.update([
         ...(status === undefined ? [] : [status]),
+        // What the progress keeper has to say (M9, T3): a browser that keeps nothing, a write that
+        // failed, or a stored record this page will not write over. One flagged row when there is
+        // something to say, and no row at all otherwise.
+        ...progressRow(keeper.notice),
         // What the rules make of the last five seconds, above the instruments because it explains
         // them: flagged rows, at most three, in the order the causes happened.
         ...diagnosisRows(diagnosis),

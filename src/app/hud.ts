@@ -27,6 +27,12 @@
  * element, no overlay, no clock — and its text is the pilot's, so an announcement
  * that has not been cleared yet is still on screen when the device comes back.
  *
+ * **One row is the progress notice (M9, T3).** A browser that keeps no progress, a
+ * write that failed and a stored record this page will not write over are all said
+ * in one flagged row labelled `Progreso`, carrying the keeper's own sentence. Like
+ * the disconnect it is a value the page reads at the HUD's cadence: nothing here
+ * formats a reason, and the flight is never interrupted by one.
+ *
  * **Two rows say which aircraft this is.** `Aircraft` names the model the owner
  * selected, so he can never be unsure which one he is looking at. `Mesh` names the
  * model whose *shapes* are being drawn — each airframe's own since T4, so the two rows
@@ -115,6 +121,25 @@ export const DIAGNOSIS_ROW_LABEL = 'Diagnóstico';
  */
 export function diagnosisRows(findings: readonly Finding[]): readonly HudRow[] {
   return findings.slice(0, MAX_DIAGNOSIS_LINES).map(({ text }) => ({ label: DIAGNOSIS_ROW_LABEL, value: text, flag: true }));
+}
+
+/**
+ * The label the storage notice wears (M9, T3, S7). The pilot's own word for what it is about, so
+ * a browser that keeps no progress says so where he already reads the instruments.
+ */
+export const PROGRESS_ROW_LABEL = 'Progreso';
+
+/**
+ * The keeper's notice as HUD rows (M9, T3, S7): one flagged row when there is something to say
+ * about the progress — the browser keeps nothing, the last attempt could not be saved, or a stored
+ * record could not be read — and no row at all when there is not.
+ *
+ * It is the same `flag` the stalled wing, the lost device and the diagnosis wear, so it is drawn in
+ * the panel's always group and a closed menu cannot hide it; it is the keeper's own sentence, so
+ * the wording lives where the reason does and this function only says where it goes.
+ */
+export function progressRow(notice: string | null): readonly HudRow[] {
+  return notice === null ? [] : [{ label: PROGRESS_ROW_LABEL, value: notice, flag: true }];
 }
 
 /**

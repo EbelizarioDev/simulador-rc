@@ -24,7 +24,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 1354 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf, render and demo
+pnpm test          # 1525 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf, render and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -173,7 +173,7 @@ Open **Lección** (top left). The menu lists the five lessons in order and **Pr�
 4. Aproximación y aterrizaje · 5. Circuito completo: despegue, circuito y aterrizaje.
 
 Only lesson 1 is open at the start; each next lesson shows 🔒 *(bloqueada)* until you pass the one before
-it, and the pass lasts for this page session only (nothing is stored). **Práctica libre** is open from the
+it, and the pass is remembered by this browser. **Práctica libre** is open from the
 start and is the ordinary free flight: the **Aircraft menu** keeps the selector with all eight Ranger
 configurations (and the Cub), and nothing is graded there.
 
@@ -199,6 +199,26 @@ seconds — the wing stalling, a touchdown with too much sink, an approach that 
 to damage — earliest cause first and never more than three lines. A flight no rule explains has no such
 section at all, and a cancelled attempt is not explained, because it was not graded. The explanation is read
 from the same recording the grade is, so it can never change the grade.
+
+**Your progress is kept in this browser (M9).** The line above the lesson list summarises it
+(`N de 5 lecciones aprobadas`), and every lesson you have flown shows `Intentos` and its best result under
+its title — `Mejor intento: aprobado`, or e.g. `Mejor intento: 1 de 2 criterios cumplidos` (the raw measures
+stay in the debrief). Progress is stored in this browser's IndexedDB, so it survives a reload, and a lesson
+passed under criteria that later changed still counts as passed and says `con criterios anteriores` beside
+its status. It is per browser: another browser, another profile or private mode starts at zero.
+
+**Export it, and carry it to another browser (M9).** **Exportar progreso**, beside the summary, downloads
+the whole record as `simulador-rc-progreso-AAAA-MM-DD.json` (today's date, taken by the page — the flight
+core never reads a clock). **Importar progreso** opens a picker for a JSON file and reads it strictly: a
+malformed, unsupported or oversized file is refused with its reason and nothing at all is touched. For a
+file it accepts, an in-page confirmation names both sides — `Tu progreso actual: 3 de 5 lecciones aprobadas,
+12 intentos.` / `El archivo: 1 de 5 lecciones aprobadas, 4 intentos.` — and **Reemplazar** replaces this
+browser's progress with the file's: a lesson the file does not hold as passed stops being passed, and a
+lesson it holds opens the next one. **Cancelar** or `Esc` changes nothing, and **Exportar el actual primero**
+downloads what you have before you decide. Importing waits while a lesson attempt is running, and when this
+browser's stored progress could not be read at all the confirmation says so and an import is the way to
+replace it. The export works even when the browser keeps nothing (the HUD's `Progreso` row says so), so the
+file is what carries your progress between browsers.
 
 ### Try impact damage (M5)
 
