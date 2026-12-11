@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { Finding } from '../../src/diagnosis/types';
 import { APPROACH_AND_LANDING_LESSON } from '../../src/lessons/approach-and-landing';
 import { CONTROLLED_TAKEOFF_LESSON, gradeControlledTakeoff } from '../../src/lessons/controlled-takeoff';
 import { COORDINATED_TURN_LESSON } from '../../src/lessons/coordinated-turn';
@@ -26,7 +27,7 @@ describe('the criteria shown before flight', () => {
     expect(lines.slice(2)).toEqual([
       'Tramo: Salir de la posición de partida y volar al menos 30 s.',
       'Rumbo: Desviación máxima respecto al rumbo inicial ≤ 10°.',
-      'Altura: Desviación máxima respecto a la altura inicial ≤ 5 m.',
+      'Altura: Desviación máxima respecto a la altura inicial ≤ 8 m.',
       'Velocidad: Velocidad del aire entre 9,5 y 17 m/s en todo el tramo.',
     ]);
   });
@@ -56,16 +57,16 @@ describe('the debrief after the attempt', () => {
       'Aprobado.',
       'Tramo: cumplido · salida en posición: sí · duración 30,00 s.',
       'Rumbo: cumplido · desviación máx. 0,00°.',
-      'Altura: cumplido · desviación máx. 0,29 m.',
-      'Velocidad: cumplido · velocidad mín. 12,76 m/s · velocidad máx. 13,55 m/s.',
+      'Altura: cumplido · desviación máx. 0,12 m.',
+      'Velocidad: cumplido · velocidad mín. 13,50 m/s · velocidad máx. 13,56 m/s.',
     ]);
   });
 
   it('marks the phase that failed, with the number that failed it', () => {
     const lines = debriefLines(STRAIGHT_AND_LEVEL_LESSON, graded(STRAIGHT_AND_LEVEL_LESSON, straightFailing), 'finished');
     expect(lines[0]).toBe('No aprobado.');
-    expect(lines).toContain('Rumbo: no cumplido · desviación máx. 179,53°.');
-    expect(lines).toContain('Altura: no cumplido · desviación máx. 14,35 m.');
+    expect(lines).toContain('Rumbo: no cumplido · desviación máx. 179,88°.');
+    expect(lines).toContain('Altura: no cumplido · desviación máx. 13,51 m.');
   });
 
   it('reports the turn, its altitude and its coordination', () => {
@@ -118,5 +119,45 @@ describe('the debrief after the attempt', () => {
     const cancelled = debriefLines(STRAIGHT_AND_LEVEL_LESSON, graded(STRAIGHT_AND_LEVEL_LESSON, straightPassing), 'aborted');
     expect(cancelled[0]).toBe('Intento cancelado.');
     expect(cancelled).toHaveLength(5);
+  });
+});
+
+describe('the diagnosis in the debrief (M8, S5)', () => {
+  const findings: readonly Finding[] = [
+    {
+      ruleId: 'stall', time: 1.24,
+      text: 'Entraste en pérdida: ángulo de ataque 59,8° sobre un límite de 13,8°, a 6,2 m/s, con el elevador en 0,85.',
+    },
+    { ruleId: 'excess-sink', time: 8.4, text: 'Tocaste con 1,93 m/s de descenso; el límite es 1,2.' },
+  ];
+
+  it('shows every finding under one heading, after the measured phases', () => {
+    const report = graded(STRAIGHT_AND_LEVEL_LESSON, straightPassing);
+    expect(debriefLines(STRAIGHT_AND_LEVEL_LESSON, report, 'finished', findings)).toEqual([
+      ...debriefLines(STRAIGHT_AND_LEVEL_LESSON, report, 'finished'),
+      'Diagnóstico',
+      ...findings.map(({ text }) => text),
+    ]);
+  });
+
+  it('appends the section to lesson 1’s hand-written debrief as well', () => {
+    const report = gradeControlledTakeoff(controlledPassing.samples, controlledPassing.context);
+    expect(debriefLines(CONTROLLED_TAKEOFF_LESSON, report, 'finished', findings)).toEqual([
+      ...debriefLines(CONTROLLED_TAKEOFF_LESSON, report, 'finished'),
+      'Diagnóstico',
+      ...findings.map(({ text }) => text),
+    ]);
+  });
+
+  it('shows no diagnosis section at all when nothing fired', () => {
+    const report = graded(STRAIGHT_AND_LEVEL_LESSON, straightPassing);
+    const lines = debriefLines(STRAIGHT_AND_LEVEL_LESSON, report, 'finished', []);
+    expect(lines).toEqual(debriefLines(STRAIGHT_AND_LEVEL_LESSON, report, 'finished'));
+    expect(lines).not.toContain('Diagnóstico');
+  });
+
+  it('leaves an attempt that was never graded without a diagnosis', () => {
+    expect(debriefLines(STRAIGHT_AND_LEVEL_LESSON, null, 'refused', findings))
+      .toEqual(['Intento invalidado: cambiaron las condiciones.']);
   });
 });

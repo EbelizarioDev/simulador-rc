@@ -2,7 +2,7 @@
   "id": "straight-and-level",
   "title": "Vuelo recto y nivelado",
   "goal": "Mantener el rumbo, la altura y la velocidad durante un tramo recto. El informe medirá cada una por separado.",
-  "briefing": "Empiezas en el aire sobre la cabecera, rumbo norte, a 40 m de altura y a velocidad de crucero, con el Ranger de serie, sin viento y desde el puesto de piloto. Ajusta la potencia de crucero y corrige con suavidad. Umbrales provisionales.",
+  "briefing": "Empiezas en el aire sobre la cabecera, rumbo norte, a 40 m de altura y ya en crucero: velocidad de crucero y potencia de crucero puestas, con el Ranger de serie, sin viento y desde el puesto de piloto. El avión ya sale recortado a crucero; limítate a corregir rumbo y altura con suavidad. Umbrales provisionales.",
   "provisional": true,
   "requirements": {
     "aircraftId": "ranger-v2-1220",
@@ -11,7 +11,7 @@
     "cameraMode": "pilot-station"
   },
   "passCondition": "all",
-  "diagnosisRuleIds": [],
+  "diagnosisRuleIds": ["stall"],
   "sampling": { "maxGapSeconds": 0.11 },
   "start": {
     "northM": 0,
@@ -19,6 +19,7 @@
     "heightM": 40,
     "airspeedMs": 13.5,
     "headingDeg": 0,
+    "throttle": 0.5,
     "tolerance": { "positionM": 5, "heightM": 2, "airspeedMs": 1.5, "headingDeg": 5 }
   },
   "criteria": {
@@ -37,8 +38,8 @@
     "altitude": {
       "id": "altitude-hold",
       "label": "Altura",
-      "summary": "Desviación máxima respecto a la altura inicial ≤ 5 m.",
-      "maxDeviationM": 5
+      "summary": "Desviación máxima respecto a la altura inicial ≤ 8 m.",
+      "maxDeviationM": 8
     },
     "airspeed": {
       "id": "airspeed-band",

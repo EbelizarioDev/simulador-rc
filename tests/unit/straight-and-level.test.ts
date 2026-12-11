@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { quatFromAxisAngle } from '../../src/core/frames';
+import { defaultAircraft } from '../../src/data/aircraft/registry';
 import {
   STRAIGHT_AND_LEVEL, STRAIGHT_AND_LEVEL_LESSON, gradeStraightAndLevel,
 } from '../../src/lessons/straight-and-level';
@@ -23,6 +24,32 @@ describe('Vuelo recto y nivelado: criteria shown before flight', () => {
     expect(STRAIGHT_AND_LEVEL_LESSON).toMatchObject({ id: 'straight-and-level', title: 'Vuelo recto y nivelado', definition: STRAIGHT_AND_LEVEL });
     expect(STRAIGHT_AND_LEVEL.goal).not.toBe('');
     expect(STRAIGHT_AND_LEVEL.briefing).not.toBe('');
+  });
+
+  it('starts the aircraft at the airframe’s own cruise throttle, so the two cannot drift', () => {
+    const { thrust } = defaultAircraft().aircraft;
+    expect(STRAIGHT_AND_LEVEL.start.throttle).toBe(thrust.cruiseThrottleFraction);
+    expect(STRAIGHT_AND_LEVEL.start.throttle).toBeGreaterThan(0);
+  });
+
+  it('briefs the cruise start and asks the pilot only for gentle corrections', () => {
+    expect(STRAIGHT_AND_LEVEL.briefing).toContain('potencia de crucero');
+    expect(STRAIGHT_AND_LEVEL.briefing).toContain('suavidad');
+    expect(STRAIGHT_AND_LEVEL.briefing).toContain('Umbrales provisionales.');
+    expect(STRAIGHT_AND_LEVEL.briefing).not.toContain('Ajusta la potencia');
+  });
+
+  it('pins the altitude band at 8 m and leaves the other thresholds alone', () => {
+    expect(STRAIGHT_AND_LEVEL.criteria.altitude).toEqual({
+      id: 'altitude-hold', label: 'Altura',
+      summary: 'Desviación máxima respecto a la altura inicial ≤ 8 m.', maxDeviationM: 8,
+    });
+    expect(STRAIGHT_AND_LEVEL.criteria.heading.maxDeviationDeg).toBe(10);
+    expect(STRAIGHT_AND_LEVEL.criteria.airspeed).toMatchObject({ minMs: 9.5, maxMs: 17 });
+    expect(STRAIGHT_AND_LEVEL.criteria.leg.minDurationSeconds).toBe(30);
+    expect(STRAIGHT_AND_LEVEL.start).toMatchObject({
+      heightM: 40, airspeedMs: 13.5, headingDeg: 0, throttle: 0.5,
+    });
   });
 
   it('states every threshold of every criterion in the text the viewer can display', () => {
@@ -67,14 +94,14 @@ describe('Vuelo recto y nivelado: grading recorded telemetry', () => {
     const good = grade();
     expect(good.leg).toMatchObject({ durationSeconds: 30 });
     expect(good.heading!.maxDeviationDeg).toBeCloseTo(0, 3);
-    expect(good.altitude!.maxDeviationM).toBeCloseTo(0.293779, 5);
-    expect(good.airspeed!.minMs).toBeCloseTo(12.760435, 5);
-    expect(good.airspeed!.maxMs).toBeCloseTo(13.547749, 5);
+    expect(good.altitude!.maxDeviationM).toBeCloseTo(0.120878, 5);
+    expect(good.airspeed!.minMs).toBeCloseTo(13.5, 5);
+    expect(good.airspeed!.maxMs).toBeCloseTo(13.557324, 5);
     const bad = gradeStraightAndLevel(failing.samples, failing.context);
-    expect(bad.heading!.maxDeviationDeg).toBeCloseTo(179.5317, 3);
-    expect(bad.altitude!.maxDeviationM).toBeCloseTo(14.347934, 5);
-    expect(bad.airspeed!.minMs).toBeCloseTo(12.734855, 5);
-    expect(bad.airspeed!.maxMs).toBeCloseTo(13.972418, 5);
+    expect(bad.heading!.maxDeviationDeg).toBeCloseTo(179.878625, 3);
+    expect(bad.altitude!.maxDeviationM).toBeCloseTo(13.508936, 5);
+    expect(bad.airspeed!.minMs).toBeCloseTo(13.389516, 5);
+    expect(bad.airspeed!.maxMs).toBeCloseTo(13.97182, 5);
   });
 
   it('fails the heading alone when the nose is turned away from the starting heading', () => {
@@ -86,12 +113,33 @@ describe('Vuelo recto y nivelado: grading recorded telemetry', () => {
     expect(grade(yawed).heading!.maxDeviationDeg).toBeCloseTo(12, 3);
   });
 
-  it('fails the altitude alone when the height moves more than the band', () => {
-    const climbed = from(10, ({ position }) => ({ position: { ...position, z: position.z - 6 } }));
+  it('fails the altitude alone when the height moves beyond the band', () => {
+    const climbed = from(10, ({ position }) => ({ position: { ...position, z: position.z - 10 } }));
     expect(grade(climbed)).toMatchObject({
       passed: false, heading: { passed: true }, altitude: { passed: false }, airspeed: { passed: true },
     });
-    expect(grade(climbed).altitude!.maxDeviationM).toBeGreaterThan(5);
+    expect(grade(climbed).altitude!.maxDeviationM).toBeGreaterThan(STRAIGHT_AND_LEVEL.criteria.altitude.maxDeviationM);
+  });
+
+  it('holds the altitude band at its own edge: 8 m away still passes and 8,2 m does not', () => {
+    // A level timeline of its own, so the edge is the threshold and not the recorded flight's drift.
+    const timeline = (deviationM: number): Sample[] => Array.from(
+      { length: 30 * 10 + 1 },
+      (_, index) => {
+        const time = index / 10;
+        return {
+          time,
+          position: { x: 13.5 * time, y: 0, z: -40 - (time >= 10 ? deviationM : 0) },
+          velocity: { x: 13.5, y: 0, z: 0 },
+          attitude: { w: 1, x: 0, y: 0, z: 0 },
+          airspeed: 13.5,
+          sideslip: 0,
+        };
+      },
+    );
+    expect(grade(timeline(8))).toMatchObject({ passed: true, altitude: { passed: true } });
+    expect(grade(timeline(8))!.altitude!.maxDeviationM).toBeCloseTo(8, 9);
+    expect(grade(timeline(8.2))).toMatchObject({ passed: false, altitude: { passed: false } });
   });
 
   it('fails the airspeed alone for one sample outside the band, slow or fast', () => {

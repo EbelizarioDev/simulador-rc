@@ -569,6 +569,23 @@ export class Pilot {
     };
   }
 
+  /**
+   * Put the lever at a position, as if the pilot had moved it there.
+   *
+   * This is the seam a lesson uses when it places the aircraft already at its cruise power
+   * (`src/app/lesson-flight.ts`, through `AppFlight.startAt`): the pilot owns the throttle on every
+   * step, so a lesson that set only the flight's controls would have the lever closed again on the
+   * first frame. It moves the **keyboard's own latch**, which is the whole lever when no device is
+   * attached; a device that is flying keeps the throttle it is holding, because that is the arbitration
+   * above and placing an aircraft is not a reason to take a lever out of the pilot's hand.
+   *
+   * `centre()` closes it again, which is what the lesson host's restore path already does.
+   */
+  setThrottle(position: number): void {
+    this.keyboardThrottle = lever(position);
+    this.settleThrottle();
+  }
+
   /** Sticks centred, throttle closed, flaps up, brake released, every key and pad let go. */
   centre(): void {
     this.throttle = 0;

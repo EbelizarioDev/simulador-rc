@@ -24,7 +24,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 1289 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf, render and demo
+pnpm test          # 1354 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf, render and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -43,8 +43,8 @@ Two ways to fly the same aircraft, and the same 250 Hz core step behind both.
 
 The page opens clean: airspeed and altitude, plus a toolbar. **Instruments** opens the rest of the
 readings, **Aircraft** the model and configuration selector, **Controls** the key legend, and **Input**
-the calibration panel (the same one `I` opens). Warnings (a stall, a lost device) and the frame test
-stay on screen whatever is closed.
+the calibration panel (the same one `I` opens). Warnings (a stall, a lost device, a diagnosis) and the
+frame test stay on screen whatever is closed.
 
 ```
 npm run dev        # then open http://localhost:5173
@@ -182,13 +182,23 @@ flown with the **default Ranger** (foam / electric / tricycle), in still air, fr
 starting an attempt switches the selector to that configuration for you, and a pass is never recorded in any
 other one (the attempt is declared invalid if the conditions change). Lessons 1 and 5 start on the runway;
 lessons 2–4 start in the air at the placement their criteria describe (heading north, over the threshold,
-or on final 80 m out), and you open the throttle yourself (`W`/`T`). The brakes (`B`) work in every lesson.
+or on final 80 m out). Lesson 2 opens **already at cruise power**: the throttle is at the Ranger's own
+cruise setting (0,5) and the aircraft starts trimmed there, so you only correct heading and height.
+Lessons 3 and 4 open with the throttle closed and you open it yourself (`W`/`T`). The brakes (`B`) work
+in every lesson.
 
 Press **Finalizar** when you have flown the exercise and the debrief compares each phase with its target using
 the measured numbers (e.g. runway run vs. climb for lesson 1; approach, touchdown and rollout for 4 and 5).
 Landing lessons (4 and 5) end by themselves once the aircraft has stopped after touching down, because the
 rollout is part of the grade. **Cancelar y salir** abandons an attempt without a pass. After either action,
 free flight resumes on the runway with your previous settings.
+
+**The debrief explains the attempt (M8).** When an attempt has been graded, the debrief ends with a
+`Diagnóstico` section: every diagnosis rule the lesson asks for that fired on the flight's own last five
+seconds — the wing stalling, a touchdown with too much sink, an approach that arrived too slow, thrust lost
+to damage — earliest cause first and never more than three lines. A flight no rule explains has no such
+section at all, and a cancelled attempt is not explained, because it was not graded. The explanation is read
+from the same recording the grade is, so it can never change the grade.
 
 ### Try impact damage (M5)
 
@@ -336,6 +346,12 @@ control positions, the flap setting and its deflection in degrees when the airfr
 per-wheel gear state (`ON THE STRIP`, `ROTATING`, `AIRBORNE`, or
 `BELOW THE STRIP` after a tumble), the brake, the wind, the camera in use, the aircraft being
 flown and the model whose shapes are actually drawn.
+
+**In free flight the HUD also explains** (M8, S5): about four times a second, the five diagnosis rules read
+the flight's last five seconds and whatever fired becomes a flagged warning row — at most three, earliest
+cause first — so a message stays on screen while its cause is inside that five-second buffer and disappears
+with it, without a timer the pilot has to dismiss. During a graded lesson attempt those rows stay off the
+panel: the debrief owns the explanation there, and it is the one the lesson's own rules give.
 
 ### Measure the frame rate (S7)
 

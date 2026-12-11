@@ -183,11 +183,25 @@ describe('the telemetry frame', () => {
         'thrust',
         'time',
         'velocity',
+        'wind',
       ].sort(),
     );
     expect(Object.keys(frame.channels).sort()).toEqual(
       ['aileron', 'elevator', 'rudder', 'throttle'].sort(),
     );
+  });
+
+  it('records the wind of the air mass at the state\'s own instant (M8, S4)', () => {
+    const aircraft = load();
+    const state = trimmed(aircraft);
+
+    const still = createTelemetryRecorder({ aircraft });
+    still.observe(state, trimStick(aircraft));
+    expect(at(still.frames(), 0).wind).toEqual(vec3(0, 0, 0));
+
+    const windy = createTelemetryRecorder({ aircraft, atmosphere: constantWind(vec3(1.5, -2.5, 0)) });
+    windy.observe(state, trimStick(aircraft));
+    expect(at(windy.frames(), 0).wind).toEqual(vec3(1.5, -2.5, 0));
   });
 
   it('is measured from the state and the air, never invented', () => {

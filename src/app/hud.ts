@@ -49,6 +49,8 @@ import {
   type Aircraft,
 } from '../core/aircraft';
 import { aircraftLabel } from '../data/aircraft/registry';
+import { MAX_DIAGNOSIS_LINES } from '../diagnosis/engine';
+import type { Finding } from '../diagnosis/types';
 import { AIRCRAFT } from './flight';
 import { configurationEntryOf } from './configuration';
 import type { Readings } from './readings';
@@ -94,6 +96,26 @@ export function flapSettingName(aircraft: Aircraft, lever: number): string {
  * rather than an error: the flight is still flying, on the keyboard.
  */
 export const INPUT_ROW_LABEL = 'INPUT';
+
+/**
+ * The label the diagnosis rows wear (M8, S5). It is the debrief's own word, so the explanation the
+ * pilot reads in free flight is recognisably the one the debrief gives him after a lesson.
+ */
+export const DIAGNOSIS_ROW_LABEL = 'Diagnóstico';
+
+/**
+ * The diagnosis as HUD rows: one flagged row per finding, in the engine's order (earliest cause
+ * first) and never more than `MAX_DIAGNOSIS_LINES`. Flagged on purpose — that is the panel's warning
+ * styling and the group that stays on screen with a closed menu, because an explanation of what just
+ * happened is worth more than the instrument it would have covered.
+ *
+ * These rows carry no lifetime of their own: the engine reads the flight's five-second buffer, so a
+ * row disappears when its cause leaves that buffer, five seconds after the pilot could first see it.
+ * There is no timer and no clock here, only the recording.
+ */
+export function diagnosisRows(findings: readonly Finding[]): readonly HudRow[] {
+  return findings.slice(0, MAX_DIAGNOSIS_LINES).map(({ text }) => ({ label: DIAGNOSIS_ROW_LABEL, value: text, flag: true }));
+}
 
 /**
  * The disconnect announcement as one flagged row: the text is `Pilot`'s
@@ -318,9 +340,9 @@ function cameraState(camera: CameraMode): string {
  * Where a row is drawn. The page starts with the few rows a pilot reads every
  * second (`always`) and a toolbar; the rest sit behind a button each.
  *
- * - `always`: airspeed, altitude, every flagged row (a stall, a lost device — they
- *   must never be hidden by a closed menu) and the frame-time measurement, which
- *   the owner just asked for with `P`.
+ * - `always`: airspeed, altitude, every flagged row (a stall, a lost device, a
+ *   diagnosis — they must never be hidden by a closed menu) and the frame-time
+ *   measurement, which the owner just asked for with `P`.
  * - `aircraft`: which aircraft, which shapes, which configuration and its derived
  *   values — the rows the Aircraft menu explains.
  * - `instruments`: everything else.

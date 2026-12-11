@@ -10,15 +10,15 @@
  * re-run regenerates the fixtures byte for byte. Nothing here is imported by the graders:
  * the graders see only the recorded files.
  *
- * Lessons 2–4 start in the air at the placement their definition declares. `AppFlight` has
- * no way to restart its recorder at a custom state, so those flights observe the same
- * `createTelemetryRecorder` the viewer uses, with the same arguments `AppFlight.stepOnce`
- * passes (state, controls, damage, impacts, terminal). Lesson 5 starts on the strip.
+ * Lessons 2–4 start in the air at the placement their definition declares. Lesson 2's placement also
+ * declares its cruise throttle, so its recordings begin through `AppFlight.startAt` — the viewer's own
+ * start, thrust and all — and the other lessons begin there too, which is the same state they always
+ * started from because their placement declares no throttle. Lesson 5 starts on the strip.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
-import { FIXED_STEP_SECONDS, initialState } from '../src/core/simulation';
-import { DOWN, FORWARD, RIGHT, quatFromAxisAngle, rotateBodyToWorld, type Quat } from '../src/core/frames';
+import { FIXED_STEP_SECONDS } from '../src/core/simulation';
+import { DOWN, FORWARD, RIGHT, rotateBodyToWorld, type Quat } from '../src/core/frames';
 import { RANGER_ID } from '../src/data/aircraft/registry';
 import { DEFAULT_CONFIGURATION_ID } from '../src/data/config/index';
 import { createTelemetryRecorder, type TelemetryFrame } from '../src/sim/telemetry';
@@ -50,16 +50,11 @@ function attitude(q: Quat) {
 interface Command { aileron: number; elevator: number; rudder: number; throttle: number; brakes?: number }
 type Pilot = (flight: Flight, time: number) => Command | 'stop';
 
-interface Start { northM: number; eastM: number; heightM: number; airspeedMs: number; headingDeg: number }
+interface Start { northM: number; eastM: number; heightM: number; airspeedMs: number; headingDeg: number; throttle?: number }
 
-/** Place the airframe in the air, level, on its declared heading, at its declared speed. */
+/** Place the airframe through the viewer's own start: level, on its declared heading, at its speed and throttle. */
 function place(flight: Flight, start: Start): void {
-  const heading = start.headingDeg / DEG;
-  flight.state = initialState({
-    position: { x: start.northM, y: start.eastM, z: -start.heightM },
-    velocity: { x: start.airspeedMs * Math.cos(heading), y: start.airspeedMs * Math.sin(heading), z: 0 },
-    attitude: quatFromAxisAngle({ x: 0, y: 0, z: 1 }, heading),
-  });
+  flight.startAt(start);
 }
 
 function fly(flight: Flight, pilot: Pilot, maxSeconds: number): TelemetryFrame[] {
@@ -109,16 +104,16 @@ const speedThrottle = (flight: Flight, speedCommand: number, rateCommand = 0) =>
 
 const cruiseHeight = straightAndLevel.start.heightM;
 const straightPilots = {
-  /** Cruise power found at once, small corrections for heading and height. */
-  passing: (flight: Flight, time: number): Command => ({
+  /** The lesson already placed the aircraft at cruise power: small corrections for heading and height. */
+  passing: (flight: Flight, _time: number): Command => ({
     aileron: bankHold(flight, headingBank(flight, 0, 0.3)),
     elevator: pitchHold(flight, altitudePitch(flight, cruiseHeight)),
     rudder: 0,
-    throttle: time < 0.6 ? 0 : 0.5,
+    throttle: straightAndLevel.start.throttle ?? 0,
   }),
   /** Cruise power but a little aileron left in and the nose not watched: the wings roll off and the height goes. */
-  failing: (flight: Flight, time: number): Command => ({
-    aileron: 0.03, elevator: 0, rudder: 0, throttle: time < 0.6 ? 0 : 0.42,
+  failing: (flight: Flight, _time: number): Command => ({
+    aileron: 0.03, elevator: 0, rudder: 0, throttle: 0.42,
   }),
 };
 
@@ -242,8 +237,8 @@ const circuitPilots = {
 
 interface Recording { id: string; name: 'passing' | 'failing'; pilot: Pilot; maxSeconds: number; start: Start | null; note: string }
 const recordings: Recording[] = [
-  { id: 'straight-and-level', name: 'passing', pilot: straightPilots.passing, maxSeconds: 30, start: straightAndLevel.start, note: 'cruise throttle 0.5 from t=0.6 s, heading and height held with small corrections' },
-  { id: 'straight-and-level', name: 'failing', pilot: straightPilots.failing, maxSeconds: 30, start: straightAndLevel.start, note: 'throttle 0.42, aileron 0.03 held, elevator centred' },
+  { id: 'straight-and-level', name: 'passing', pilot: straightPilots.passing, maxSeconds: 30, start: straightAndLevel.start, note: 'cruise throttle 0.5 from t=0, heading and height held with small corrections' },
+  { id: 'straight-and-level', name: 'failing', pilot: straightPilots.failing, maxSeconds: 30, start: straightAndLevel.start, note: 'throttle 0.42 from t=0, aileron 0.03 held, elevator centred' },
   { id: 'coordinated-turn', name: 'passing', pilot: turnPilots.passing, maxSeconds: 30, start: coordinatedTurn.start, note: '30 degree left bank, height held, rolled out after 90 degrees' },
   { id: 'coordinated-turn', name: 'failing', pilot: turnPilots.failing, maxSeconds: 30, start: coordinatedTurn.start, note: '35 degree left bank, elevator centred, rolled out after 90 degrees' },
   { id: 'approach-and-landing', name: 'passing', pilot: landingPilots.passing, maxSeconds: 60, start: landingStart, note: 'glide to x=20 m, round out below 1 m, brakes 0.6 on the roll' },
