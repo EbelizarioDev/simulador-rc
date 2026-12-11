@@ -29,14 +29,14 @@
  */
 
 import { STILL_AIR, gustyAir, type Atmosphere } from '../core/atmosphere';
-import type { Aircraft } from '../core/aircraft';
+import { thrustAvailableNewtons, type Aircraft } from '../core/aircraft';
 import { createDamageState, degradedAircraft, hasCriticalDamage, hasLostPropeller, stepWithDamage, type ImpactEvent } from '../core/damage';
 import { NEUTRAL_CONTROLS, type ControlInputs } from '../core/forces';
 import { DOWN, RIGHT, quatFromAxisAngle, vec3, type Vec3 } from '../core/frames';
 import { restHeight, restingPitchRad } from '../core/ground';
 import { initialState, type FlightState } from '../core/simulation';
 import { defaultAircraft } from '../data/aircraft/registry';
-import type { StartPlacement } from '../lessons/measures';
+import type { LessonStartPlacement } from '../lessons/lesson';
 import { createTelemetryRecorder, type TelemetryRecorder } from '../sim/telemetry';
 import { configurationEntryOf } from './configuration';
 import { readingsFrom, type Readings } from './readings';
@@ -164,20 +164,37 @@ export class AppFlight {
    * Start in the air at the placement a lesson declares: level, on its heading, at its speed over the
    * ground (still air), sticks centred, no damage — and a **fresh telemetry recording** that begins
    * there, so the attempt's first recorded frame is the placement at t = 0, never the strip.
+   *
+   * A placement that declares a `throttle` starts the aircraft **already trimmed at cruise**: the lever
+   * is handed to the core on the first frame and the state's thrust is the steady value that lever
+   * commands at the start speed (`thrustAvailableNewtons`), not 0 spooling up with the motor's lag. So
+   * the aircraft does not sag for the first fraction of a second of an attempt whose lesson begins at
+   * cruise power, and the pilot corrects rather than finds the lever. A placement with no throttle
+   * keeps the old start exactly: lever at 0 and no thrust, which is how lessons 3 and 4 begin.
    */
-  startAt(start: StartPlacement): void {
+  startAt(start: LessonStartPlacement): void {
     const heading = start.headingDeg * Math.PI / 180;
-    this.begin(initialState({
-      position: vec3(start.northM, start.eastM, -start.heightM),
-      velocity: vec3(start.airspeedMs * Math.cos(heading), start.airspeedMs * Math.sin(heading), 0),
-      attitude: quatFromAxisAngle(DOWN, heading),
-    }));
+    const throttle = start.throttle ?? 0;
+    const controls: ControlInputs = { ...NEUTRAL_CONTROLS, throttle };
+    this.begin(
+      initialState({
+        position: vec3(start.northM, start.eastM, -start.heightM),
+        velocity: vec3(start.airspeedMs * Math.cos(heading), start.airspeedMs * Math.sin(heading), 0),
+        attitude: quatFromAxisAngle(DOWN, heading),
+        thrust: thrustAvailableNewtons(this.aircraft, throttle, start.airspeedMs),
+      }),
+      controls,
+    );
   }
 
-  /** The state a flight begins from: sticks centred, brakes off, no damage, a new recording. */
-  private begin(state: FlightState): void {
+  /**
+   * The state a flight begins from: the controls it begins with (centred by default), brakes off, no
+   * damage, a new recording. The recording starts after the controls are applied, so its first frame
+   * carries the lever the flight actually begins at.
+   */
+  private begin(state: FlightState, controls: ControlInputs = NEUTRAL_CONTROLS): void {
     this.state = state;
-    this.controls = NEUTRAL_CONTROLS;
+    this.controls = controls;
     this.brakes = 0;
     this.zoneDamage = createDamageState();
     this.stepImpacts = [];

@@ -166,6 +166,41 @@ describe('the keyboard sticks are digital: full deflection on press, centre on r
   });
 });
 
+describe('the lever a lesson places before the first step', () => {
+  it('holds the throttle the lesson started at, and the first fixed step does not close it', () => {
+    const pilot = new Pilot();
+    pilot.setThrottle(0.5);
+    expect(pilot.throttle).toBe(0.5);
+    expect(pilot.controls().throttle).toBe(0.5);
+    pilot.tick(FIXED_STEP_SECONDS);
+    expect(pilot.controls().throttle).toBe(0.5);
+  });
+
+  it('hands the lever to the keys from there: W and S notch it around that position, T takes it to full', () => {
+    const pilot = new Pilot();
+    pilot.setThrottle(0.5);
+    pilot.press('KeyW');
+    expect(pilot.throttle).toBeCloseTo(0.5 + THROTTLE_NOTCH, 12);
+    pilot.release('KeyW');
+    pilot.press('KeyS');
+    pilot.release('KeyS');
+    expect(pilot.throttle).toBeCloseTo(0.5, 12);
+    pilot.press('KeyT');
+    expect(pilot.throttle).toBe(1);
+  });
+
+  it('holds the lever inside its travel and is cleared by the pilot’s own centre', () => {
+    const pilot = new Pilot();
+    pilot.setThrottle(3);
+    expect(pilot.throttle).toBe(1);
+    pilot.setThrottle(-1);
+    expect(pilot.throttle).toBe(0);
+    pilot.setThrottle(0.5);
+    pilot.centre();
+    expect(pilot.controls().throttle).toBe(0);
+  });
+});
+
 describe('the fixed step ramps the lever and the brake, and nothing on the sticks', () => {
   it('leaves a held stick at full deflection after one tick of the fixed step', () => {
     const pilot = new Pilot();

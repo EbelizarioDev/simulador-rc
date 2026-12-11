@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CONFIGURATIONS, DEFAULT_CONFIGURATION_ID } from '../../src/data/config';
 import { PA18_ID, RANGER_ID, defaultAircraft } from '../../src/data/aircraft/registry';
 import { CONTROLLED_TAKEOFF, CONTROLLED_TAKEOFF_LESSON, gradeControlledTakeoff } from '../../src/lessons/controlled-takeoff';
-import { STRAIGHT_AND_LEVEL_LESSON } from '../../src/lessons/straight-and-level';
+import { STRAIGHT_AND_LEVEL, STRAIGHT_AND_LEVEL_LESSON } from '../../src/lessons/straight-and-level';
 import { COORDINATED_TURN_LESSON } from '../../src/lessons/coordinated-turn';
 import { APPROACH_AND_LANDING_LESSON } from '../../src/lessons/approach-and-landing';
 import { FULL_CIRCUIT_LESSON } from '../../src/lessons/full-circuit';
@@ -266,6 +266,17 @@ describe('The real arc, lessons 1 to 5 (S2, S3, S4)', () => {
       }
       expect(LESSON_REGISTRY.find((entry) => entry.id === id)).toBeDefined();
     }
+  });
+
+  it('records lesson 2 from the same start the viewer places it at, throttle included, and no other lesson declares one', () => {
+    for (const fixture of [straightPassing, straightFailing]) {
+      expect(fixture.provenance.placement).toEqual(STRAIGHT_AND_LEVEL.start);
+    }
+    // Lessons 3 and 4 declare a placement and no throttle; lesson 5 starts on the strip.
+    for (const fixture of [turnPassing, turnFailing, landingPassing, landingFailing]) {
+      expect(Object.keys(fixture.provenance.placement)).not.toContain('throttle');
+    }
+    expect(circuitPassing.provenance.placement).toBeNull();
   });
 
   it('does not accept the passing flight of another lesson as a pass', () => {

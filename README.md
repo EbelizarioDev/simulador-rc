@@ -24,7 +24,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 1340 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf, render and demo
+pnpm test          # 1354 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf, render and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -182,7 +182,10 @@ flown with the **default Ranger** (foam / electric / tricycle), in still air, fr
 starting an attempt switches the selector to that configuration for you, and a pass is never recorded in any
 other one (the attempt is declared invalid if the conditions change). Lessons 1 and 5 start on the runway;
 lessons 2–4 start in the air at the placement their criteria describe (heading north, over the threshold,
-or on final 80 m out), and you open the throttle yourself (`W`/`T`). The brakes (`B`) work in every lesson.
+or on final 80 m out). Lesson 2 opens **already at cruise power**: the throttle is at the Ranger's own
+cruise setting (0,5) and the aircraft starts trimmed there, so you only correct heading and height.
+Lessons 3 and 4 open with the throttle closed and you open it yourself (`W`/`T`). The brakes (`B`) work
+in every lesson.
 
 Press **Finalizar** when you have flown the exercise and the debrief compares each phase with its target using
 the measured numbers (e.g. runway run vs. climb for lesson 1; approach, touchdown and rollout for 4 and 5).

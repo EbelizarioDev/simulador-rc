@@ -357,6 +357,9 @@ export function startViewer(host: FrameHost): void {
     selector,
     aircraftId: () => selected.id,
     setWind,
+    // The lesson host places the aircraft and the keyboard together: the pilot owns the throttle on
+    // every step, so a cruise start is a lever position the pilot holds too.
+    setThrottle: (position) => pilot.setThrottle(position),
     cameras: () => viewer.cameras,
     changed: () => {
       renderLesson();

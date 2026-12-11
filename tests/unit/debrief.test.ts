@@ -27,7 +27,7 @@ describe('the criteria shown before flight', () => {
     expect(lines.slice(2)).toEqual([
       'Tramo: Salir de la posición de partida y volar al menos 30 s.',
       'Rumbo: Desviación máxima respecto al rumbo inicial ≤ 10°.',
-      'Altura: Desviación máxima respecto a la altura inicial ≤ 5 m.',
+      'Altura: Desviación máxima respecto a la altura inicial ≤ 8 m.',
       'Velocidad: Velocidad del aire entre 9,5 y 17 m/s en todo el tramo.',
     ]);
   });
@@ -57,16 +57,16 @@ describe('the debrief after the attempt', () => {
       'Aprobado.',
       'Tramo: cumplido · salida en posición: sí · duración 30,00 s.',
       'Rumbo: cumplido · desviación máx. 0,00°.',
-      'Altura: cumplido · desviación máx. 0,29 m.',
-      'Velocidad: cumplido · velocidad mín. 12,76 m/s · velocidad máx. 13,55 m/s.',
+      'Altura: cumplido · desviación máx. 0,12 m.',
+      'Velocidad: cumplido · velocidad mín. 13,50 m/s · velocidad máx. 13,56 m/s.',
     ]);
   });
 
   it('marks the phase that failed, with the number that failed it', () => {
     const lines = debriefLines(STRAIGHT_AND_LEVEL_LESSON, graded(STRAIGHT_AND_LEVEL_LESSON, straightFailing), 'finished');
     expect(lines[0]).toBe('No aprobado.');
-    expect(lines).toContain('Rumbo: no cumplido · desviación máx. 179,53°.');
-    expect(lines).toContain('Altura: no cumplido · desviación máx. 14,35 m.');
+    expect(lines).toContain('Rumbo: no cumplido · desviación máx. 179,88°.');
+    expect(lines).toContain('Altura: no cumplido · desviación máx. 13,51 m.');
   });
 
   it('reports the turn, its altitude and its coordination', () => {

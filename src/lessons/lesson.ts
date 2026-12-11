@@ -25,6 +25,21 @@ export interface LessonAttemptContext extends LessonRequirements {
   readonly crashed: boolean;
 }
 
+/**
+ * Where a lesson that starts in the air places the airframe: the geometric placement `StartPlacement`
+ * (`./measures`) carries, plus the one thing the *start* has that the placement's tolerance does not —
+ * the throttle the aircraft begins at.
+ *
+ * It is optional, and absent means closed: lessons 3 and 4 declare a placement and no throttle and
+ * begin exactly as they always have (lever at 0, motor making no thrust). A lesson that declares it
+ * begins with the lever there and the motor already at the thrust that lever commands at the start
+ * speed, so it does not have to find its cruise power while the pilot watches.
+ */
+export interface LessonStartPlacement extends StartPlacement {
+  /** The throttle the aircraft starts at, 0..1. Absent means closed (0). */
+  readonly throttle?: number;
+}
+
 /** What is shown before the flight, and the rules the grade follows. */
 export interface LessonDefinition {
   readonly id: string;
@@ -43,8 +58,11 @@ export interface LessonDefinition {
   readonly diagnosisRuleIds: readonly string[];
   /** The recorded timeline may not skip more than this between samples (also what the viewer watches live). */
   readonly sampling: { readonly maxGapSeconds: number };
-  /** Where the attempt starts in the air; absent for the lessons that start on the strip (1 and 5). */
-  readonly start?: StartPlacement;
+  /**
+   * Where the attempt starts in the air; absent for the lessons that start on the strip (1 and 5).
+   * Its optional `throttle` is the only flight control a lesson sets for the pilot at t = 0.
+   */
+  readonly start?: LessonStartPlacement;
   /** Ground contact constants of the landing lessons (4 and 5). */
   readonly measurement?: { readonly restHeightM: number; readonly contactHeightM: number };
   /** The criteria shown before flight and the thresholds the grader reads, keyed by phase. */

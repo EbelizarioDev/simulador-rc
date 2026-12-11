@@ -219,6 +219,9 @@ function altitudePitch(flight: Flyer, heightCommand: number, extra = 0): number 
 
 const cruiseHeight = straightAndLevel.start.heightM;
 const levelStart = straightAndLevel.start;
+// The stall pair places the aircraft itself and never applies the lesson's start throttle, so its
+// recorded placement must not claim one.
+const { throttle: _lessonThrottle, ...levelPlacement } = levelStart;
 
 /** Gentle level flight: the lesson's own cruise pilot, so the wing never gets near the stall. */
 const levelPilot: Pilot = (flight, time) => ({
@@ -409,7 +412,7 @@ const recordings: Recording[] = [
     outcome: 'failing',
     maxSeconds: 12,
     wind: 'still air (AppFlight(false))',
-    placement: { ...levelStart },
+    placement: levelPlacement,
     flight: () => appFlight(levelStart),
     pilot: stallPilot(),
     note: 'level lead-in at cruise, then throttle 0 with the elevator held fully back until the wing had been above alphaStall for 0.6 s, then a 2 s recovery',
@@ -419,7 +422,7 @@ const recordings: Recording[] = [
     outcome: 'passing',
     maxSeconds: 12,
     wind: 'still air (AppFlight(false))',
-    placement: { ...levelStart },
+    placement: levelPlacement,
     flight: () => appFlight(levelStart),
     pilot: levelPilot,
     note: 'cruise throttle 0.5 from t=0.6 s, heading and height held with small corrections',

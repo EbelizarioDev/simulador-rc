@@ -5,9 +5,11 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIRCRAFT, AppFlight } from '../../src/app/flight';
+import { Pilot } from '../../src/app/input';
 import { lessonFlightHost } from '../../src/app/lesson-flight';
 import { LessonSession, PRACTICE_ID, lockedDuringAttempt, type LessonSessionHost } from '../../src/app/lesson-session';
 import { DEFAULT_SELECTOR_STATE, SelectorPanel, aircraftFor, withAxisItem } from '../../src/app/selector';
+import { FIXED_STEP_SECONDS } from '../../src/core/simulation';
 import { configurationEntryOf } from '../../src/app/configuration';
 import { PA18_ID, RANGER_ID } from '../../src/data/aircraft/registry';
 import { CONFIGURATIONS, DEFAULT_CONFIGURATION_ID } from '../../src/data/config';
@@ -118,7 +120,7 @@ describe('the lesson menu lists the arc (S3) and its locks (S1)', () => {
   it('shows the criteria of the selected lesson before flight, from its definition', () => {
     const { session } = recordedViewer(passedUpTo(1));
     session.select('straight-and-level');
-    expect(session.lines).toContain('Altura: Desviación máxima respecto a la altura inicial ≤ 5 m.');
+    expect(session.lines).toContain('Altura: Desviación máxima respecto a la altura inicial ≤ 8 m.');
     expect(session.lines.at(-1)).toBe('Sesión: sin aprobado.');
   });
 });
@@ -287,17 +289,21 @@ afterEach(() => { vi.unstubAllGlobals(); });
 function viewerOnRealFlight() {
   vi.stubGlobal('document', { createElement: () => new FakeElement() });
   const flight = new AppFlight(false);
+  const pilot = new Pilot(flight.aircraft);
   let aircraftId: string = RANGER_ID;
   const camera = { mode: 'chase' as string, setMode(mode: string) { camera.mode = mode; } };
   const selector: SelectorPanel = new SelectorPanel(new FakeElement() as unknown as HTMLElement, DEFAULT_SELECTOR_STATE, (state, aircraft) => {
     aircraftId = state.aircraftId;
     flight.selectAircraft(aircraft);
+    pilot.useAircraft(aircraft);
+    pilot.centre();
   });
   const host = lessonFlightHost({
     flight, selector, aircraftId: () => aircraftId, setWind: (on) => flight.setWind(on),
+    setThrottle: (position) => pilot.setThrottle(position),
     cameras: () => camera as never, changed: () => {},
   });
-  return { flight, selector, camera, host };
+  return { flight, pilot, selector, camera, host };
 }
 
 /** A session over the real wiring, with the lessons before the one under test already passed. */
@@ -383,6 +389,20 @@ describe('the airborne start of lessons 2–4', () => {
   it('declares an airborne start for lessons 2–4 only; lessons 1 and 5 keep the runway start', () => {
     expect(LESSON_REGISTRY.map((entry) => ('definition' in entry ? entry.definition.start !== undefined : null)))
       .toEqual([false, true, true, true, false]);
+  });
+
+  it('starts lesson 2 at cruise power and hands the same lever to the pilot, who keeps it on the first step', () => {
+    const { flight, pilot, session } = sessionOnRealFlight(1);
+    session.select('straight-and-level');
+    session.start();
+    expect(flight.controls.throttle).toBe(STRAIGHT_AND_LEVEL.start.throttle);
+    expect(flight.state.thrust).toBeGreaterThan(0);
+    expect(pilot.controls().throttle).toBe(STRAIGHT_AND_LEVEL.start.throttle);
+    // The viewer's own first step reads the pilot's lever, not a closed one.
+    pilot.tick(FIXED_STEP_SECONDS);
+    flight.controls = pilot.controls();
+    expect(flight.controls.throttle).toBe(STRAIGHT_AND_LEVEL.start.throttle);
+    session.abort();
   });
 });
 

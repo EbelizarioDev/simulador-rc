@@ -1,7 +1,7 @@
 {
   "provenance": {
     "recorder": "node --import ./tools/demo/hooks.mjs scripts/record-diagnosis-fixtures.ts",
-    "scriptSha256": "23057ccbe7e770fd04de51edcd053a459275e2a6b3c0804f483b89643745e7d2",
+    "scriptSha256": "119b9175a226bb50b4a779fa7901991a0b3936b1acd6ea7cde6b351410548361",
     "simulation": "damage-aware flight stepped at the core fixed step, telemetry recorder observed after every step with {damage, impacts, terminal}",
     "fixedStepSeconds": 0.004,
     "telemetryRateHz": 100,
