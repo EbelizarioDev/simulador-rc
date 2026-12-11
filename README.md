@@ -16,6 +16,9 @@ tyres): two data files read by the same typed accessors, and `M` chooses which o
 coefficient in the model is either published, derived from geometry in code, or an estimate with
 the assumption written down next to it.
 
+**Fly it in the browser:** <https://ebelizariodev.github.io/simulador-rc/> (GitHub Pages, published
+from `main`; see [Publish it](#publish-it)).
+
 ## Run it
 
 Node 22.18+ and pnpm (developed on Node 26 / pnpm 12): `node` strips TypeScript types on its
@@ -24,7 +27,7 @@ own from 22.18, and `tools/demo/hooks.mjs` completes the core's extensionless im
 
 ```
 pnpm install
-pnpm test          # 1525 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf, render and demo
+pnpm test          # 1563 passing tests (+ 3 skipped): unit, calibration, geometry, audio, perf, render and demo
 pnpm run typecheck
 pnpm run dev       # the 3D viewer, at the URL Vite prints (http://localhost:5173 by default)
 pnpm run build     # the same viewer as a static bundle in dist/ — no runtime download of anything
@@ -41,7 +44,11 @@ Two ways to fly the same aircraft, and the same 250 Hz core step behind both.
 
 ### The 3D viewer (M2, slice 1)
 
-The page opens clean: airspeed and altitude, plus a toolbar. **Instruments** opens the rest of the
+The page opens on one question, **¿Con qué vas a volar?**, with three big buttons (M10): **Teclado**
+(or `Esc`) closes it and you are already flying the default configuration with the key legend on
+screen; **Mando** and **Radio** open the calibration panel with that device class chosen. Nothing is
+stored, so it asks again on every load; arrows or Tab move between the buttons, Enter or Space choose.
+Behind it the page is clean: airspeed and altitude, plus a toolbar. **Instruments** opens the rest of the
 readings, **Aircraft** the model and configuration selector, **Controls** the key legend, and **Input**
 the calibration panel (the same one `I` opens). Warnings (a stall, a lost device, a diagnosis) and the
 frame test stay on screen whatever is closed.
@@ -467,6 +474,22 @@ restored (cursor shown, raw mode off, alternate screen left) on quit, on Ctrl-C 
 no TTY required, and it exits `0` — or `1` if the scripted takeoff never leaves the strip.
 Two runs print byte-identical output, because the core has no clock and the demo adds none.
 `tests/demo.test.ts` runs it end to end and asserts the airframe really leaves the ground.
+
+## Publish it
+
+`.github/workflows/pages.yml` publishes every push to `main`: it installs with the lockfile, runs
+the typecheck and the tests, builds, and deploys `dist/` to GitHub Pages. `vite build` uses the
+base path `/simulador-rc/` (the dev server keeps `/`), so `pnpm run build && pnpm run preview`
+shows the bundle exactly as Pages serves it. Pages has to be enabled once in the repository
+settings with **GitHub Actions** as the source.
+
+The acceptance check for a release is a real person, not a test: `docs/newcomer-trial.md`.
+
+## Licence
+
+The code, data and documents are MIT (`LICENSE`). The airframe textures in `src/assets/airframe/`
+are CC-BY 4.0; each one's provenance sidecar carries the attribution line. See
+`docs/adr/0006-publication-licence.md`.
 
 ## Layout
 

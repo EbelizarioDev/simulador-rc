@@ -117,7 +117,7 @@ describe('rule 3: crosswind', () => {
 });
 
 describe('rule 4: thrust lost to damage', () => {
-  const zones = (propeller: number, motorMount = 0) => ({ wing: 0, gear: 0, propeller, motorMount });
+  const zones = (propeller: number, motorMount = 0) => ({ wing: 0, gear: 0, propeller, motorMount, tail: 0 });
   const expected = thrustAvailableNewtons(AIRCRAFT, 0.8, 8);
 
   it('fires when the propeller is damaged and the thrust is far below what the throttle gives', () => {
@@ -183,7 +183,7 @@ function everythingGoesWrong(): TelemetryFrame[] {
     airspeed: 6,
     throttle: 0.8,
     thrust: 0,
-    damage: { modelled: true, zones: { wing: 0, gear: 0, propeller: 1, motorMount: 0 } },
+    damage: { modelled: true, zones: { wing: 0, gear: 0, propeller: 1, motorMount: 0, tail: 0 } },
     position: vec3(index * 0.4, index * 0.2, -Math.max(0.1, 3 - index * 0.1)),
     velocity: vec3(10, 0, 2.5),
     wind: vec3(0, 4, 0),

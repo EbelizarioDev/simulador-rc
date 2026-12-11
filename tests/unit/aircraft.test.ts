@@ -747,6 +747,97 @@ function pa18WithFlaps(patch: (flaps: Record<string, unknown>) => void): Aircraf
   return validateAircraft(raw);
 }
 
+/** The Ranger's payload with its tail hard point patched, for the load-error cases. */
+function rangerWithTail(patch: (group: Record<string, unknown>) => void): Aircraft {
+  const raw = JSON.parse(RAW) as { tailHardPoint: Record<string, unknown> };
+  patch(raw.tailHardPoint);
+  return validateAircraft(raw);
+}
+
+/**
+ * The tail hard point is a second **optional capability**: the aft fuselage is a place the model
+ * can hit the strip, and it is on one airframe only.
+ *
+ * The owner ruled it that way after the browser trial — «Solo el Ranger» — because the PA-18
+ * already rests its tail on a tail wheel, and a hard point behind that wheel would be a second
+ * contact on a point that is not the lowest thing back there. So absence means **no hard point**:
+ * not a point at the CG, not a point at the tail wheel's station, and nothing the solver invents.
+ *
+ * The group is a point and its provenance and nothing else, because where the point is on a
+ * *measured* airframe is one number and every consequence of it — the tail-touch pitch, the
+ * clearance, the load — is arithmetic on that number in `ground.ts`. A file that also stored the
+ * pitch it touches at would be storing the answer beside the question, which is what the derived
+ * key guard in this file exists to refuse.
+ */
+describe('the tail hard point: an optional capability the core reads', () => {
+  it('declares a sourced point behind the CG on the Ranger, and none on the PA-18', () => {
+    const ranger = load();
+    const point = ranger.tailHardPoint;
+    expect(point, 'the Ranger must declare its tail hard point').toBeDefined();
+    expect(['published', 'derived', 'estimated']).toContain(point?.provenance);
+    if (point?.provenance === 'estimated') {
+      expect((point.assumption ?? '').trim().length).toBeGreaterThan(0);
+    }
+    // A hard point is behind the CG (x negative with x forward) and inside the airframe's own
+    // length: the aft fuselage, not the spinner and not a station off the aeroplane.
+    expect(point?.offset.x).toBeLessThan(0);
+    expect(Math.abs(point?.offset.x ?? Infinity)).toBeLessThanOrEqual(ranger.geometry.overallLength);
+    expect(point?.offset.y).toBeCloseTo(0, 9);
+    expect(Number.isFinite(point?.offset.z)).toBe(true);
+
+    // «Solo el Ranger»: the Cub's tail already stands on its own wheel.
+    expect(loadTaildragger().tailHardPoint).toBeUndefined();
+  });
+
+  it('reads the drawn tail tip as its assumption, and to be measured on the airframe', () => {
+    const raw = JSON.parse(RAW) as { tailHardPoint: { provenance: string; assumption: string } };
+    expect(raw.tailHardPoint.provenance).toBe('estimated');
+    // The provenance chain ADR 0004 asks for: where the number came from today, and what would
+    // replace it. The drawn tip is `src/render/geometry.ts`'s own tail cap; the test in
+    // `tests/render/airframe.test.ts` is what keeps the two agreeing.
+    expect(raw.tailHardPoint.assumption).toMatch(/render\/geometry\.ts/);
+    expect(raw.tailHardPoint.assumption).toMatch(/measured on the (real )?airframe/i);
+  });
+
+  it('is optional: a payload without the group loads as an airframe with no hard point', () => {
+    const raw = JSON.parse(RAW) as Record<string, unknown>;
+    delete raw.tailHardPoint;
+    expect(validateAircraft(raw).tailHardPoint).toBeUndefined();
+  });
+
+  it('stores a point and nothing derived from it', () => {
+    // The same guard as the top-level one, applied to the optional group: the group may state
+    // where the point is, never the contact geometry, the tail-touch pitch or a load.
+    const raw = JSON.parse(RAW) as { tailHardPoint: Record<string, unknown> };
+    expect(Object.keys(raw.tailHardPoint)).toContain('offset');
+    for (const key of DERIVED_KEYS) {
+      expect(Object.keys(raw.tailHardPoint), `derived key ${key} typed by hand`).not.toContain(key);
+    }
+    for (const key of ['contactOffsets', 'tailTouchPitchRad', 'restingPitchRad', 'loads']) {
+      expect(Object.keys(raw.tailHardPoint)).not.toContain(key);
+    }
+  });
+
+  it('rejects a hard point that is not a point behind the CG on this airframe', () => {
+    expect(() => rangerWithTail((group) => { delete group.offset; })).toThrow(
+      /tailHardPoint/i,
+    );
+    expect(() =>
+      rangerWithTail((group) => { group.offset = { x: 0.1, y: 0, z: 0 }; }),
+    ).toThrow(/tailHardPoint/i);
+    expect(() =>
+      rangerWithTail((group) => { group.offset = { x: -2, y: 0, z: 0 }; }),
+    ).toThrow(/tailHardPoint/i);
+    expect(() =>
+      rangerWithTail((group) => { group.offset = { x: -0.6, y: Number.NaN, z: 0 }; }),
+    ).toThrow(/tailHardPoint/i);
+    expect(() => rangerWithTail((group) => { delete group.provenance; })).toThrow(/provenance/i);
+    expect(() => rangerWithTail((group) => { delete group.assumption; })).toThrow(
+      /assumption/i,
+    );
+  });
+});
+
 describe('the flap group: an optional capability the core reads', () => {
   it('loads the PA-18 flap group with its chord, span fraction and settings', () => {
     const aircraft = loadTaildragger();

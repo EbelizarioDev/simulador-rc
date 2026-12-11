@@ -69,12 +69,13 @@ import {
   SphereGeometry,
   TextureLoader,
   UnsignedByteType,
+  Vector3,
   type BufferGeometry,
   type Material,
   type Texture,
 } from 'three';
 
-import { flapDeflectionRad, flownDeflectionRad, type Aircraft } from '../core/aircraft';
+import { flapDeflectionRad, flownDeflectionRad, tailHardPoint, type Aircraft } from '../core/aircraft';
 import { hasLostPropeller, type DamageState, type DamageZone } from '../core/damage';
 import { steerAngle } from '../core/ground';
 import { vec3 } from '../core/frames';
@@ -1206,7 +1207,24 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
   let propellerAngle = 0;
 
   let markers: Record<DamageZone, Mesh<SphereGeometry, MeshBasicMaterial>> | undefined;
-  const markerZones = ['wing', 'gear', 'propeller', 'motorMount'] as const;
+  // Every zone the model has, so all five show: the four the airframe always had, and the tail,
+  // which a strike now scores on any airframe that declares a tail hard point.
+  const markerZones = ['wing', 'gear', 'propeller', 'motorMount', 'tail'] as const;
+
+  /**
+   * Where the tail marker sits, in the model's own axes.
+   *
+   * The point the contact and the damage are scored at, read from the airframe's data and mapped
+   * from body axes (x forward, z down) into three's (x forward, y up): `(x, -z, y)`. On an airframe
+   * with no hard point — the PA-18, whose tail already rests on a wheel — there is nothing at that
+   * station to strike, so the marker falls back to the drawn tail tip and is never asked to show.
+   */
+  const tailStation = (() => {
+    const point = tailHardPoint(aircraft);
+    return point === undefined
+      ? new Vector3(dimensions.tailX, 0, 0)
+      : new Vector3(point.offset.x, -point.offset.z, point.offset.y);
+  })();
 
   function buildMarkers() {
     const geometry = new SphereGeometry(dimensions.wing.span * 0.021, 8, 6);
@@ -1224,6 +1242,7 @@ export function buildAirframe(aircraft: Aircraft): AirframeModel {
       gear: mark('gear', dimensions.gear.mainStationX, dimensions.gear.axleY, dimensions.gear.halfTrack),
       propeller: mark('propeller', propX, aircraft.prop.diameter * 0.32, 0),
       motorMount: mark('motorMount', propX, 0, 0),
+      tail: mark('tail', tailStation.x, tailStation.y, tailStation.z),
     };
   }
 

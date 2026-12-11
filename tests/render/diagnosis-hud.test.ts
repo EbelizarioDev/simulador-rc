@@ -57,7 +57,7 @@ function everythingGoesWrong(): TelemetryFrame[] {
     channels: { aileron: 0, elevator: 0, rudder: 0, throttle: index >= 15 ? 0.35 : 0.5 },
     thrust: index >= 15 ? 0 : 3,
     damage: index >= 15
-      ? { modelled: true, zones: { wing: 0, gear: 0, propeller: 0.6, motorMount: 0 } }
+      ? { modelled: true, zones: { wing: 0, gear: 0, propeller: 0.6, motorMount: 0, tail: 0 } }
       : DAMAGE_NOT_MODELLED,
   }));
 }

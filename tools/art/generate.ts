@@ -22,8 +22,10 @@
  *
  * Each PNG gets a `.provenance.md` sidecar beside it: the generator, the commit it was generated
  * from, the PNG's own sha256, the fact that **no third-party asset is involved**, and the licence
- * position `S5` declares (deferred while nothing is published, to be settled before a public
- * release).
+ * the texture carries — **CC-BY 4.0**, the owner's ruling (`S6` of `odd/tasks/polish-delivery.md`,
+ * recorded in `docs/adr/0006-publication-licence.md`, which settles the deferral ADR 0005 left
+ * open). The sidecar is generated, not written: the committed text and this function's output are
+ * the same bytes, which `tests/render/airframe.test.ts` asserts.
  *
  *     node --import ./tools/demo/hooks.mjs tools/art/generate.ts
  *
@@ -89,9 +91,16 @@ function digest(bytes: Buffer): string {
  *
  * The commit is the one the generation ran against, which is the parent of the commit that will
  * carry the file: a file cannot name the commit it is itself part of, and saying so is more honest
- * than inventing a placeholder. The licence sentence is `S5`'s, not a licence this round grants.
+ * than inventing a placeholder. The licence sentence is the licence the repository grants under
+ * `docs/adr/0006-publication-licence.md` — CC-BY 4.0 for the airframe's textures, with the line a
+ * reuser cites — and the attribution names the copyright holder and the year the licence was
+ * granted (`LICENSE` at the repository root, MIT for the code).
+ *
+ * Exported because it is the *whole* of what the sidecars say: the test renders each committed
+ * sidecar from this function and compares it to the bytes on disk, so a hand-edited sidecar and a
+ * changed template are both caught in one place.
  */
-function provenance(file: ArtFile, commit: string): string {
+export function provenanceSidecar(file: ArtFile, commit: string): string {
   const sha256 = digest(file.png);
   return [
     `# ${file.file}`,
@@ -106,9 +115,12 @@ function provenance(file: ArtFile, commit: string): string {
     '  embedded. The livery scheme, the registration and the panel lines are declared in',
     '  `src/render/geometry.ts` and painted by the repository, and the 5x7 glyphs are the table in',
     '  `src/render/airframe.ts`.',
-    '- licence: the simulator-rc repository\'s own; no separate licence is granted (S5 of',
-    '  `odd/tasks/realism-pass.md`: licences are deferred while nothing is published and must be',
-    '  settled before any public release).',
+    '- licence: **CC-BY 4.0** — Creative Commons Attribution 4.0 International. The code of',
+    '  simulator-rc is MIT (`LICENSE`); these airframe textures are CC-BY 4.0 on their own terms,',
+    '  which is the owner\'s ruling (`S6` of `odd/tasks/polish-delivery.md`,',
+    '  `docs/adr/0006-publication-licence.md`).',
+    '- attribution: "Airframe textures © 2026 EbelizarioDev, CC-BY 4.0" — reuse is allowed; cite',
+    '  that line and the licence with it.',
     '',
   ].join('\n');
 }
@@ -121,7 +133,10 @@ function main(): void {
   let bytes = 0;
   for (const file of files) {
     writeFileSync(resolve(ART_DIRECTORY, file.file), file.png);
-    writeFileSync(resolve(ART_DIRECTORY, `${file.file}.provenance.md`), provenance(file, commit));
+    writeFileSync(
+      resolve(ART_DIRECTORY, `${file.file}.provenance.md`),
+      provenanceSidecar(file, commit),
+    );
     bytes += file.png.length;
     process.stdout.write(`${file.file}: ${file.png.length} bytes\n`);
   }

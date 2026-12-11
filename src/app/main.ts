@@ -158,6 +158,7 @@ import { HudOverlay, diagnosisRows, flightStatusRow, hudRows, progressRow } from
 import { ProgressKeeper } from './progress-keeper';
 import { ProgressPanel } from './progress-panel';
 import { Menus } from './menus';
+import { OnboardingOverlay, OnboardingScreen, answered } from './onboarding';
 import { AIRCRAFT_KEY, CAMERA_KEY, Pilot } from './input';
 import { FixedStepClock } from './loop';
 import { FrameSampler, PERF_KEY, perfRows } from './perf';
@@ -318,6 +319,27 @@ export function startViewer(host: FrameHost): void {
     },
   );
 
+  // The device choice (M10, T2; S3/S4): the page opens on one question and three big
+  // buttons, so a newcomer knows which way in before he has read anything. It is a screen
+  // in its own right (`src/app/onboarding.ts`) — the model owns the choices, the focus and
+  // the keys, the overlay owns the DOM, and `answered` is the only thing that reaches the
+  // page — and nothing is stored: the question is asked again on every page load. The page
+  // behind it is already the default configuration in free flight.
+  const onboarding = new OnboardingScreen();
+  const onboardingPanel = new OnboardingOverlay(
+    menuElement('#onboarding'),
+    onboarding,
+    (outcome) =>
+      answered(outcome, {
+        // "Teclado" changes nothing about the flight: it only puts the key legend on
+        // screen, because the pilot is about to use it.
+        revealKeys: () => menus.set('controls', true),
+        // "Mando" and "Radio" are the calibration panel with that class already chosen:
+        // a device still has to be measured, and the answer says what kind of device it is.
+        calibrate: (kind) => panel.openWith(kind, readGamepads(host.gamepads)),
+      }),
+  );
+
   const resize = (): void => {
     viewer.resize(window.innerWidth, window.innerHeight);
     // The frame size just changed under a run in flight: its numbers would be a
@@ -470,6 +492,22 @@ export function startViewer(host: FrameHost): void {
     // idempotent: the graph is built once and only a suspended context resumes.
     audio.unlock();
     if (event.repeat) {
+      return;
+    }
+    // The device choice answers first while it is on screen (M10, T2): the arrows walk its
+    // three buttons, Enter, Space and Escape answer it, and every other key is reported as
+    // inert — the panel owns the keyboard, so a flight key cannot also move a surface
+    // behind it. Once it is closed it reports nothing and the keys are the flight's again,
+    // unaltered.
+    if (onboardingPanel.handleKey(event.key, event.shiftKey)) {
+      if (
+        event.key.startsWith('Arrow') ||
+        event.key === ' ' ||
+        event.key === 'Enter' ||
+        event.key === 'Tab'
+      ) {
+        event.preventDefault();
+      }
       return;
     }
     // `Esc` closes the import confirmation and changes nothing (M9, T5). With no confirmation open

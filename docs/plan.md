@@ -1,6 +1,6 @@
 # Development plan — Simulador-RC v1
 
-Status: **draft, pending approval**. No code has been written.
+Status: **approved and in delivery**. M0–M9 are built and merged; M10 (polish and delivery) is in progress on `feat/polish-delivery` (`odd/tasks/polish-delivery.md`). M3's real-hardware acceptance (T7) waits for the owner's hardware.
 Source of truth for vocabulary: `GLOSSARY.md`. For settled decisions and why: `docs/adr/`.
 
 ## 0. What v1 is
@@ -221,7 +221,7 @@ with identical progress; no network request is required to fly.
 **M10 · Polish and delivery.** Onboarding (which device do I have?), accessibility pass
 (keyboard-only navigation, reduced motion, readable contrast), asset licensing audit,
 static build. Acceptance: a person who has never seen the project flies within 60 seconds
-of opening the link, without reading anything.
+of opening the link, without reading anything. Protocol: `docs/newcomer-trial.md`.
 
 ## 5. Test strategy
 
@@ -247,7 +247,7 @@ that a failing input leaves the trajectory and lesson counters unchanged.
 | R2 | Calibration data for RC trainers is scarce and unmeasured | Triangulate published specs + hobby-forum experience + simulator comparison; record what is assumed vs measured |
 | R3 | Determinism drifts across platforms (floating point) | Fixed step, no wall-clock in core, tolerance-based tests, replay equality over trajectories rather than bit-exactness |
 | R4 | Eight configurations multiply tuning work | Deltas from the start (§3.2); a test per axis; refuse per-configuration hand tuning |
-| R5 | Damage becomes a fracture simulation by scope creep | Four zones, parameter deltas only, per-flight, no debris — as an ADR-level constraint |
+| R5 | Damage becomes a fracture simulation by scope creep | Five zones (the fifth, `tail`, added in M10 by ADR 0007), parameter deltas only, per-flight, no debris — as an ADR-level constraint |
 | R6 | Radio compatibility is messier than the HID promise | Gamepad API quirks (Safari/macOS), dongles that enumerate oddly, channel order differences; calibration screen is the fallback, plus a controller path that always works |
 | R7 | Diagnosis claims more than the model knows | ADR-0003 rule enforced by a contract test over the telemetry frame |
 | R8 | Asset licensing and trademarks | Original or CC0/CC-BY assets only; no hardware brand names in the UI |
@@ -263,6 +263,9 @@ None of these block F0.
    browser performance budget.
 2. **Deployment** (needed before M10): a link implies hosting. Static hosting is a
    publishing decision for the repository owner, not an implementation detail.
+   *Decided (M10):* GitHub Pages from this repository, published by a GitHub Actions
+   workflow on every push to `main`; the repository becomes public; code under MIT and
+   the airframe textures under CC-BY 4.0 (ADR 0006).
 3. **Numeric pass thresholds** (M6–M7): set by flying the default configuration, then
    frozen; a threshold nobody has flown is a guess.
 

@@ -7,10 +7,18 @@
     <style>
       :root {
         color-scheme: dark;
-        --hud-bg: rgba(8, 14, 20, 0.62);
+        /* M10 T4: the panel tint is dark enough that every text token reads at
+           WCAG AA (4.5:1) even over a white scene (tests/render/accessibility.test.ts). */
+        --hud-bg: rgba(8, 14, 20, 0.82);
         --hud-fg: #eef4f8;
         --hud-dim: #9fb2c2;
         --hud-flag: #ff8b6b;
+      }
+
+      /* M10 T4: every focusable control shows where the keyboard is. */
+      :focus-visible {
+        outline: 3px solid #ffd76b;
+        outline-offset: 2px;
       }
 
       * {
@@ -518,6 +526,104 @@
         margin-left: auto;
       }
 
+      /*
+        The device choice (M10, T2; S3/S4). The first thing the page says: one question
+        and three big buttons with a drawing each, so the way in is chosen without
+        reading anything. It covers the scene while it is up — the flight keeps
+        rendering behind it, in the configuration the page already flies — and the ring
+        on the current button is part of the contract, not decoration.
+      */
+      #onboarding {
+        position: fixed;
+        inset: 0;
+        z-index: 8;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 1rem;
+        padding: 1.5rem;
+        background: rgba(6, 12, 17, 0.94);
+        color: var(--hud-fg);
+        text-align: center;
+      }
+
+      #onboarding[hidden] {
+        display: none !important;
+      }
+
+      #onboarding h2 {
+        margin: 0;
+        font-size: 1.5rem;
+        line-height: 1.2;
+      }
+
+      #onboarding .onboarding__question {
+        margin: 0;
+        color: #b9c9d6;
+        font-size: 0.9rem;
+      }
+
+      #onboarding .onboarding__choices {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 1rem;
+        margin: 0.4rem 0;
+      }
+
+      #onboarding .onboarding__choice {
+        display: grid;
+        justify-items: center;
+        gap: 0.5rem;
+        min-width: 9.5rem;
+        padding: 1.1rem 1.3rem;
+        font: inherit;
+        font-size: 1.05rem;
+        color: var(--hud-fg);
+        background: #0f1d25;
+        border: 2px solid #33505c;
+        border-radius: 0.6rem;
+        cursor: pointer;
+      }
+
+      #onboarding .onboarding__choice:hover {
+        background: #16262f;
+        border-color: #3a6377;
+      }
+
+      #onboarding .onboarding__icon {
+        width: 3.6rem;
+        height: 2.4rem;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2.4;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      #onboarding .onboarding__label {
+        font-weight: 700;
+      }
+
+      #onboarding .onboarding__hint,
+      #onboarding .onboarding__escape {
+        margin: 0;
+        font-size: 0.72rem;
+        color: #b9c9d6;
+      }
+
+      /* One button always has the focus ring: from the keyboard, from a click, or from
+         the panel's own first paint — the model says which one (S1, S4). */
+      #onboarding .onboarding__choice--focused {
+        outline: 3px solid #ffd76b;
+        outline-offset: 4px;
+      }
+
+      #onboarding .onboarding__choice:focus-visible {
+        outline: 3px solid #ffd76b;
+        outline-offset: 4px;
+      }
+
       .sr-only {
         position: absolute;
         width: 1px;
@@ -542,6 +648,16 @@
       @media (prefers-reduced-motion: reduce) {
         #calibration {
           scroll-behavior: auto;
+        }
+      }
+
+      /* M10 T4: reduced motion turns off every UI transition, animation and
+         smooth scroll on the page; the flight itself is not decoration. */
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after {
+          transition: none !important;
+          animation: none !important;
+          scroll-behavior: auto !important;
         }
       }
 
@@ -734,6 +850,60 @@
       <p class="calibration__hint">Nothing is saved: closing the page forgets the calibration.
         <b>Close</b> keeps what you applied, <b>Cancel</b> or <kbd>Esc</kbd> puts the previous device
         back, and <kbd>I</kbd> closes the panel as well.</p>
+    </section>
+    <!--
+      The device choice (M10, T2; S3/S4). The page opens on one question and three big
+      buttons, because a newcomer has to know which way in before anything else helps:
+      "Teclado" closes it and the pilot is flying the default configuration in free
+      flight with the key legend on screen, "Mando" and "Radio" open the calibration
+      panel with that device class already chosen. Nothing is stored — the question is
+      asked again on every page load — and leaving it without choosing (`Esc`) is the
+      same answer as "Teclado".
+
+      Only the shell is here. `src/app/onboarding.ts` owns the choices, the focus and the
+      keys: the page's single keyboard listener asks it before it asks the pilot, so a
+      flight key pressed behind this panel steers nothing and every key is the flight's
+      again once it is closed. The drawings are inline SVG: no asset file, no dependency.
+    -->
+    <section
+      id="onboarding"
+      hidden
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="onboarding-title"
+      aria-describedby="onboarding-question"
+    >
+      <h2 id="onboarding-title">¿Con qué vas a volar?</h2>
+      <p class="onboarding__question" id="onboarding-question">Elige una opción y ya estás volando.</p>
+      <div class="onboarding__choices" role="group" aria-label="Dispositivo de vuelo">
+        <button type="button" class="onboarding__choice" data-onboarding-choice="keyboard">
+          <svg class="onboarding__icon" viewBox="0 0 48 32" aria-hidden="true" focusable="false">
+            <rect x="3" y="7" width="42" height="18" rx="3" />
+            <path d="M9 12h2m4 0h2m4 0h2m4 0h2m4 0h2M9 18h2m4 0h2m4 0h2m4 0h2m4 0h2M17 23h14" />
+          </svg>
+          <span class="onboarding__label">Teclado</span>
+          <span class="onboarding__hint">Vuelas ya, con las teclas</span>
+        </button>
+        <button type="button" class="onboarding__choice" data-onboarding-choice="console">
+          <svg class="onboarding__icon" viewBox="0 0 48 32" aria-hidden="true" focusable="false">
+            <rect x="6" y="11" width="36" height="15" rx="7" />
+            <circle cx="16" cy="18" r="2.6" />
+            <path d="M32 15v6M29 18h6" />
+          </svg>
+          <span class="onboarding__label">Mando</span>
+          <span class="onboarding__hint">Mando de consola</span>
+        </button>
+        <button type="button" class="onboarding__choice" data-onboarding-choice="radio">
+          <svg class="onboarding__icon" viewBox="0 0 48 32" aria-hidden="true" focusable="false">
+            <path d="M24 10V3" />
+            <rect x="7" y="10" width="34" height="16" rx="2" />
+            <path d="M15 10V6M33 10V6M12 21h7M29 21h7" />
+          </svg>
+          <span class="onboarding__label">Radio</span>
+          <span class="onboarding__hint">Emisora de radio</span>
+        </button>
+      </div>
+      <p class="onboarding__escape">Esc: volar con el teclado</p>
     </section>
     <!--
       The host page owns the three things src/ is forbidden to own: the clock, the

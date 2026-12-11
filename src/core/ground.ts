@@ -107,6 +107,7 @@ import {
   gearStations,
   inertiaTensor,
   steeringSign,
+  tailHardPoint,
   weight,
   wheelbase,
   type Aircraft,
@@ -194,6 +195,18 @@ export interface GroundContact {
   readonly rates: Vec3;
   /** Normal load at each wheel over this step, newtons. */
   readonly loads: WheelLoads;
+  /**
+   * Normal load the **tail hard point** carried over this step, newtons; zero on an airframe that
+   * declares none.
+   *
+   * Reported beside `loads` rather than inside it, and that is a contract, not a preference: a hard
+   * point is not a wheel. It has no tyre, no brake, no steer angle and no rolling direction, so it
+   * has no `WheelId`, and putting it in `WheelLoads` would make every reader of the three-wheel
+   * report — the HUD's gear row, `staticWheelLoads`' analytic answer, `WHEEL_IDS`, the whole ground
+   * suite — ask which of its four keys is the odd one out. It is a fourth **contact** on the strip
+   * and a separate number.
+   */
+  readonly tailLoad: number;
   /** False when no wheel is touching: the airframe is flying, not rolling. */
   readonly inContact: boolean;
 }
@@ -293,21 +306,24 @@ interface Response {
 }
 
 /** One wheel's geometry and state for this step. */
-interface WheelContact {
-  readonly id: WheelId;
-  /** Body offset from the CG to the contact point: fixed, because the wheel is. */
+interface NormalContact {
+  /** Body offset from the CG to the contact point. */
   readonly offset: Vec3;
   /** Height above the plane, metres. Negative means below it. */
   readonly height: number;
   readonly normal: Response;
+  /** Accumulated normal impulse this step. Clamped, never merely incremented. */
+  normalImpulse: number;
+}
+
+interface WheelContact extends NormalContact {
+  readonly id: WheelId;
   /** Along the wheel's own rolling direction, tangent to the contact plane. */
   readonly heading: Response;
   /** Across it, also tangent: the direction a rolling tyre refuses to travel. */
   readonly lateral: Response;
   /** What the brake can ask the tyre for, newtons. Zero on an unbraked wheel. */
   readonly brakeForce: number;
-  /** Accumulated impulses this step. Clamped, never merely incremented. */
-  normalImpulse: number;
   forwardImpulse: number;
   lateralImpulse: number;
 }
@@ -378,6 +394,31 @@ export function restHeight(aircraft: Aircraft): number {
  */
 function pointClearance(position: Vec3, attitude: Quat, offset: Vec3): number {
   return GROUND_PLANE_Z - (position.z + rotateBodyToWorld(attitude, offset).z);
+}
+
+/**
+ * The tail hard point in body axes, when the airframe declares one.
+ *
+ * Read straight off the airframe data (`src/core/aircraft.ts`), never derived here: the point is the
+ * one thing about that contact the file states, and everything else about it — the attitude at
+ * which it reaches the strip, its clearance, the load it carries — is arithmetic below.
+ */
+export function tailContactOffset(aircraft: Aircraft): Vec3 | undefined {
+  return tailHardPoint(aircraft)?.offset;
+}
+
+/**
+ * Height of the tail hard point above the plane, metres; `NaN` on an airframe that declares none.
+ *
+ * The companion of `clearances`, which answers for the three wheels. A hard point is not a wheel, so
+ * it is not in that record; an airframe that has no tail contact has no height to report, and `NaN`
+ * is what keeps "no such point" from ever reading as "on the plane".
+ */
+export function tailClearance(aircraft: Aircraft, motion: GroundMotion): number {
+  const offset = tailContactOffset(aircraft);
+  return offset === undefined
+    ? Number.NaN
+    : pointClearance(motion.position, motion.attitude, offset);
 }
 
 /**
@@ -634,14 +675,18 @@ function response(
 }
 
 /**
- * The largest distance from the CG to a contact point: how far the gear reaches.
+ * The largest distance from the CG to a **contact point** for this airframe: how far
+ * the ground machinery reaches.
  *
  * Only used to reject the airborne case, and computed from the data rather than by
- * iterating the three points, so the rejection costs no allocation: a step taken
+ * iterating the contact points, so the rejection costs no allocation: a step taken
  * at altitude is the common case for every scenario and every test in this
- * repository, and it must not pay for the ground it is not touching.
+ * repository, and it must not pay for the ground it is not touching. It covers the
+ * gear **and the tail hard point** when there is one — a tail strike with the wheels
+ * a hand's width up is exactly the case the gears' own reach would have declared
+ * airborne.
  */
-function gearReach(aircraft: Aircraft): number {
+function contactReach(aircraft: Aircraft): number {
   let reach = 0;
   for (const station of gearStations(aircraft)) {
     const below = station.axleDrop + station.tyreRadius;
@@ -651,6 +696,10 @@ function gearReach(aircraft: Aircraft): number {
         station.armX * station.armX + station.armY * station.armY + below * below,
       ),
     );
+  }
+  const tail = tailContactOffset(aircraft);
+  if (tail !== undefined) {
+    reach = Math.max(reach, magnitude(tail));
   }
   return reach;
 }
@@ -673,14 +722,15 @@ export function resolveGround(
     velocity: motion.velocity,
     rates: motion.rates,
     loads: NO_LOADS,
+    tailLoad: 0,
     inContact: false,
   });
 
-  // An airframe further from the plane than the gear reaches cannot touch it, so
-  // this is the whole airborne path: one subtraction and one comparison. Both
-  // sides of it matter — above the gear's reach is flight, and below it is a state
-  // no step of this model produces.
-  if (Math.abs(GROUND_PLANE_Z - motion.position.z) > gearReach(aircraft)) {
+  // An airframe further from the plane than its contact points reach cannot touch it,
+  // so this is the whole airborne path: one subtraction and one comparison. Both
+  // sides of it matter — above the reach is flight, and below it is a state no step
+  // of this model produces.
+  if (Math.abs(GROUND_PLANE_Z - motion.position.z) > contactReach(aircraft)) {
     return flying();
   }
 
@@ -748,7 +798,38 @@ export function resolveGround(
     });
   }
 
-  if (wheels.length === 0) {
+  /**
+   * The tail hard point of this step, when the airframe has one and it reaches the
+   * plane this step.
+   *
+   * It is a **normal-only** contact: no tyre, so no heading, no lateral grip, no brake
+   * and no steering. That is the frictionless choice the data file states and the
+   * reason for it — nothing has measured a skid under the aft fuselage, so a friction
+   * coefficient here would be a number nobody has taken. What the point does is the
+   * part the geometry supports: it bears load, and it holds the airframe's rotation the
+   * way a rigid point does.
+   */
+  const tailOffset = tailContactOffset(aircraft);
+  let tail: NormalContact | undefined;
+  // The hard point is the bottom of the tail cap, so it can only meet the strip while the body's
+  // down axis points down: rolled or pitched past 90 deg that face looks at the sky, and a
+  // one-sided push there would launch an airframe already lying through the plane.
+  if (tailOffset !== undefined && rotateBodyToWorld(motion.attitude, vec3(0, 0, 1)).z > 0) {
+    const height = pointClearance(motion.position, motion.attitude, tailOffset);
+    if (height >= -CONTACT_ENVELOPE_M) {
+      const point = add(velocity, cross(rates, tailOffset));
+      if (height + dt * dot(point, up) <= 0) {
+        tail = {
+          offset: tailOffset,
+          height,
+          normal: response(tensor, inverseMass, tailOffset, up),
+          normalImpulse: 0,
+        };
+      }
+    }
+  }
+
+  if (wheels.length === 0 && tail === undefined) {
     return flying();
   }
 
@@ -765,14 +846,14 @@ export function resolveGround(
   // earlier wheel has already taken away, and the passes would pump momentum into
   // a resting airframe instead of settling it. The allowed approach rate is
   // `height / dt`, so the point lands on the plane and never through it.
-  const solveNormal = (wheel: WheelContact): void => {
-    const before = add(velocity, cross(rates, wheel.offset));
-    const normalRate = dot(before, wheel.normal.direction);
-    const allowed = -wheel.height / dt;
-    const target = wheel.normalImpulse + (allowed - normalRate) / wheel.normal.inverseMass;
+  const solveNormal = (contact: NormalContact): void => {
+    const before = add(velocity, cross(rates, contact.offset));
+    const normalRate = dot(before, contact.normal.direction);
+    const allowed = -contact.height / dt;
+    const target = contact.normalImpulse + (allowed - normalRate) / contact.normal.inverseMass;
     const normal = Math.max(0, target);
-    push(wheel.normal, normal - wheel.normalImpulse);
-    wheel.normalImpulse = normal;
+    push(contact.normal, normal - contact.normalImpulse);
+    contact.normalImpulse = normal;
   };
 
   for (let sweep = 0; sweep < CONTACT_SWEEPS; sweep += 1) {
@@ -834,6 +915,14 @@ export function resolveGround(
       // the end, it is a second one after the friction that needed the first.
       solveNormal(wheel);
     }
+    // The tail hard point is solved **after** the wheels, once per sweep, and its
+    // single normal solve is all it has: no friction follows it, so it needs no
+    // second pass. Sweeping it with the wheels is what makes the two couple — a
+    // nose-up rotation pressed onto the tail changes what the mains carry and the
+    // reverse — instead of the tail being a correction applied after the fact.
+    if (tail !== undefined) {
+      solveNormal(tail);
+    }
   }
 
   // A parked airframe is at rest, not creeping. Every contact point is measured
@@ -843,6 +932,13 @@ export function resolveGround(
   // and what a resting step reports is exactly the zero an untouched trajectory
   // has. The comment on `REST_SPEED_M` is where the size of it and the nine
   // nanometres of height residue it exists to absorb are written down.
+  //
+  // The tail hard point is deliberately **not** part of this rule. It is a rule about
+  // a parked airframe, and a parked airframe is not standing on its tail: the point
+  // is 118 mm above the main contact plane and 0.58 m behind it, so it reaches the
+  // strip only in the 11.4-degree pose a pilot is rotating through. Including it would
+  // turn the one pose that must stay live — a tail held on the strip mid-rotation —
+  // into a frozen one.
   if (wheels.length === gearStations(aircraft).length) {
     let resting = true;
     for (const wheel of wheels) {
@@ -867,6 +963,8 @@ export function resolveGround(
     velocity: rotateBodyToWorld(motion.attitude, velocity),
     rates,
     loads,
+    // The hard point's own load, apart from the three wheels: see `GroundContact`.
+    tailLoad: tail === undefined ? 0 : tail.normalImpulse / dt,
     inContact: true,
   };
 }

@@ -83,10 +83,11 @@ describe('Aproximación y aterrizaje: grading recorded telemetry', () => {
     expect(good.rollout!.finalSpeedMs).toBeCloseTo(0.6037, 3);
     const bad = gradeApproachAndLanding(failing.samples, failing.context);
     expect(bad.approach).toMatchObject({ minAirspeedMs: 11.024413, maxAirspeedMs: 13.568755 });
-    expect(bad.touchdown).toMatchObject({ timeSeconds: 5.7, xM: -9.374651 });
+    expect(bad.touchdown).toMatchObject({ timeSeconds: 5.7, xM: -9.374521 }); // -9.374651 before the tail hard point (M10 T8)
     expect(bad.touchdown!.sinkRateMs).toBeCloseTo(1.930084, 5);
     expect(bad.touchdown!.pitchDeg).toBeCloseTo(-6.5710, 3);
-    expect(bad.rollout!.maxBounceHeightM).toBeCloseTo(6.228828, 5);
+    // 6.228828 before the tail hard point (M10 T8): the bounce now pivots on the tail.
+    expect(bad.rollout!.maxBounceHeightM).toBeCloseTo(6.263853, 5);
   });
 
   it('fails the approach alone when the speed leaves the band or the track leaves the centreline', () => {

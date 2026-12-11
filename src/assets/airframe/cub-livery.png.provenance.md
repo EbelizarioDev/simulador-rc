@@ -10,6 +10,9 @@
   embedded. The livery scheme, the registration and the panel lines are declared in
   `src/render/geometry.ts` and painted by the repository, and the 5x7 glyphs are the table in
   `src/render/airframe.ts`.
-- licence: the simulator-rc repository's own; no separate licence is granted (S5 of
-  `odd/tasks/realism-pass.md`: licences are deferred while nothing is published and must be
-  settled before any public release).
+- licence: **CC-BY 4.0** — Creative Commons Attribution 4.0 International. The code of
+  simulator-rc is MIT (`LICENSE`); these airframe textures are CC-BY 4.0 on their own terms,
+  which is the owner's ruling (`S6` of `odd/tasks/polish-delivery.md`,
+  `docs/adr/0006-publication-licence.md`).
+- attribution: "Airframe textures © 2026 EbelizarioDev, CC-BY 4.0" — reuse is allowed; cite
+  that line and the licence with it.

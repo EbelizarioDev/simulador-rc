@@ -884,6 +884,17 @@ them in, are at the end of note 6 and in §7.8 — **A11's elevator authority**,
 published 10 mm low-rate throw is really what he flies**, and **the blown wing this model does not
 have**.
 
+### Tail hard point (M10, ADR 0007)
+
+The aft fuselage now meets the strip at a declared, estimated `tailHardPoint` (body x -0.6079 m,
+z +0.0148 m, from the drawn tail cap; to be measured). With the mains on the plane it touches at
+**11.43°** nose up, above the 10.63° full-stick lift-off pitch in the table above, so **no takeoff
+number in §8 moved**. What moved is a hard, bouncing landing that pitches past it: the
+`excess-sink` failing diagnosis fixture and the `approach-and-landing` failing lesson fixture now
+pivot on the tail from 5.7 s (the first scores 0.163 of `tail` damage); both still fail and give the
+same findings; the lesson's pinned touchdown x moves 0.13 mm and its worst bounce from 6.229 m
+to 6.264 m. The other nine diagnosis fixtures only gained the `tail: 0` field.
+
 ## 9. Asymmetries — derived, estimated, or declared not modelled
 
 S6 of `odd/tasks/realism-pass.md` draws this line: **every asymmetry enters only when it is derived

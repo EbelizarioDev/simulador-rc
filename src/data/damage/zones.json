@@ -22,5 +22,11 @@
     "critical": false,
     "degradation": { "thrustLoss": 1 },
     "assumption": "Provisional: a swept prop disc at the motor station, with no blade phase, rotational impact energy, or fragments. Calibrate against measured prop strikes."
+  },
+  "tail": {
+    "thresholdJ": 0.15,
+    "critical": false,
+    "degradation": { "elevatorLoss": 0.35, "rudderLoss": 0.35 },
+    "assumption": "Provisional, and only on an airframe that declares a tail hard point: the strike is scored at that point (the aft-most, lowest point of the fuselage tail cap today, 0.0148 m below the CG and 0.6079 m behind it), through the full inertia tensor, which gives that point 0.0693 kg of effective mass and so 0.15 J at a normal approach of 2.08 m/s. A takeoff rotation drives the point down at about 0.36 m/s (a 0.6 rad/s pitch rate on a 0.6 m arm), 0.0045 J, so rotating the model onto its tail cannot damage it; arriving on it from a real over-rotation or a tail-first landing does. What the damage costs is control effectiveness — a bent elevator or rudder hinge line — 35 % of each at full severity, the same order as the wing's 40 % and on the same provisional footing; no debris, no departing surface, no stationary CG. Settled by tail-drop trials on the owner's airframe: the height at which the aft fuselage dents, and the throw and free play the elevator and rudder lose afterwards."
   }
 }
